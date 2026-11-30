@@ -134,6 +134,9 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_api_key: str = ""
     llm_model: str = ""
+    # 星算账号登录（模型接入页「用星算账号登录」）走的是站点 API，不是模型中转域名：
+    # api.xsai5.xyz 只挂了 /v1/*，打 /api/* 会 404。部署到内网镜像/自建网关时改这里。
+    xingsuan_site: str = "https://xsai5.xyz"
     # 关键词采集（P5）：单次抓取超时（各平台均为仓库内实现）
     crawl_timeout_seconds: int = 600
 

@@ -1,0 +1,395 @@
+{
+  "passed": true,
+  "base": "http://127.0.0.1:39697",
+  "steps": [
+    {
+      "step": "backend_up",
+      "ok": true
+    },
+    {
+      "step": "account_form_default",
+      "ok": true
+    },
+    {
+      "step": "invalid_credentials_message",
+      "ok": true,
+      "message": "邮箱或密码不正确（再错 2 次需要输入验证码）"
+    },
+    {
+      "step": "captcha_inline",
+      "ok": true
+    },
+    {
+      "step": "login_success",
+      "ok": true,
+      "dialog_closed": true,
+      "final_message": "已接入 3 个模型，正在后台检测能力；检测通过的会自动分配"
+    },
+    {
+      "step": "models_imported",
+      "ok": true,
+      "rows": 3
+    },
+    {
+      "step": "auto_assignment",
+      "ok": true,
+      "slots": {
+        "text_analysis": 2,
+        "cover_classify": 2,
+        "video_understanding": 1,
+        "prefilter": null
+      }
+    },
+    {
+      "step": "balance_shown",
+      "ok": true,
+      "text": "余额 ¥1234.56"
+    },
+    {
+      "step": "balance_kept_on_failed_refresh",
+      "ok": true,
+      "text": "余额 ¥1234.56 上次"
+    },
+    {
+      "step": "probe_hit_relay",
+      "ok": true,
+      "calls": 3
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "password_in_requests": [],
+  "network": [
+    {
+      "url": "/api/auth/setup",
+      "len": 28
+    },
+    {
+      "url": "/api/model-access/xingsuan/assign",
+      "len": 0
+    },
+    {
+      "url": "/api/model-access/xingsuan/login",
+      "len": 86
+    },
+    {
+      "url": "/api/model-access/xingsuan/login",
+      "len": 99
+    },
+    {
+      "url": "/api/model-access/xingsuan/login",
+      "len": 108
+    },
+    {
+      "url": "/api/model-access/xingsuan/assign",
+      "len": 0
+    },
+    {
+      "url": "/api/model-access/xingsuan/assign",
+      "len": 0
+    },
+    {
+      "url": "/api/model-access/providers/1/refresh-balance",
+      "len": 0
+    }
+  ],
+  "xingsuan_responses": [
+    {
+      "url": "http://127.0.0.1:39697/api/model-access/xingsuan/assign",
+      "code": 200,
+      "body": {
+        "probe_status": {},
+        "probing": false,
+        "filled_work_types": [],
+        "setup_state": {
+          "stage": "no_provider",
+          "action": "add_provider",
+          "title": "添加模型供应商",
+          "ready": false,
+          "provider_count": 0,
+          "enabled_provider_count": 0,
+          "model_count": 0,
+          "enabled_model_count": 0,
+          "assigned_work_types": [],
+          "configured_work_types": [],
+          "missing_work_types": [
+            "text_analysis",
+            "cover_classify",
+            "video_understanding"
+          ],
+          "unverified_work_types": []
+        }
+      }
+    },
+    {
+      "url": "http://127.0.0.1:39697/api/model-access/xingsuan/login",
+      "code": 200,
+      "body": {
+        "status": "invalid_credentials",
+        "message": "邮箱或密码不正确（再错 2 次需要输入验证码）",
+        "captcha": null,
+        "provider": null,
+        "models": [],
+        "model_count": 0,
+        "removed": [],
+        "kept_in_use": [],
+        "probe_requested": {},
+        "assign_pending": [],
+        "key_created": false
+      }
+    },
+    {
+      "url": "http://127.0.0.1:39697/api/model-access/xingsuan/login",
+      "code": 200,
+      "body": {
+        "status": "need_captcha",
+        "message": "请输入图形验证码",
+        "captcha": {
+          "id": "cap-1",
+          "image_data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAAAkCAIAAAD5M6gVAAAAYUlEQVR42u3YIRIAIAgEQB7h/99ooRusSjOoe0ODtOmGaFImdovMvpyv7gEBAgQIEKDrgUAU94AAAQIECBCgp4FAaNKAAAECBAiQf5CiqEkDAgQIECBA/kGKoiYN6CyQzAwJZYFi/E0qLwAAAABJRU5ErkJggg=="
+        },
+        "provider": null,
+        "models": [],
+        "model_count": 0,
+        "removed": [],
+        "kept_in_use": [],
+        "probe_requested": {},
+        "assign_pending": [],
+        "key_created": false
+      }
+    },
+    {
+      "url": "http://127.0.0.1:39697/api/model-access/xingsuan/login",
+      "code": 200,
+      "body": {
+        "status": "ok",
+        "message": "已接入 3 个模型，正在后台检测能力；检测通过的会自动分配",
+        "captcha": null,
+        "provider": {
+          "id": 1,
+          "name": "星算AI · auto-aggregate（自动分组）",
+          "preset_key": "xingsuan",
+          "protocol": "openai",
+          "base_url": "http://127.0.0.1:9121/v1",
+          "credential_source": "api_key",
+          "has_api_key": true,
+          "api_key_masked": "xsai****_KEY",
+          "config_revision": 1,
+          "enabled": true,
+          "last_test_status": "",
+          "last_test_at": null,
+          "last_test_error": "",
+          "balance_amount": 1234.56,
+          "balance_error": "",
+          "balance_updated_at": "2026-11-30T20:44:52.292689",
+          "latency_ms": null,
+          "latency_error": "",
+          "latency_updated_at": null
+        },
+        "models": [
+          {
+            "id": 1,
+            "provider_id": 1,
+            "provider_name": "星算AI · auto-aggregate（自动分组）",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "http://127.0.0.1:9121/v1",
+            "provider_enabled": true,
+            "model_key": "qwen3.8-flash",
+            "display_name": "qwen3.8-flash",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {},
+            "probe_status": "testing",
+            "probe_error": "",
+            "probe_started_at": null,
+            "probed_at": null,
+            "assigned_work_types": []
+          },
+          {
+            "id": 2,
+            "provider_id": 1,
+            "provider_name": "星算AI · auto-aggregate（自动分组）",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "http://127.0.0.1:9121/v1",
+            "provider_enabled": true,
+            "model_key": "deepseek-v4.1-flash",
+            "display_name": "deepseek-v4.1-flash",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {},
+            "probe_status": "testing",
+            "probe_error": "",
+            "probe_started_at": null,
+            "probed_at": null,
+            "assigned_work_types": []
+          },
+          {
+            "id": 3,
+            "provider_id": 1,
+            "provider_name": "星算AI · auto-aggregate（自动分组）",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "http://127.0.0.1:9121/v1",
+            "provider_enabled": true,
+            "model_key": "kimi-k3",
+            "display_name": "kimi-k3",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {},
+            "probe_status": "testing",
+            "probe_error": "",
+            "probe_started_at": null,
+            "probed_at": null,
+            "assigned_work_types": []
+          }
+        ],
+        "model_count": 3,
+        "removed": [],
+        "kept_in_use": [],
+        "probe_requested": {
+          "text": true,
+          "image": true,
+          "video": true
+        },
+        "assign_pending": [
+          "text_analysis",
+          "cover_classify",
+          "video_understanding"
+        ],
+        "key_created": false
+      }
+    },
+    {
+      "url": "http://127.0.0.1:39697/api/model-access/xingsuan/assign",
+      "code": 200,
+      "body": {
+        "probe_status": {
+          "testing": 3
+        },
+        "probing": true,
+        "filled_work_types": [],
+        "setup_state": {
+          "stage": "no_assignment",
+          "action": "assign_work",
+          "title": "分配工作模型",
+          "ready": false,
+          "provider_count": 1,
+          "enabled_provider_count": 1,
+          "model_count": 3,
+          "enabled_model_count": 3,
+          "assigned_work_types": [],
+          "configured_work_types": [],
+          "missing_work_types": [
+            "text_analysis",
+            "cover_classify",
+            "video_understanding"
+          ],
+          "unverified_work_types": []
+        }
+      }
+    },
+    {
+      "url": "http://127.0.0.1:39697/api/model-access/xingsuan/assign",
+      "code": 200,
+      "body": {
+        "probe_status": {
+          "passed": 3
+        },
+        "probing": false,
+        "filled_work_types": [],
+        "setup_state": {
+          "stage": "ready",
+          "action": "verify",
+          "title": "模型接入已配置",
+          "ready": true,
+          "provider_count": 1,
+          "enabled_provider_count": 1,
+          "model_count": 3,
+          "enabled_model_count": 3,
+          "assigned_work_types": [
+            "text_analysis",
+            "cover_classify",
+            "video_understanding"
+          ],
+          "configured_work_types": [
+            "text_analysis",
+            "cover_classify",
+            "video_understanding"
+          ],
+          "missing_work_types": [],
+          "unverified_work_types": []
+        }
+      }
+    }
+  ],
+  "network_after_submit": [
+    {
+      "url": "/api/auth/setup",
+      "len": 28
+    },
+    {
+      "url": "/api/model-access/xingsuan/assign",
+      "len": 0
+    },
+    {
+      "url": "/api/model-access/xingsuan/login",
+      "len": 86
+    }
+  ],
+  "after_success_dom": {
+    "overlays": 2,
+    "dialogTitles": [
+      "添加模型"
+    ],
+    "toasts": [
+      "已接入 3 个模型，正在后台检测能力"
+    ],
+    "accountInput": "accept@example.test"
+  },
+  "final_message": "已接入 3 个模型，正在后台检测能力；检测通过的会自动分配",
+  "assignments": {
+    "text_analysis": 2,
+    "cover_classify": 2,
+    "video_understanding": 1,
+    "prefilter": null
+  },
+  "balance_text": "余额 ¥1234.56",
+  "balance_after_failed_refresh": "余额 ¥1234.56 上次",
+  "relay_calls": [
+    {
+      "kind": "image_url",
+      "answer": {
+        "has_image": true,
+        "color": "green"
+      }
+    },
+    {
+      "kind": "image_url",
+      "answer": {
+        "has_image": true,
+        "color": "red"
+      }
+    },
+    {
+      "kind": "video_url",
+      "answer": {
+        "colors": [
+          "red",
+          "blue",
+          "green"
+        ],
+        "text": "XZKU"
+      }
+    }
+  ],
+  "work_dir": "/tmp/xsai-xingsuan-accept-rjzqffqw"
+}

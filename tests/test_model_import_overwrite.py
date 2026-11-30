@@ -11,6 +11,7 @@
 """
 
 import json
+from datetime import datetime
 
 import pytest
 from sqlalchemy import select
@@ -275,3 +276,24 @@ def test_provider_payload_exposes_balance_and_latency_fields(client, session):
         assert key in body, key
     # 从未刷新过 = null（前端显示「—」），不是 0。
     assert body["balance_amount"] is None and body["latency_ms"] is None
+
+
+def test_refresh_balance_failure_keeps_last_known_amount(client, session, monkeypatch):
+    """刷新失败只记错误，不能把上次的余额抹掉——问不到不等于数字变假了。"""
+    from app.core import crypto
+
+    provider = _provider(session, base_url="https://api.xsai5.xyz/v1")
+    provider.api_key_encrypted = crypto.encrypt_credential({"api_key": "sk-live"})
+    provider.balance_amount = 88.0
+    provider.balance_updated_at = datetime(2026, 11, 1, 8, 0, 0)
+    session.commit()
+
+    async def boom(request, *, timeout):
+        raise RuntimeError("gateway 502")
+
+    monkeypatch.setattr(model_protocols, "send_request", boom)
+    body = client.post(f"/api/model-access/providers/{provider.id}/refresh-balance").json()
+    assert body["balance_error"]
+    assert body["balance_amount"] == 88.0
+    # 时间也不动：它记的是「这个数字是什么时候取的」。
+    assert body["balance_updated_at"].startswith("2026-11-01T08:00:00")
