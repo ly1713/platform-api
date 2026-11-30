@@ -1,0 +1,70 @@
+{
+  "steps": [
+    {
+      "step": "登录进入工作台",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "打开模型接入页",
+      "ok": true,
+      "detail": "#/models"
+    },
+    {
+      "step": "星算账号登录表单默认出现",
+      "ok": true,
+      "detail": "[\"星算AI（推荐）\",\"账号登录，换到该账号的访问密钥\",\"导入账号下全部模型，开始检测能力\",\"检测通过的模型自动填进三个工作槽位\",\"星算邮箱\"]"
+    },
+    {
+      "step": "提供粘贴密钥回退入口",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "打开供应商管理",
+      "ok": true,
+      "detail": "供应商管理"
+    },
+    {
+      "step": "供应商卡片有余额指标",
+      "ok": true,
+      "detail": "[{\"name\":\"自定义\",\"metric\":\"余额—\",\"hasMetric\":true},{\"name\":\"星算AI\",\"metric\":\"余额—\",\"hasMetric\":true}]"
+    },
+    {
+      "step": "存在真实星算供应商",
+      "ok": true,
+      "detail": "index=1 rows=[{\"name\":\"自定义\",\"metric\":\"余额—\",\"hasMetric\":true},{\"name\":\"星算AI\",\"metric\":\"余额—\",\"hasMetric\":true}]"
+    },
+    {
+      "step": "点余额能拿到真实星算余额",
+      "ok": false,
+      "detail": "before=\"余额—\" after={\"metric\":\"余额—未取到\",\"title\":\"没取到余额：Client error '401 Unauthorized' for url 'https://api.xsai5.xyz/v1/dashboard/billing/subscription'\\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401（点击重试）\",\"flag\":\"未取到\",\"valueClass\":\"metric-value\"}"
+    },
+    {
+      "step": "balance_detail",
+      "ok": false,
+      "detail": "{\"metric\":\"余额—未取到\",\"title\":\"没取到余额：Client error '401 Unauthorized' for url 'https://api.xsai5.xyz/v1/dashboard/billing/subscription'\\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401（点击重试）\",\"flag\":\"未取到\",\"valueClass\":\"metric-value\"}",
+      "raw_before": "余额—",
+      "raw_after": {
+        "metric": "余额—未取到",
+        "title": "没取到余额：Client error '401 Unauthorized' for url 'https://api.xsai5.xyz/v1/dashboard/billing/subscription'\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401（点击重试）",
+        "flag": "未取到",
+        "valueClass": "metric-value"
+      }
+    },
+    {
+      "step": "工作分配页三个槽位在场",
+      "ok": false,
+      "detail": "{\"slots\":[\"视频理解\"],\"hasRestore\":false}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "rawErrors": [
+    "Manifest: Line: 1, column: 1, Syntax error."
+  ]
+}

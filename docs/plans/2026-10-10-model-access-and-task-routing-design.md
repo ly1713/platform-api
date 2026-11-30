@@ -1375,9 +1375,14 @@ Preflight 失败（主备都不可用、未发起任何请求）的契约：
   - 登录时读的 `balance_cents`（`xsai5.xyz` 的 `/me`）是权威值，但它依赖登录
     token，平台不留 token，所以只在登录那一刻取一次；
   - 之后点「余额」数字走的手动刷新（`POST /providers/{id}/refresh-balance`）用的是
-    普通 newapi 兼容端点 `GET /v1/dashboard/billing/{subscription,usage}`——这条
-    路径中转域（`api.xsai5.xyz`，nginx `location /` 全透传）确实提供，算出来的
-    余额与权威值同口径。
+    普通 newapi 兼容端点 `GET /v1/dashboard/billing/{subscription,usage}`。
+    **注意：这条路只在供应商确实提供 billing 端点时可用。** 2026-11-30 在 NAS 上实测
+    `api.xsai5.xyz` 对这组端点返回 `401 API 密钥无效`——注意同一把 `xsai_` 密钥打
+    `/v1/models` 和 `/v1/chat/completions` 也是 401（那次是密钥本身失效，不能据此
+    断定端点不支持）。所以「中转域是否认 `xsai_` 前缀的密钥、billing 端点是否开放」
+    仍**未经有效凭据验证**；在拿到可用密钥前，不要假设这条路一定通。
+    原先这里写的是「nginx `location /` 全透传，确实提供」，那是没有实测支撑的断言，
+    已删除。
   - 刷新失败的语义：只写 `balance_error` 并**保留上次的 `balance_amount` 与时间**。
     问不到不等于之前的数字变假了，把它抹成空会让用户以为余额丢了。
 

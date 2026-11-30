@@ -1,0 +1,14 @@
+# v1.0.14 门禁
+
+## 合并后 main 上重跑（提交 a8b46b1）
+- python -m pytest -q -> 1481 passed, 2 skipped, 33 warnings in 230.11s
+  说明：分支上是 1520 passed；少掉的 39 个来自未提交的桌面端 WIP 测试文件
+  （tests/test_desktop_launcher.py、tests/test_runtime_capabilities_api.py），
+  它们不属于本次发布，合并前已 stash。
+- npm run check --prefix web -> API types up to date + tsc 通过
+- npm run build --prefix web -> ✓ built（ModelAccess 42.67 kB）
+- python scripts/audit_frontend_api_calls.py -> hand-written calls=0 writes=0 reads=0
+
+## CI（tag v1.0.14，run 46512152311）
+- test: success（含真实 PostgreSQL 的迁移/加锁/演练专项）
+- build: success（amd64 + arm64 双架构推送 GHCR）

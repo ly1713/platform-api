@@ -1,0 +1,30 @@
+# NAS 升级后终态
+
+- 时间: 2026-11-30T21:32:46Z（updater 边车修复后 21:34Z 复核）
+
+## /api/system/version
+{"app_version":"v1.0.14","git_commit":"a8b46b15ecc17a7318f1d7b5f433447b0dacc316","build_time":"2026-11-30T20:56:09Z","version_source":"release_image","db_revision":"0036","db_head":"0036","db_in_sync":true}
+
+## .env 版本钉（修复后）
+PLATFORM_VERSION=v1.0.14
+PLATFORM_UPDATER_VERSION=v1.0.14
+
+## 容器（修复后，三个全部 v1.0.14）
+platform-api-platform-worker-1   ghcr.io/ly1713/platform-api:v1.0.14         Up (healthy)
+platform-api-platform-api-1      ghcr.io/ly1713/platform-api:v1.0.14         Up (healthy)
+platform-api-platform-updater-1  ghcr.io/ly1713/platform-api-updater:v1.0.14 Up (healthy)
+platform-api-db-1                postgres:17-alpine                          Up (healthy)
+
+## 数据量（升级前后逐项对照）
+| 表 | 升级前 | 升级后 | 一致 |
+|---|---|---|---|
+| content_source | 168 | 168 | 是 |
+| content_item | 9398 | 9398 | 是 |
+| media_asset | 9266 | 9266 | 是 |
+| job_queue | 1174 | 1179 | 是（+5 为升级期间正常入队） |
+| ai_provider | 2 | 2 | 是 |
+| ai_model | 0 | 0 | 是 |
+| model_assignment | 0 | 0 | 是 |
+
+## 数据库
+db_revision = db_head = 0036，db_in_sync = true。本次无新迁移，升级不涉及 schema 变更。

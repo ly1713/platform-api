@@ -1,0 +1,23 @@
+# NAS 升级前快照
+- 时间: 2026-11-30T21:01:18Z
+
+## /api/system/version
+{"app_version":"v1.0.13","git_commit":"312963528f082052e4b64a5d30a9c9c81450a9dc","build_time":"2026-11-23T21:49:37Z","version_source":"release_image","db_revision":"0036","db_head":"0036","db_in_sync":true}
+## .env 版本钉
+PLATFORM_VERSION=v1.0.13
+PLATFORM_UPDATER_VERSION=v1.0.13
+
+## 容器
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.13	Up 8 hours
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.13	Up 8 hours (healthy)
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.13	Up 8 hours (healthy)
+platform-api-db-1	postgres:17-alpine	Up 8 hours (healthy)
+
+## 数据量（升级前）
+content_source'='168
+content_item'='9398
+media_asset'='9266
+job_queue'='1174
+ai_provider'='2
+ai_model'='0
+model_assignment'='0
