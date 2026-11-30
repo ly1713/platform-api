@@ -106,6 +106,17 @@ def key_is_configured() -> bool:
         return False
 
 
+def key_fingerprint() -> str:
+    """本机凭据密钥的稳定指纹（不可逆，不能反推密钥）。
+
+    用途：需要一个「这台机器」的稳定标识时（例如向外部服务登记设备）用它当种子，
+    不必再单独存一份随机 ID 到库里，也不会随数据目录迁移而分裂成两台设备。
+    """
+    import hashlib
+
+    return hashlib.sha256(_load_key()).hexdigest()[:32]
+
+
 def encrypt_credential(payload: dict) -> str:
     """dict -> base64(nonce + ciphertext)"""
     key = _load_key()

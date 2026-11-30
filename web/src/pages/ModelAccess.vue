@@ -309,70 +309,124 @@
         <el-select v-model="providerPreset" style="width: 100%" @change="applyPreset">
           <el-option v-for="p in presets" :key="p.key" :label="p.label" :value="p.key" />
         </el-select>
-        <a v-if="providerPreset === 'xingsuan'" class="xingsuan-link" :href="XINGSUAN_HOME" target="_blank" rel="noopener noreferrer">
-          还没有星算AI密钥？前往官网获取 <el-icon><TopRight /></el-icon>
-        </a>
 
-        <div class="dialog-grid">
-          <div>
-            <label>请求地址</label>
-            <el-input v-model="provider.base_url" placeholder="https://api.example.com/v1" />
+        <template v-if="providerPreset === 'xingsuan' && !xsManual">
+          <section class="xs-login">
+            <ol class="xs-steps">
+              <li><b>01</b><span>账号登录，换到该账号的访问密钥</span></li>
+              <li><b>02</b><span>导入账号下全部模型，开始检测能力</span></li>
+              <li><b>03</b><span>检测通过的模型自动填进三个工作槽位</span></li>
+            </ol>
+            <div class="dialog-grid">
+              <div>
+                <label>星算邮箱</label>
+                <el-input v-model="xsAccount.email" placeholder="登录 xsai5.xyz 的邮箱" autocomplete="username" />
+              </div>
+              <div>
+                <label>密码</label>
+                <el-input
+                  v-model="xsAccount.password"
+                  type="password"
+                  show-password
+                  autocomplete="current-password"
+                  @keyup.enter="loginXingsuan"
+                />
+              </div>
+            </div>
+            <div v-if="xsCaptcha" class="xs-captcha">
+              <img :src="xsCaptcha.image_data_url" alt="图形验证码" />
+              <div>
+                <label>图形验证码</label>
+                <el-input v-model="xsAccount.captcha_code" placeholder="填图里的字符" @keyup.enter="loginXingsuan" />
+              </div>
+            </div>
+            <p v-if="xsLoginMessage" class="xs-login-msg" :class="{ err: xsLoginFailed }">
+              {{ xsLoginMessage }}
+            </p>
+            <p class="hint">
+              密码只用于这一次登录，不保存、不写日志。平台保存的是星算按账号下发的密钥密文，
+              在「供应商管理」里可以随时查看和更换。
+            </p>
+            <button class="ui-btn sm ghost xs-fallback" @click="useManualEntry">
+              已有密钥？改用粘贴 API Key 接入
+            </button>
+          </section>
+        </template>
+
+        <template v-else>
+          <a v-if="providerPreset === 'xingsuan'" class="xingsuan-link" :href="XINGSUAN_HOME" target="_blank" rel="noopener noreferrer">
+            还没有星算AI密钥？前往官网获取 <el-icon><TopRight /></el-icon>
+          </a>
+
+          <div class="dialog-grid">
+            <div>
+              <label>请求地址</label>
+              <el-input v-model="provider.base_url" placeholder="https://api.example.com/v1" />
+            </div>
+            <div>
+              <label>请求协议</label>
+              <el-select v-model="provider.protocol" style="width: 100%">
+                <el-option label="OpenAI 兼容" value="openai" />
+                <el-option label="Anthropic 原生" value="anthropic" />
+                <el-option label="Gemini 原生" value="gemini" />
+              </el-select>
+            </div>
           </div>
-          <div>
-            <label>请求协议</label>
-            <el-select v-model="provider.protocol" style="width: 100%">
-              <el-option label="OpenAI 兼容" value="openai" />
-              <el-option label="Anthropic 原生" value="anthropic" />
-              <el-option label="Gemini 原生" value="gemini" />
-            </el-select>
+
+          <label>API Key</label>
+          <el-input v-model="provider.api_key" type="password" show-password placeholder="只保存加密后的密文" />
+
+          <div class="ui-bar" style="margin-top: 4px">
+            <button class="ui-btn sm" :disabled="discovering || !provider.api_key.trim()" @click="discover">
+              {{ availableModels.length ? '重新拉取模型' : '拉取模型' }}
+            </button>
+            <span v-if="discoverMessage" class="hint">{{ discoverMessage }}</span>
           </div>
-        </div>
 
-        <label>API Key</label>
-        <el-input v-model="provider.api_key" type="password" show-password placeholder="只保存加密后的密文" />
+          <div class="model-picker">
+            <div class="model-picker-head">
+              <el-input v-model="modelSearch" clearable placeholder="搜索模型名" style="width: 220px" />
+              <span class="ui-badge">已勾选 {{ selectedModels.length }} / {{ availableModels.length }}</span>
+              <span class="grow" />
+              <button class="ui-btn sm ghost" :disabled="!availableModels.length" @click="selectAllModels">全选</button>
+              <button class="ui-btn sm ghost" @click="selectedModels = []">清空</button>
+            </div>
+            <div v-if="!availableModels.length" class="model-picker-empty">
+              填写请求地址与 API Key 后点「拉取模型」；也可以直接在下面手动输入模型名。
+            </div>
+            <el-checkbox-group v-else v-model="selectedModels" class="model-picker-list">
+              <label v-for="name in filteredModels" :key="name" class="model-picker-row">
+                <el-checkbox :value="name" />
+                <span class="mono model-name">{{ name }}</span>
+              </label>
+            </el-checkbox-group>
+            <div class="ui-bar" style="margin-top: 10px">
+              <el-input v-model="manualModel" placeholder="清单里没有？手动输入模型名后回车" @keyup.enter="addManualModel" />
+              <button class="ui-btn sm" @click="addManualModel">添加</button>
+            </div>
+          </div>
 
-        <div class="ui-bar" style="margin-top: 4px">
-          <button class="ui-btn sm" :disabled="discovering" @click="discover">
-            {{ availableModels.length ? '重新拉取模型' : '拉取模型' }}
-          </button>
-          <span v-if="discoverMessage" class="hint">{{ discoverMessage }}</span>
-        </div>
+          <el-checkbox v-model="probeVideo" style="margin-top: 12px">
+            检测视频能力（会产生极少量调用费用，将检测 {{ selectedModels.length }} 个模型）
+          </el-checkbox>
+          <p class="hint">
+            导入为「覆盖」语义：以本次勾选为准，该供应商名下未勾选的模型会被删除；
+            仍被工作分配引用的会先停用，不会静默清掉你的分配。
+          </p>
+        </template>
       </div>
-
-      <div class="model-picker">
-        <div class="model-picker-head">
-          <el-input v-model="modelSearch" clearable placeholder="搜索模型名" style="width: 220px" />
-          <span class="ui-badge">已勾选 {{ selectedModels.length }} / {{ availableModels.length }}</span>
-          <span class="grow" />
-          <button class="ui-btn sm ghost" :disabled="!availableModels.length" @click="selectAllModels">全选</button>
-          <button class="ui-btn sm ghost" @click="selectedModels = []">清空</button>
-        </div>
-        <div v-if="!availableModels.length" class="model-picker-empty">
-          填写请求地址与 API Key 后点「拉取模型」；也可以直接在下面手动输入模型名。
-        </div>
-        <el-checkbox-group v-else v-model="selectedModels" class="model-picker-list">
-          <label v-for="name in filteredModels" :key="name" class="model-picker-row">
-            <el-checkbox :value="name" />
-            <span class="mono model-name">{{ name }}</span>
-          </label>
-        </el-checkbox-group>
-        <div class="ui-bar" style="margin-top: 10px">
-          <el-input v-model="manualModel" placeholder="清单里没有？手动输入模型名后回车" @keyup.enter="addManualModel" />
-          <button class="ui-btn sm" @click="addManualModel">添加</button>
-        </div>
-      </div>
-
-      <el-checkbox v-model="probeVideo" style="margin-top: 12px">
-        检测视频能力（会产生极少量调用费用，将检测 {{ selectedModels.length }} 个模型）
-      </el-checkbox>
-      <p class="hint">
-        导入为「覆盖」语义：以本次勾选为准，该供应商名下未勾选的模型会被删除；
-        仍被工作分配引用的会先停用，不会静默清掉你的分配。
-      </p>
 
       <template #footer>
         <button class="ui-btn" @click="addDialog = false">关闭</button>
-        <button class="ui-btn primary" :disabled="!selectedModels.length || importing" @click="submitImport">
+        <button
+          v-if="providerPreset === 'xingsuan' && !xsManual"
+          class="ui-btn primary"
+          :disabled="xsLoggingIn"
+          @click="loginXingsuan"
+        >
+          {{ xsLoggingIn ? '登录中…' : '登录并自动配置' }}
+        </button>
+        <button v-else class="ui-btn primary" :disabled="!selectedModels.length || importing" @click="submitImport">
           {{ importing ? '导入中…' : '导入' }}
         </button>
       </template>
@@ -492,6 +546,13 @@ const callFilters = reactive<{ work_type: string; status: string; model_id: numb
 
 const addDialog = ref(false)
 const providerPreset = ref('xingsuan')
+// 星算默认走账号登录；只有账号走不通（验证码、账号本身没开通）才回退到粘贴密钥。
+const xsManual = ref(false)
+const xsAccount = reactive({ email: '', password: '', captcha_code: '' })
+const xsCaptcha = ref<{ id: string; image_data_url: string } | null>(null)
+const xsLoggingIn = ref(false)
+const xsLoginMessage = ref('')
+const xsLoginFailed = ref(false)
 const provider = reactive({ name: '', protocol: 'openai', base_url: '', api_key: '' })
 const selectedModels = ref<string[]>([])
 const availableModels = ref<string[]>([])
@@ -854,6 +915,11 @@ async function removeProvider(row: any) {
 function openAdd() {
   addDialog.value = true
   providerPreset.value = 'xingsuan'
+  xsManual.value = false
+  Object.assign(xsAccount, { email: '', password: '', captcha_code: '' })
+  xsCaptcha.value = null
+  xsLoginMessage.value = ''
+  xsLoginFailed.value = false
   Object.assign(provider, { name: '星算AI', protocol: 'openai', base_url: 'https://api.xsai5.xyz/v1', api_key: '' })
   selectedModels.value = []
   availableModels.value = []
@@ -865,9 +931,98 @@ function openAdd() {
 function applyPreset(key: string) {
   const preset = presets.find((p) => p.key === key)
   if (!preset) return
+  // 换回星算时回到账号登录入口：回退只对「这次改用别的供应商」生效，不是永久设置。
+  xsManual.value = key !== 'xingsuan'
   provider.protocol = preset.protocol
   provider.base_url = preset.base_url
   provider.name = preset.key === 'xingsuan' ? '星算AI' : preset.label
+}
+
+function useManualEntry() {
+  xsManual.value = true
+  xsCaptcha.value = null
+  xsLoginMessage.value = ''
+  xsLoginFailed.value = false
+}
+
+/**
+ * 账号登录：这次请求同步完成「换密钥 + 导入全部模型 + 排队探测」，所以成功后
+ * 不需要用户再勾任何模型。分配要等探测结果，交给轮询去做。
+ */
+async function loginXingsuan() {
+  if (!xsAccount.email.trim() || !xsAccount.password) {
+    xsLoginFailed.value = true
+    xsLoginMessage.value = '请填写星算邮箱和密码'
+    return
+  }
+  xsLoggingIn.value = true
+  xsLoginFailed.value = false
+  xsLoginMessage.value = xsCaptcha.value ? '正在用验证码登录…' : '正在登录星算…'
+  try {
+    const data = await apiCall('xingsuan_login_api_model_access_xingsuan_login_post', {}, { body: {
+      email: xsAccount.email.trim(),
+      password: xsAccount.password,
+      captcha_id: xsCaptcha.value?.id || '',
+      captcha_code: xsAccount.captcha_code.trim(),
+    } })
+    xsLoginFailed.value = data.status !== 'ok'
+    xsLoginMessage.value = data.message || ''
+    if (data.status === 'need_captcha') {
+      // 新验证码换掉旧的：星算的验证码是一次性的，重试必须用新的那张。
+      xsCaptcha.value = data.captcha || null
+      xsAccount.captcha_code = ''
+      return
+    }
+    if (data.status === 'invalid_credentials') {
+      if (data.captcha) {
+        xsCaptcha.value = data.captcha
+        xsAccount.captcha_code = ''
+      }
+      return
+    }
+    if (data.status !== 'ok') {
+      if (data.captcha) xsCaptcha.value = data.captcha
+      return
+    }
+
+    // 成功：密码已经没用了，立刻从内存清掉，不留到下一次打开对话框。
+    Object.assign(xsAccount, { password: '', captcha_code: '' })
+    xsCaptcha.value = null
+    let message = `已接入 ${data.model_count} 个模型，正在后台检测能力`
+    if (data.kept_in_use?.length) message += `；${data.kept_in_use.length} 个旧模型仍在分配中，已改为停用`
+    ElMessage.success(message)
+    addDialog.value = false
+    await loadAll()
+    startProbePolling()
+    await assignDiagnose()
+  } catch {
+    xsLoginFailed.value = true
+    xsLoginMessage.value = '登录请求失败，请检查网络后重试'
+  } finally {
+    xsLoggingIn.value = false
+  }
+}
+
+// 三个核心槽位里还有空的（或缺主模型）才值得发一次自动分配请求。
+const missingAssignment = computed(() => {
+  const filled = new Set(
+    (assignments.value || [])
+      .filter((row: any) => row.primary_model_id)
+      .map((row: any) => row.work_type),
+  )
+  return ['text_analysis', 'cover_classify', 'video_understanding'].some((work) => !filled.has(work))
+})
+
+/** 探测跑完（或用户中途回来）时补齐空槽位；后端可重放，所以轮询和收尾都调它。 */
+async function assignDiagnose() {
+  try {
+    const data = await apiCall('xingsuan_assign_api_model_access_xingsuan_assign_post')
+    if (data.probing) return
+    if (data.filled_work_types?.length) {
+      ElMessage.success(`已自动分配：${data.filled_work_types.map(workTitle).join('、')}`)
+      await loadAll()
+    }
+  } catch { /* axios 已提示 */ }
 }
 
 const filteredModels = computed(() => {
@@ -1053,6 +1208,9 @@ function startProbePolling(attempt = 0) {
       return
     }
     if (models.value.some((m) => m.probe_status === 'testing')) startProbePolling(attempt + 1)
+    // 探测全部结束：后端 worker 已经在探测后分配过，这里再调一次是为了覆盖
+    // 「探测结束时用户正看着页面但 worker 那条分配失败」的情况，接口可重放。
+    else void assignDiagnose()
   }, 3000)
 }
 
@@ -1113,6 +1271,9 @@ async function recommend() {
 onMounted(async () => {
   await loadAll()
   if (models.value.some((m) => m.probe_status === 'testing')) startProbePolling()
+  // 用户可能刚登录完就关页面再回来：空槽位在这里补，不依赖那次标签页还开着。
+  // 只在确实缺分配时才发这个写请求，否则每次打开页面都会记一条审计。
+  else if (missingAssignment.value) void assignDiagnose()
 })
 onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 </script>
@@ -1281,6 +1442,42 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 .metric-label { color: var(--muted); font-size: var(--fs-xs); }
 .metric-value { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--ink-2); }
 .metric-value.err { color: var(--danger, #c0392b); }
+.xs-login {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  background: var(--surface-2);
+}
+.xs-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.xs-steps li { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.xs-steps b {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.04em;
+}
+.xs-steps span { color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.45; }
+.xs-captcha { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: end; }
+.xs-captcha img {
+  height: 40px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  display: block;
+}
+.xs-login-msg { margin: 0; font-size: var(--fs-sm); color: var(--ok); line-height: 1.5; }
+.xs-login-msg.err { color: var(--danger); }
+.xs-fallback { align-self: flex-start; }
 .dialog-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
 .dialog-grid label { display: block; margin-bottom: 4px; }
 .model-picker { margin-top: 12px; border: 1px solid var(--line); background: var(--surface-2); }
@@ -1299,6 +1496,10 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   .xingsuan-mark { display: none; }
   .xingsuan-actions { grid-column: 1; align-items: flex-start; flex-direction: column; gap: 8px; }
   .xingsuan-note { white-space: normal; }
+}
+@media (max-width: 620px) {
+  .xs-steps { grid-template-columns: 1fr; }
+  .xs-captcha { grid-template-columns: 1fr; }
 }
 @media (max-width: 1100px) { .assignment-grid { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {

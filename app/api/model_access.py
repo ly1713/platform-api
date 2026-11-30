@@ -625,6 +625,189 @@ def provider_import_models(
     return {"provider": _mask_provider(provider), **result}
 
 
+# ---------------- 星算账号一站式接入 ----------------
+# 一条路径取代「去官网建密钥 → 复制 → 粘贴 → 勾模型 → 手动分配」：
+# 邮箱+密码登录星算，拿到该账号的密钥与可见模型，一次配好并开始实测。
+# 只有「先登录再探测」这一步是同步的；工作分配要等探测通过，否则等于跳过能力闸门。
+def _login_device_id() -> str:
+    """默认设备标识。
+
+    优先绑到本机凭据密钥（同一台机器每次登录都是同一台设备），密钥不可用时退回
+    主机名。刻意不用随机值：星算按设备记账，换一次 id 就多占一个在线名额。
+    """
+    import platform as _platform
+
+    from app.modules.xingsuan_account import device_id_for
+
+    seed = ""
+    try:
+        from app.core import crypto as _crypto
+
+        seed = _crypto.key_fingerprint()
+    except Exception:  # noqa: BLE001 设备标识不能因为取指纹失败就整条流程不可用
+        seed = ""
+    return device_id_for(seed or _platform.node() or "platform-api")
+
+
+async def _xingsuan_login_flow(body: schemas.XingsuanLoginIn) -> tuple[schemas.XingsuanLoginOut, dict]:
+    """登录 → 选分组 → 取密钥。返回 ``(响应, 目录)``；失败时响应已带 status。"""
+    from app.config import settings
+    from app.modules import xingsuan_account
+
+    email = (body.email or "").strip()
+    password = body.password or ""
+    if not email or not password:
+        return (
+            schemas.XingsuanLoginOut(status="error", message="请填写星算邮箱和密码"),
+            {},
+        )
+
+    client = xingsuan_account.XingsuanAccountClient(site=settings.xingsuan_site)
+    outcome = await client.login(
+        email=email,
+        password=password,
+        device_id=_login_device_id(),
+        device_name="星采工作台",
+        captcha=(body.captcha_id, body.captcha_code) if (body.captcha_id and body.captcha_code) else None,
+    )
+    if outcome.status in ("need_captcha", "invalid_credentials", "error"):
+        return (
+            schemas.XingsuanLoginOut(
+                status=outcome.status,
+                # 上游可能把请求体（含密码）回显在报错正文里，出站前一律擦一遍。
+                message=crypto.redact_text(outcome.message, extra_secrets=(password,))[:300],
+                captcha=(
+                    schemas.XingsuanCaptchaOut(
+                        id=outcome.captcha.id, image_data_url=outcome.captcha.image_data_url
+                    )
+                    if outcome.captcha is not None
+                    else None
+                ),
+            ),
+            {},
+        )
+
+    try:
+        catalog = await client.list_group_models()
+    except xingsuan_account.XingsuanError as exc:
+        return (
+            schemas.XingsuanLoginOut(
+                status="error", message=crypto.redact_text(str(exc), extra_secrets=(password,))[:300]
+            ),
+            {},
+        )
+    from app.services.xingsuan_provision import _pick_bucket
+
+    bucket = _pick_bucket(catalog)
+    if not bucket:
+        return (
+            schemas.XingsuanLoginOut(
+                status="error",
+                message="该星算账号下没有可用的模型分组密钥；请先在星算官网开通模型服务",
+            ),
+            {},
+        )
+    try:
+        material = await client.fetch_api_key_material(group_id=str(bucket.get("group_id") or ""))
+    except xingsuan_account.XingsuanError as exc:
+        return (
+            schemas.XingsuanLoginOut(
+                status="error", message=crypto.redact_text(str(exc), extra_secrets=(password,))[:300]
+            ),
+            {},
+        )
+    api_key = str(material.get("api_key") or material.get("secret") or "").strip()
+    if not api_key:
+        return (
+            schemas.XingsuanLoginOut(status="error", message="星算没有返回可用的访问密钥，请稍后重试"),
+            {},
+        )
+    # 把密钥补进 bucket 供下游使用，避免再透传一遍函数参数。
+    bucket = dict(bucket)
+    bucket["_api_key"] = api_key
+    bucket["_key_created"] = bool(material.get("created"))
+    return schemas.XingsuanLoginOut(status="ok", message=""), {"catalog": catalog, "bucket": bucket}
+
+
+@router.post("/xingsuan/login", response_model=schemas.XingsuanLoginOut)
+async def xingsuan_login(
+    body: schemas.XingsuanLoginIn,
+    db: Session = Depends(get_db),
+    actor=Depends(_sensitive("operate")),
+):
+    """用星算账号密码登录，随后自动导入该账号的模型并开始能力检测。"""
+    started = time.time()
+    partial, context = await _xingsuan_login_flow(body)
+    if partial.status != "ok":
+        _api_log(db, actor, "model_access.xingsuan_login", partial.status, started)
+        return partial
+
+    from app.services import xingsuan_provision
+
+    bucket = context["bucket"]
+    catalog = context["catalog"]
+    account_label = str(bucket.get("key_name") or "")
+    result = xingsuan_provision.provision_account(
+        db,
+        catalog=catalog,
+        api_key=str(bucket.get("_api_key") or ""),
+        account_label=account_label,
+    )
+    db.commit()
+
+    # 探测：每个模型按自己声明的能力决定测哪几项（视频最贵，不声明就不测）。
+    specs = result.to_dict_extra.get("probe_specs") or {}
+    for model_id, spec in specs.items():
+        _enqueue_probe(db, int(model_id), spec)
+
+    rows = db.scalars(
+        select(AiModel).where(AiModel.provider_id == result.provider_id).order_by(AiModel.id)
+    ).all()
+    provider = db.get(AiProvider, result.provider_id)
+    _api_log(db, actor, "model_access.xingsuan_login", "ok", started)
+    return schemas.XingsuanLoginOut(
+        status="ok",
+        message=f"已接入 {len(rows)} 个模型，正在后台检测能力；检测通过的会自动分配",
+        provider=_mask_provider(provider) if provider else None,
+        models=[_model_payload(db, row) for row in rows],
+        model_count=len(rows),
+        removed=result.removed,
+        kept_in_use=result.kept_in_use,
+        probe_requested=result.probe_requested,
+        assign_pending=list(REQUIRED_WORK_TYPES),
+        key_created=bool(bucket.get("_key_created")),
+    )
+
+
+@router.post("/xingsuan/assign", response_model=schemas.XingsuanAssignOut)
+def xingsuan_assign(
+    db: Session = Depends(get_db),
+    actor=Depends(_sensitive("operate")),
+):
+    """把检测通过的空槽位自动补上，并回报检测进度。
+
+    前端轮询它：既拿到「还在测几个」，也在全部测完后完成自动分配。做成接口而不是
+    只在 worker 里做，是因为用户可能刚点完就关页面、稍后回来看——结果必须可重放。
+    """
+    started = time.time()
+    from app.services import xingsuan_provision
+
+    pending = db.scalars(
+        select(AiModel).where(AiModel.probe_status == "testing")
+    ).all()
+    counts: dict[str, int] = {}
+    for row in db.scalars(select(AiModel)).all():
+        counts[row.probe_status or "untested"] = counts.get(row.probe_status or "untested", 0) + 1
+    filled = xingsuan_provision.assign_after_probe(db)
+    _api_log(db, actor, "model_access.xingsuan_assign", "ok", started)
+    return schemas.XingsuanAssignOut(
+        probe_status=counts,
+        probing=bool(pending),
+        filled_work_types=filled,
+        setup_state=model_access_setup_state(db),
+    )
+
+
 # ---------------- 模型 ----------------
 @router.get("/models", response_model=list[schemas.ModelOut])
 def list_models(

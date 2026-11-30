@@ -696,6 +696,20 @@ async def handle_breakdown(db: Session, payload: dict, job=None) -> None:
         raise queue.NonRetryableJobError(str(exc)) from exc
 
 
+async def _assign_after_probe(db: Session) -> None:
+    """探测结束后补齐空的工作槽位；这里失败不能把探测本身判成失败。"""
+    from app.services.xingsuan_provision import assign_after_probe
+
+    try:
+        filled = assign_after_probe(db)
+    except Exception:  # noqa: BLE001 分配是收尾动作，探测结论已经落库，不该被它回滚
+        db.rollback()
+        logger.exception("探测后自动分配工作模型失败")
+        return
+    if filled:
+        logger.info("探测完成后自动分配工作模型：%s", "、".join(filled))
+
+
 async def handle_probe_model(db: Session, payload: dict, job=None) -> None:
     """执行模型能力探测；模型被删除时安全退出，重复探测不互相覆盖。"""
     from app.services.model_probe import probe_model
@@ -714,6 +728,10 @@ async def handle_probe_model(db: Session, payload: dict, job=None) -> None:
             image=bool(spec.get("image", True)),
             video=bool(spec.get("video", True)),
         )
+        # 「登录一次就配好」的最后一步在这里：能力是实测出来的，分配必须等实测
+        # 通过。放在 worker 而不是等前端来点，是因为用户点完登录就可能关页面；
+        # 分配不该依赖某个标签页还开着。
+        await _assign_after_probe(db)
     except Exception:
         model = db.get(AiModel, model_id)
         if model is not None and model.probe_status == "testing":

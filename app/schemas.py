@@ -433,6 +433,28 @@ class VersionOut(BaseModel):
     db_in_sync: bool
 
 
+class RuntimeCapabilityOut(BaseModel):
+    key: str
+    label: str
+    available: bool
+    required: bool
+    detail: str
+    fix: str
+    # 面向普通用户的「为什么现在用不了」。为空表示可用。
+    user_message: str = ""
+
+
+class RuntimeCapabilitiesOut(BaseModel):
+    """运行能力探测（公开只读）。
+
+    前端在用户**点下**依赖可选组件的操作前必须先查这个，否则用户会点了之后
+    才收到一条语焉不详的失败——那是交互黑洞。只暴露"能不能用 / 缺什么 /
+    怎么补"，不含任何凭证或路径隐私。
+    """
+
+    capabilities: list[RuntimeCapabilityOut] = []
+
+
 class UpdateCheckOut(BaseModel):
     ok: bool = True
     current: str = ""
@@ -1039,6 +1061,52 @@ class ModelImportOut(BaseModel):
 
 class ProviderImportOut(ModelImportOut):
     provider: ProviderOut
+
+
+class XingsuanCaptchaOut(BaseModel):
+    """登录失败到阈值后星算要求的图形验证码（data URL，直接可显示）。"""
+
+    id: str
+    image_data_url: str
+
+
+class XingsuanLoginIn(BaseModel):
+    email: str
+    # 密码只在请求体内出现一次，不入库、不进日志，也不回显。
+    password: str
+    captcha_id: str = ""
+    captcha_code: str = ""
+
+
+class XingsuanLoginOut(BaseModel):
+    """账号接入结果。
+
+    ``status``：``ok`` 已配好 / ``need_captcha`` 需图形验证码（带 ``captcha``）/
+    ``invalid_credentials`` 密码错误 / ``error`` 其它失败。
+    ``provider``、``models`` 只在 ``ok`` 时有值；``assignments_pending`` 列出还需
+    等检测跑完才会自动分配的工作槽位。
+    """
+
+    status: str
+    message: str = ""
+    captcha: XingsuanCaptchaOut | None = None
+    provider: ProviderOut | None = None
+    models: list[ModelOut] = []
+    model_count: int = 0
+    removed: list[str] = []
+    kept_in_use: list[str] = []
+    probe_requested: dict[str, bool] = {}
+    assign_pending: list[str] = []
+    key_created: bool = False
+
+
+class XingsuanAssignOut(BaseModel):
+    """探测进度与自动分配结果，供前端轮询。"""
+
+    probe_status: dict[str, int] = {}
+    probing: bool = False
+    filled_work_types: list[str] = []
+    setup_state: SetupStateOut
 
 
 class ProviderTestOut(BaseModel):

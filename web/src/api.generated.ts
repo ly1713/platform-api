@@ -1351,6 +1351,22 @@ export interface RetryAllOut {
   "retried": number
 }
 
+/** RuntimeCapabilitiesOut */
+export interface RuntimeCapabilitiesOut {
+  "capabilities"?: RuntimeCapabilityOut[]
+}
+
+/** RuntimeCapabilityOut */
+export interface RuntimeCapabilityOut {
+  "key": string
+  "label": string
+  "available": boolean
+  "required": boolean
+  "detail": string
+  "fix": string
+  "user_message"?: string
+}
+
 /** SetupRequest */
 export interface SetupRequest {
   "password": string
@@ -1663,6 +1679,43 @@ export interface VersionOut {
   "db_in_sync": boolean
 }
 
+/** XingsuanAssignOut */
+export interface XingsuanAssignOut {
+  "probe_status"?: Record<string, number>
+  "probing"?: boolean
+  "filled_work_types"?: string[]
+  "setup_state": SetupStateOut
+}
+
+/** XingsuanCaptchaOut */
+export interface XingsuanCaptchaOut {
+  "id": string
+  "image_data_url": string
+}
+
+/** XingsuanLoginIn */
+export interface XingsuanLoginIn {
+  "email": string
+  "password": string
+  "captcha_id"?: string
+  "captcha_code"?: string
+}
+
+/** XingsuanLoginOut */
+export interface XingsuanLoginOut {
+  "status": string
+  "message"?: string
+  "captcha"?: XingsuanCaptchaOut | null
+  "provider"?: ProviderOut | null
+  "models"?: ModelOut[]
+  "model_count"?: number
+  "removed"?: string[]
+  "kept_in_use"?: string[]
+  "probe_requested"?: Record<string, boolean>
+  "assign_pending"?: string[]
+  "key_created"?: boolean
+}
+
 export interface ApiPaths {
   "/api/accounts": {
     "GET": "list_accounts_api_accounts_get"
@@ -1921,6 +1974,12 @@ export interface ApiPaths {
   "/api/model-access/providers/{provider_id}/test": {
     "POST": "test_provider_api_model_access_providers__provider_id__test_post"
   }
+  "/api/model-access/xingsuan/assign": {
+    "POST": "xingsuan_assign_api_model_access_xingsuan_assign_post"
+  }
+  "/api/model-access/xingsuan/login": {
+    "POST": "xingsuan_login_api_model_access_xingsuan_login_post"
+  }
   "/api/pipeline/ai-schedule": {
     "GET": "pipeline_ai_schedule_api_pipeline_ai_schedule_get"
   }
@@ -2031,6 +2090,9 @@ export interface ApiPaths {
   "/api/system/breakdown-settings": {
     "GET": "get_breakdown_settings_api_api_system_breakdown_settings_get"
     "PUT": "update_breakdown_settings_api_api_system_breakdown_settings_put"
+  }
+  "/api/system/capabilities": {
+    "GET": "get_capabilities_api_system_capabilities_get"
   }
   "/api/system/comment-settings": {
     "GET": "get_comment_settings_api_api_system_comment_settings_get"
@@ -2166,6 +2228,8 @@ export type discover_models_api_model_access_providers_provider_id_discover_mode
 export type refresh_balance_api_model_access_providers_provider_id_refresh_balance_postResponse = ProviderOut
 export type refresh_latency_api_model_access_providers_provider_id_refresh_latency_postResponse = ProviderOut
 export type test_provider_api_model_access_providers_provider_id_test_postResponse = ProviderTestOut
+export type xingsuan_assign_api_model_access_xingsuan_assign_postResponse = XingsuanAssignOut
+export type xingsuan_login_api_model_access_xingsuan_login_postResponse = XingsuanLoginOut
 export type pipeline_ai_schedule_api_pipeline_ai_schedule_getResponse = AiScheduleOut
 export type list_alerts_api_pipeline_alerts_getResponse = QueueAlertList
 export type acknowledge_alert_api_pipeline_alerts_alert_id_acknowledge_postResponse = AlertActionOut
@@ -2193,6 +2257,7 @@ export type get_ai_schedule_api_api_system_ai_schedule_getResponse = AiScheduleO
 export type update_ai_schedule_api_api_system_ai_schedule_putResponse = AiScheduleUpdateOut
 export type get_breakdown_settings_api_api_system_breakdown_settings_getResponse = BreakdownSettingsOut
 export type update_breakdown_settings_api_api_system_breakdown_settings_putResponse = BreakdownSettingsUpdateOut
+export type get_capabilities_api_system_capabilities_getResponse = RuntimeCapabilitiesOut
 export type get_comment_settings_api_api_system_comment_settings_getResponse = CommentSettingsOut
 export type update_comment_settings_api_api_system_comment_settings_putResponse = OkOut
 export type diagnostics_api_system_diagnostics_getResponse = DiagnosticsOut
@@ -2294,6 +2359,8 @@ export interface ApiResponses {
   "refresh_balance_api_model_access_providers__provider_id__refresh_balance_post": refresh_balance_api_model_access_providers_provider_id_refresh_balance_postResponse
   "refresh_latency_api_model_access_providers__provider_id__refresh_latency_post": refresh_latency_api_model_access_providers_provider_id_refresh_latency_postResponse
   "test_provider_api_model_access_providers__provider_id__test_post": test_provider_api_model_access_providers_provider_id_test_postResponse
+  "xingsuan_assign_api_model_access_xingsuan_assign_post": xingsuan_assign_api_model_access_xingsuan_assign_postResponse
+  "xingsuan_login_api_model_access_xingsuan_login_post": xingsuan_login_api_model_access_xingsuan_login_postResponse
   "pipeline_ai_schedule_api_pipeline_ai_schedule_get": pipeline_ai_schedule_api_pipeline_ai_schedule_getResponse
   "list_alerts_api_pipeline_alerts_get": list_alerts_api_pipeline_alerts_getResponse
   "acknowledge_alert_api_pipeline_alerts__alert_id__acknowledge_post": acknowledge_alert_api_pipeline_alerts_alert_id_acknowledge_postResponse
@@ -2321,6 +2388,7 @@ export interface ApiResponses {
   "update_ai_schedule_api_api_system_ai_schedule_put": update_ai_schedule_api_api_system_ai_schedule_putResponse
   "get_breakdown_settings_api_api_system_breakdown_settings_get": get_breakdown_settings_api_api_system_breakdown_settings_getResponse
   "update_breakdown_settings_api_api_system_breakdown_settings_put": update_breakdown_settings_api_api_system_breakdown_settings_putResponse
+  "get_capabilities_api_system_capabilities_get": get_capabilities_api_system_capabilities_getResponse
   "get_comment_settings_api_api_system_comment_settings_get": get_comment_settings_api_api_system_comment_settings_getResponse
   "update_comment_settings_api_api_system_comment_settings_put": update_comment_settings_api_api_system_comment_settings_putResponse
   "diagnostics_api_system_diagnostics_get": diagnostics_api_system_diagnostics_getResponse
@@ -2375,6 +2443,7 @@ export type create_provider_api_model_access_providers_postBody = ProviderIn
 export type provider_import_models_api_model_access_providers_import_models_postBody = ProviderImportBody
 export type preview_models_api_model_access_providers_preview_models_postBody = PreviewModelsBody
 export type patch_provider_api_model_access_providers_provider_id_patchBody = ProviderPatch
+export type xingsuan_login_api_model_access_xingsuan_login_postBody = XingsuanLoginIn
 export type skill_update_cookie_api_skills_accounts_cookie_postBody = CookieUpdateBody
 export type skill_export_assets_api_skills_assets_export_postBody = ExportBody
 export type skill_delete_asset_api_skills_assets_asset_id_delete_postBody = Record<string, unknown>
@@ -2426,6 +2495,7 @@ export interface ApiRequestBodies {
   "provider_import_models_api_model_access_providers_import_models_post": provider_import_models_api_model_access_providers_import_models_postBody
   "preview_models_api_model_access_providers_preview_models_post": preview_models_api_model_access_providers_preview_models_postBody
   "patch_provider_api_model_access_providers__provider_id__patch": patch_provider_api_model_access_providers_provider_id_patchBody
+  "xingsuan_login_api_model_access_xingsuan_login_post": xingsuan_login_api_model_access_xingsuan_login_postBody
   "skill_update_cookie_api_skills_accounts_cookie_post": skill_update_cookie_api_skills_accounts_cookie_postBody
   "skill_export_assets_api_skills_assets_export_post": skill_export_assets_api_skills_assets_export_postBody
   "skill_delete_asset_api_skills_assets__asset_id__delete_post": skill_delete_asset_api_skills_assets_asset_id_delete_postBody
@@ -2473,6 +2543,7 @@ export interface ApiRequiredBodyOperations {
   "provider_import_models_api_model_access_providers_import_models_post": true
   "preview_models_api_model_access_providers_preview_models_post": true
   "patch_provider_api_model_access_providers__provider_id__patch": true
+  "xingsuan_login_api_model_access_xingsuan_login_post": true
   "skill_update_cookie_api_skills_accounts_cookie_post": true
   "skill_export_assets_api_skills_assets_export_post": true
   "skill_delete_asset_api_skills_assets__asset_id__delete_post": true
@@ -2938,6 +3009,8 @@ export const apiRoutes = {
   "refresh_balance_api_model_access_providers__provider_id__refresh_balance_post": { method: "POST", path: "/api/model-access/providers/{provider_id}/refresh-balance" },
   "refresh_latency_api_model_access_providers__provider_id__refresh_latency_post": { method: "POST", path: "/api/model-access/providers/{provider_id}/refresh-latency" },
   "test_provider_api_model_access_providers__provider_id__test_post": { method: "POST", path: "/api/model-access/providers/{provider_id}/test" },
+  "xingsuan_assign_api_model_access_xingsuan_assign_post": { method: "POST", path: "/api/model-access/xingsuan/assign" },
+  "xingsuan_login_api_model_access_xingsuan_login_post": { method: "POST", path: "/api/model-access/xingsuan/login" },
   "pipeline_ai_schedule_api_pipeline_ai_schedule_get": { method: "GET", path: "/api/pipeline/ai-schedule" },
   "list_alerts_api_pipeline_alerts_get": { method: "GET", path: "/api/pipeline/alerts" },
   "acknowledge_alert_api_pipeline_alerts__alert_id__acknowledge_post": { method: "POST", path: "/api/pipeline/alerts/{alert_id}/acknowledge" },
@@ -2979,6 +3052,7 @@ export const apiRoutes = {
   "update_ai_schedule_api_api_system_ai_schedule_put": { method: "PUT", path: "/api/system/ai-schedule" },
   "get_breakdown_settings_api_api_system_breakdown_settings_get": { method: "GET", path: "/api/system/breakdown-settings" },
   "update_breakdown_settings_api_api_system_breakdown_settings_put": { method: "PUT", path: "/api/system/breakdown-settings" },
+  "get_capabilities_api_system_capabilities_get": { method: "GET", path: "/api/system/capabilities" },
   "get_comment_settings_api_api_system_comment_settings_get": { method: "GET", path: "/api/system/comment-settings" },
   "update_comment_settings_api_api_system_comment_settings_put": { method: "PUT", path: "/api/system/comment-settings" },
   "diagnostics_api_system_diagnostics_get": { method: "GET", path: "/api/system/diagnostics" },
