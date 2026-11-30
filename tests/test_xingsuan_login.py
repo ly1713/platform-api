@@ -51,12 +51,15 @@ def _catalog(*, video: bool = True) -> dict:
 class _FakeClient:
     """按脚本回放的星算客户端；只替换 HTTP 层，编排逻辑照跑。"""
 
-    def __init__(self, *, login_outcome, catalog=None, material=None):
+    def __init__(self, *, login_outcome, catalog=None, material=None, balance=None, balance_raises=False):
         self._login_outcome = login_outcome
         self._catalog = catalog if catalog is not None else _catalog()
         self._material = material if material is not None else {"api_key": "xsai_ext_at_SECRET", "created": True}
+        self._balance = balance
+        self._balance_raises = balance_raises
         self.login_calls: list[dict] = []
         self.material_calls: list[str] = []
+        self.balance_calls = 0
 
     async def login(self, **kwargs):
         self.login_calls.append(kwargs)
@@ -68,6 +71,12 @@ class _FakeClient:
     async def fetch_api_key_material(self, *, group_id):
         self.material_calls.append(group_id)
         return self._material
+
+    async def fetch_balance(self):
+        self.balance_calls += 1
+        if self._balance_raises:
+            raise RuntimeError("me endpoint exploded")
+        return self._balance
 
 
 @pytest.fixture()
@@ -369,3 +378,79 @@ def test_failed_login_writes_no_secret_to_settings(client, session, fake_ok):
     rows = session.scalars(select(SystemSetting)).all()
     assert not [row for row in rows if row.key.startswith("llm_")]
     assert not [row for row in rows if "SECRET" in (row.value or "")]
+
+
+# ---------------------------------------------------------------- 余额
+def test_login_saves_authoritative_balance(client, session, monkeypatch):
+    """登录顺手读到的权威余额要当场落库，用户一进页面就能看到。"""
+    fake = _FakeClient(
+        login_outcome=xingsuan_account.LoginOutcome(status="ok", access_token="at", user_email="a@b.test"),
+        balance=123.45,
+    )
+    monkeypatch.setattr(xingsuan_account, "XingsuanAccountClient", lambda *, site, timeout=30.0: fake)
+    resp = client.post("/api/model-access/xingsuan/login", json=_payload())
+    assert resp.status_code == 200, resp.text
+    assert fake.balance_calls == 1
+
+    provider = session.scalar(select(AiProvider))
+    assert provider.balance_amount == 123.45
+    assert provider.balance_error == ""
+    assert provider.balance_updated_at is not None
+    # 余额要能在供应商列表里读到（界面就靠这个字段）。
+    listed = client.get("/api/model-access/providers").json()[0]
+    assert listed["balance_amount"] == 123.45
+
+
+def test_balance_failure_does_not_fail_the_login(client, session, monkeypatch):
+    """读余额失败不能把已经拿到的密钥和模型一起丢掉——它是附加信息。"""
+    fake = _FakeClient(
+        login_outcome=xingsuan_account.LoginOutcome(status="ok", access_token="at", user_email="a@b.test"),
+        balance_raises=True,
+    )
+    monkeypatch.setattr(xingsuan_account, "XingsuanAccountClient", lambda *, site, timeout=30.0: fake)
+    resp = client.post("/api/model-access/xingsuan/login", json=_payload())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "ok"
+    assert body["model_count"] == 2
+
+    provider = session.scalar(select(AiProvider))
+    # 没读到就是「没读到」：可空字段留空，不能填 0 冒充「余额为零」。
+    assert provider.balance_amount is None
+    assert provider.balance_updated_at is None
+
+
+def test_missing_balance_field_leaves_value_empty(client, session, monkeypatch):
+    """上游没给 balance_cents 时同样留空，不猜。"""
+    fake = _FakeClient(
+        login_outcome=xingsuan_account.LoginOutcome(status="ok", access_token="at", user_email="a@b.test"),
+        balance=None,
+    )
+    monkeypatch.setattr(xingsuan_account, "XingsuanAccountClient", lambda *, site, timeout=30.0: fake)
+    client.post("/api/model-access/xingsuan/login", json=_payload())
+    assert session.scalar(select(AiProvider)).balance_amount is None
+
+
+def test_fetch_balance_converts_cents_to_yuan(monkeypatch):
+    """balance_cents 是「分」，换算是唯一的加工——不做任何猜测性改写。"""
+    client = xingsuan_account.XingsuanAccountClient(site="https://xsai5.xyz")
+
+    async def _reply(payload, status=200):
+        async def _request(method, path, *, json_body=None, auth=False):
+            assert path.endswith("/me")
+            return status, payload
+
+        monkeypatch.setattr(client, "_request", _request)
+        return await client.fetch_balance()
+
+    import asyncio
+
+    assert asyncio.run(_reply({"user": {"balance_cents": 12345}})) == 123.45
+    # 兼容直接平铺（上游历史上两种形状都出现过）
+    assert asyncio.run(_reply({"balance_cents": 100})) == 1.0
+    # 0 分是真实值（没钱），必须保留成 0.0 而不是 None。
+    assert asyncio.run(_reply({"balance_cents": 0})) == 0.0
+    # 没这个字段 → None（不知道），不是 0（零余额）。
+    assert asyncio.run(_reply({"user": {"email": "a@b.test"}})) is None
+    # 非 2xx → None
+    assert asyncio.run(_reply({"balance_cents": 100}, status=500)) is None

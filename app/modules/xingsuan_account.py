@@ -28,6 +28,7 @@ _LOGIN_PATH = "/api/desktop/v1/auth/login"
 _CAPTCHA_PATH = "/api/desktop/v1/auth/captcha"
 _GROUP_MODELS_PATH = "/api/desktop/v1/me/group-models"
 _KEY_MATERIAL_PATH = "/api/desktop/v1/me/api-key/material"
+_ME_PATH = "/api/desktop/v1/me"
 
 # 星算对缺 UA 的请求在边缘层直接 403；带上明确客户端标识既过闸，也便于对面排查。
 _CLIENT_HEADER = "xingsuan-workbench/platform-api"
@@ -223,6 +224,30 @@ class XingsuanAccountClient:
             code, message, _details = _error_of(payload)
             raise XingsuanError(message or code or f"读取账号模型失败（HTTP {status}）")
         return payload
+
+    async def fetch_balance(self) -> float | None:
+        """当前账号的**权威可用余额**（元）；读不到返回 None。
+
+        为什么读 ``/me`` 而不是像普通供应商那样走 newapi 兼容的两个端点：
+        ``/me`` 直接下发 ``balance_cents``（星算服务端算好的真实可用余额），
+        一次请求拿到结果，不依赖中转域是否暴露 billing 端点，也不用做
+        「额度 - 已用」的减法——那个减法里的 ``total_usage`` 单位坑极多。
+
+        注意 ``balance_cents`` 是**向下取整到分**的整数，所以 0 可能代表
+        「真的没钱」也可能代表「还剩不到 1 分」。这里只做单位换算，
+        不替上游改写语义。
+        """
+        status, payload = await self._request("GET", _ME_PATH, auth=True)
+        if status >= 400 or not isinstance(payload, dict):
+            return None
+        user = payload.get("user") if isinstance(payload.get("user"), dict) else payload
+        cents = user.get("balance_cents")
+        if cents is None:
+            return None
+        try:
+            return round(float(cents) / 100.0, 2)
+        except (TypeError, ValueError):
+            return None
 
     async def fetch_api_key_material(self, *, group_id: str) -> dict:
         """取某分组下可直接用于调用的密钥明文。

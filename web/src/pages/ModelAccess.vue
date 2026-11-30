@@ -465,11 +465,19 @@
             <div class="provider-metrics">
               <button
                 class="metric"
-                :title="p.balance_error ? `刷新失败：${p.balance_error}` : '点击刷新余额（手动）'"
+                :title="balanceTitle(p)"
+                :disabled="refreshingBalance === p.id"
                 @click="refreshBalance(p)"
               >
                 <span class="metric-label">余额</span>
-                <span class="metric-value" :class="{ err: p.balance_error }">{{ fmtBalance(p) }}</span>
+                <span class="metric-value" :class="{ stale: p.balance_error && p.balance_amount != null }">
+                  {{ refreshingBalance === p.id ? '刷新中…' : fmtBalance(p) }}
+                </span>
+                <!-- 刷新失败但还留着上次数字：标注成「上次结果」，不能让红色数字
+                     看起来像余额真的变成了这个数，更不能像余额没了。 -->
+                <span v-if="p.balance_error" class="metric-flag" :title="p.balance_error">
+                  {{ p.balance_amount == null ? '未取到' : '上次' }}
+                </span>
               </button>
               <button
                 class="metric"
@@ -1094,11 +1102,37 @@ async function submitImport() {
   }
 }
 
+/** 余额刷新中：让用户知道点下去有反应（外部请求最长 15s，没有反馈会以为没点到）。 */
+const refreshingBalance = ref(0)
+
+function balanceTitle(p: any) {
+  if (p.balance_error) {
+    return p.balance_amount == null
+      ? `没取到余额：${p.balance_error}（点击重试）`
+      : `刷新失败：${p.balance_error}\n显示的是${fmtBalanceTime(p)}的结果（点击重试）`
+  }
+  if (p.balance_amount == null) return '点击查询余额（手动，不自动轮询）'
+  return `${fmtBalanceTime(p)}刷新（点击重新查询）`
+}
+
+function fmtBalanceTime(p: any) {
+  if (!p.balance_updated_at) return ''
+  const d = new Date(p.balance_updated_at.endsWith('Z') ? p.balance_updated_at : `${p.balance_updated_at}Z`)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  // 同年只显示「月-日 时:分」，跨年才带年份，避免每次都占满一行。
+  const stamp = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return d.getFullYear() === new Date().getFullYear() ? `${stamp} ` : `${d.getFullYear()}-${stamp} `
+}
+
 async function refreshBalance(row: any) {
+  refreshingBalance.value = row.id
   try {
     await apiCall('refresh_balance_api_model_access_providers__provider_id__refresh_balance_post', { provider_id: row.id })
     await loadProviders()
-  } catch { /* axios 已提示 */ }
+  } catch { /* axios 已提示 */ } finally {
+    refreshingBalance.value = 0
+  }
 }
 
 async function refreshLatency(row: any) {
@@ -1442,6 +1476,19 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 .metric-label { color: var(--muted); font-size: var(--fs-xs); }
 .metric-value { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--ink-2); }
 .metric-value.err { color: var(--danger, #c0392b); }
+/* 陈旧值不用红色：红色读作「出事了」，而这里只是「这次没问到」。
+   用墨色 + 一个「上次」小旗标，数字照旧可信，来源说得清楚。 */
+.metric-value.stale { color: var(--ink-2); opacity: 0.72; }
+.metric-flag {
+  padding: 0 4px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+}
+.metric:disabled { cursor: progress; }
+.metric:disabled .metric-value { color: var(--muted); }
 .xs-login {
   display: flex;
   flex-direction: column;

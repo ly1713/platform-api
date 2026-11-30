@@ -38,6 +38,8 @@ PASSWORD = "accept-pass-1"
 XS_EMAIL = "accept@example.test"
 XS_PASSWORD = "xs-account-pass-9f3a"
 CAPTCHA_CODE = "ab12"
+# 权威余额（分）：123456 分 = ¥1234.56，界面上必须显示成这个数。
+BALANCE_CENTS = 123456
 
 
 def _captcha_png_data_url() -> str:
@@ -253,6 +255,9 @@ class _FakeXingsuan(BaseHTTPRequestHandler):
             )
         if self.path.startswith("/api/desktop/v1/me/api-key/material"):
             return self._json(200, {"api_key": _RELAY_KEY, "created": False})
+        if self.path.rstrip("/").endswith("/api/desktop/v1/me"):
+            # 权威余额：星算按「分」下发，123456 分 = ¥1234.56。
+            return self._json(200, {"user": {"email": XS_EMAIL, "balance_cents": BALANCE_CENTS}})
         return self._json(404, {"error": {"code": "NOT_FOUND", "message": self.path}})
 
     # ---- 中转站：模型调用真的会打到这里 ----
@@ -572,6 +577,44 @@ async def main() -> int:
             await page.click(".ui-tab:has-text('工作分配')", timeout=10000)
             await page.wait_for_timeout(1200)
             await page.screenshot(path=str(out / "06-assignments.png"), full_page=True)
+
+            # ---- 余额显示（供应商卡片在「供应商管理」弹窗里）----
+            # 入口按钮只在「已导入模型」tab 上，所以先切回来。
+            await page.click(".ui-tab:has-text('已导入模型')", timeout=10000)
+            await page.wait_for_timeout(600)
+            await page.get_by_role("button", name="供应商管理").click(timeout=10000)
+            await page.wait_for_timeout(1200)
+            balance_text = ""
+            metric = page.locator(".provider-row .metric").first
+            if await metric.count():
+                balance_text = (await metric.inner_text()).replace("\n", " ").strip()
+            report["balance_text"] = balance_text
+            expected = f"¥{BALANCE_CENTS / 100:.2f}"
+            if expected not in balance_text:
+                fail("balance_shown", f"供应商卡片没显示登录时读到的权威余额，期望 {expected}，实际 {balance_text!r}")
+            else:
+                ok("balance_shown", text=balance_text)
+
+            # 刷新失败时必须保留上次数字并标「上次」，不能抹成空、也不能只留一个红字。
+            _STATE["billing_down"] = True
+
+            async def billing_down(route):
+                await route.fulfill(status=502, body="bad gateway")
+
+            await page.route("**/dashboard/billing/**", billing_down)
+            await metric.click()
+            await page.wait_for_timeout(1500)
+            stale_text = (await metric.inner_text()).replace("\n", " ").strip()
+            report["balance_after_failed_refresh"] = stale_text
+            if expected not in stale_text or "上次" not in stale_text:
+                fail(
+                    "balance_kept_on_failed_refresh",
+                    f"刷新失败后应保留 {expected} 并标注「上次」，实际 {stale_text!r}",
+                )
+            else:
+                ok("balance_kept_on_failed_refresh", text=stale_text)
+            await page.screenshot(path=str(out / "07-balance.png"), full_page=True)
+            await page.unroute("**/dashboard/billing/**")
 
             # 探测结论必须来自真实调用：中转站真的被打了，且真的按内容作答。
             report["relay_calls"] = _STATE.get("relay_calls", [])

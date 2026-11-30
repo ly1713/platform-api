@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -236,10 +237,14 @@ def provision_account(
     catalog: dict,
     api_key: str,
     account_label: str = "",
+    balance_yuan: float | None = None,
 ) -> ProvisionResult:
     """把一次成功登录的结果落成「供应商 + 密钥 + 模型 + 待探测」。
 
     调用方负责登录与取密钥；这里只写库，不发起任何网络请求，便于单测。
+
+    ``balance_yuan`` 是登录接口顺带下发的权威余额。给了就当场落库并标好时间，
+    用户一进页面就能看到真实数字，不用先点一次刷新。
     """
     bucket = _pick_bucket(catalog)
     base_url = _base_url_of(catalog)
@@ -249,6 +254,10 @@ def provision_account(
         name = f"{name}（{account_label}）"
 
     provider, created = _upsert_provider(db, name=name, base_url=base_url, api_key=api_key)
+    if balance_yuan is not None:
+        provider.balance_amount = float(balance_yuan)
+        provider.balance_error = ""
+        provider.balance_updated_at = datetime.utcnow()
     declared = xingsuan_account.model_capabilities_of(bucket)
     rows, removed, kept_in_use = _replace_models(db, provider, list(declared))
 

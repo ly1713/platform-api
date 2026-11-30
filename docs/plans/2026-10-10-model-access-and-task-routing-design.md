@@ -1352,6 +1352,11 @@ Preflight 失败（主备都不可用、未发起任何请求）的契约：
 - 安全：密码只在请求体内出现一次，不落库、不写日志；上游报错文本经
   `crypto.redact_text(..., extra_secrets=(password,))` 擦除后才返回。密钥用
   AES-GCM 加密入库，响应只出现脱敏值。
+- 余额：登录 token 只在这一次请求里活着，平台**不保存**它（保存等于多存一份账号
+  凭据）。所以登录成功的那一刻顺手用 token 调 `GET /api/desktop/v1/me` 读
+  `balance_cents`，换算成元写进 `ai_provider.balance_amount` 并标好时间。
+  这是星算服务端算好的**权威可用余额**，一次请求拿到，不必做「额度 - 已用」的减法。
+  读失败不影响接入：余额是附加信息，不能因为问不到而把已拿到的密钥和模型一起丢掉。
 
 **B. 手工粘贴密钥（回退入口）**
 
@@ -1366,6 +1371,15 @@ Preflight 失败（主备都不可用、未发起任何请求）的契约：
   `settings.xingsuan_site` 而不是拼接中转地址。
 - 星算的模型清单与能力仍然走同一探测流程，不因为“官方”而跳过实测；导入后的模型
   `capabilities` 是空的，必须等探测结论才能被分配。
+- **余额的两种口径要说清**：
+  - 登录时读的 `balance_cents`（`xsai5.xyz` 的 `/me`）是权威值，但它依赖登录
+    token，平台不留 token，所以只在登录那一刻取一次；
+  - 之后点「余额」数字走的手动刷新（`POST /providers/{id}/refresh-balance`）用的是
+    普通 newapi 兼容端点 `GET /v1/dashboard/billing/{subscription,usage}`——这条
+    路径中转域（`api.xsai5.xyz`，nginx `location /` 全透传）确实提供，算出来的
+    余额与权威值同口径。
+  - 刷新失败的语义：只写 `balance_error` 并**保留上次的 `balance_amount` 与时间**。
+    问不到不等于之前的数字变假了，把它抹成空会让用户以为余额丢了。
 
 ## 19. 验收标准
 

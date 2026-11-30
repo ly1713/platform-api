@@ -485,7 +485,12 @@ async def refresh_balance(
         )
         row.balance_error = ""
     except Exception as exc:  # noqa: BLE001 查询失败要回写供 UI 展示
+        # 只写错误、**保留上次余额和时间**：刷新失败说明这次问不到，不代表
+        # 之前的数字变假了。把它抹成空会让用户以为余额丢了。
         row.balance_error = crypto.redact_text(str(exc), extra_secrets=(key,))[:200]
+        db.commit()
+        _api_log(db, actor, "model_access.refresh_balance", "error", started)
+        return _mask_provider(row)
     row.balance_updated_at = datetime.utcnow()
     db.commit()
     _api_log(db, actor, "model_access.refresh_balance", "ok", started)
@@ -722,10 +727,18 @@ async def _xingsuan_login_flow(body: schemas.XingsuanLoginIn) -> tuple[schemas.X
             schemas.XingsuanLoginOut(status="error", message="星算没有返回可用的访问密钥，请稍后重试"),
             {},
         )
+    # 余额：登录 token 只在这一次请求里活着，平台不保存它（那等于多存一份账号凭据）。
+    # 所以趁现在用 token 读一次权威余额，顺手落库，用户一进页面就看到真实数字。
+    # 读失败不算登录失败——余额是附加信息，不该把已经拿到的密钥和模型一起丢掉。
+    try:
+        balance = await client.fetch_balance()
+    except Exception:  # noqa: BLE001 余额读失败不影响接入
+        balance = None
     # 把密钥补进 bucket 供下游使用，避免再透传一遍函数参数。
     bucket = dict(bucket)
     bucket["_api_key"] = api_key
     bucket["_key_created"] = bool(material.get("created"))
+    bucket["_balance_yuan"] = balance
     return schemas.XingsuanLoginOut(status="ok", message=""), {"catalog": catalog, "bucket": bucket}
 
 
@@ -752,6 +765,7 @@ async def xingsuan_login(
         catalog=catalog,
         api_key=str(bucket.get("_api_key") or ""),
         account_label=account_label,
+        balance_yuan=bucket.get("_balance_yuan"),
     )
     db.commit()
 
