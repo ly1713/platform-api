@@ -1351,22 +1351,6 @@ export interface RetryAllOut {
   "retried": number
 }
 
-/** RuntimeCapabilitiesOut */
-export interface RuntimeCapabilitiesOut {
-  "capabilities"?: RuntimeCapabilityOut[]
-}
-
-/** RuntimeCapabilityOut */
-export interface RuntimeCapabilityOut {
-  "key": string
-  "label": string
-  "available": boolean
-  "required": boolean
-  "detail": string
-  "fix": string
-  "user_message"?: string
-}
-
 /** SetupRequest */
 export interface SetupRequest {
   "password": string
@@ -2091,9 +2075,6 @@ export interface ApiPaths {
     "GET": "get_breakdown_settings_api_api_system_breakdown_settings_get"
     "PUT": "update_breakdown_settings_api_api_system_breakdown_settings_put"
   }
-  "/api/system/capabilities": {
-    "GET": "get_capabilities_api_system_capabilities_get"
-  }
   "/api/system/comment-settings": {
     "GET": "get_comment_settings_api_api_system_comment_settings_get"
     "PUT": "update_comment_settings_api_api_system_comment_settings_put"
@@ -2257,7 +2238,6 @@ export type get_ai_schedule_api_api_system_ai_schedule_getResponse = AiScheduleO
 export type update_ai_schedule_api_api_system_ai_schedule_putResponse = AiScheduleUpdateOut
 export type get_breakdown_settings_api_api_system_breakdown_settings_getResponse = BreakdownSettingsOut
 export type update_breakdown_settings_api_api_system_breakdown_settings_putResponse = BreakdownSettingsUpdateOut
-export type get_capabilities_api_system_capabilities_getResponse = RuntimeCapabilitiesOut
 export type get_comment_settings_api_api_system_comment_settings_getResponse = CommentSettingsOut
 export type update_comment_settings_api_api_system_comment_settings_putResponse = OkOut
 export type diagnostics_api_system_diagnostics_getResponse = DiagnosticsOut
@@ -2388,7 +2368,6 @@ export interface ApiResponses {
   "update_ai_schedule_api_api_system_ai_schedule_put": update_ai_schedule_api_api_system_ai_schedule_putResponse
   "get_breakdown_settings_api_api_system_breakdown_settings_get": get_breakdown_settings_api_api_system_breakdown_settings_getResponse
   "update_breakdown_settings_api_api_system_breakdown_settings_put": update_breakdown_settings_api_api_system_breakdown_settings_putResponse
-  "get_capabilities_api_system_capabilities_get": get_capabilities_api_system_capabilities_getResponse
   "get_comment_settings_api_api_system_comment_settings_get": get_comment_settings_api_api_system_comment_settings_getResponse
   "update_comment_settings_api_api_system_comment_settings_put": update_comment_settings_api_api_system_comment_settings_putResponse
   "diagnostics_api_system_diagnostics_get": diagnostics_api_system_diagnostics_getResponse
@@ -3052,7 +3031,6 @@ export const apiRoutes = {
   "update_ai_schedule_api_api_system_ai_schedule_put": { method: "PUT", path: "/api/system/ai-schedule" },
   "get_breakdown_settings_api_api_system_breakdown_settings_get": { method: "GET", path: "/api/system/breakdown-settings" },
   "update_breakdown_settings_api_api_system_breakdown_settings_put": { method: "PUT", path: "/api/system/breakdown-settings" },
-  "get_capabilities_api_system_capabilities_get": { method: "GET", path: "/api/system/capabilities" },
   "get_comment_settings_api_api_system_comment_settings_get": { method: "GET", path: "/api/system/comment-settings" },
   "update_comment_settings_api_api_system_comment_settings_put": { method: "PUT", path: "/api/system/comment-settings" },
   "diagnostics_api_system_diagnostics_get": { method: "GET", path: "/api/system/diagnostics" },
