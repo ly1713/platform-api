@@ -1,0 +1,72 @@
+{
+  "steps": [
+    {
+      "step": "登录进入工作台",
+      "ok": true,
+      "detail": "#/overview"
+    },
+    {
+      "step": "打开系统设置",
+      "ok": true,
+      "detail": "⚙系统设置"
+    },
+    {
+      "step": "打开版本与升级",
+      "ok": true,
+      "detail": "[\"同步频率\",\"版本与升级\",\"应用版本\\tv1.0.14\\t提交\\ta8b46b15ecc17a7318f1d7b5f433447b0dacc316\",\"版本来源\\t发行镜像\\t数据库版本\\t0036\",\"内置迁移 head\\t0036\\t数据库同步\\t\",\"已同步\",\"网页升级会自动备份，失败自动回滚\",\"升级流程：备份 → 拉取镜像 → 重建服务 → 健康校验；任一步失败会自动回滚到当前版本。过程中服务会短暂不可用。\"]"
+    },
+    {
+      "step": "检查更新拿到新版本",
+      "ok": true,
+      "detail": "[\"版本与升级\",\"发现新版本\",\"最新 v1.0.15，当前 v1.0.14。查看发布说明：https://github.com/ly1713/platform-api/releases/tag/v1.0.15\",\"网页升级会自动备份，失败自动回滚\",\"升级流程：备份 → 拉取镜像 → 重建服务 → 健康校验；任一步失败会自动回滚到当前版本。过程中服务会短暂不可用。\"]"
+    },
+    {
+      "step": "点击升级到目标版本",
+      "ok": true,
+      "detail": "升级到 v1.0.15"
+    },
+    {
+      "step": "确认框点开始升级",
+      "ok": true,
+      "detail": "开始升级"
+    },
+    {
+      "step": "页面报告升级完成",
+      "ok": true,
+      "detail": "[\"版本与升级\",\"网页升级会自动备份，失败自动回滚\",\"升级流程：备份 → 拉取镜像 → 重建服务 → 健康校验；任一步失败会自动回滚到当前版本。过程中服务会短暂不可用。\",\"升级到 v1.0.15\",\"升级成功\",\"拉取镜像\"]"
+    },
+    {
+      "step": "终态显示新版本",
+      "ok": true,
+      "detail": "{\"version\":\"v1.0.15\",\"commitVerified\":true,\"snippet\":[\"同步频率\",\"版本与升级\",\"应用版本\\tv1.0.15\\t提交\\t822e46ebe8fa5844d922ac9daf68652bf7bcd104\",\"版本来源\\t发行镜像\\t数据库版本\\t0036\",\"内置迁移 head\\t0036\\t数据库同步\\t\",\"已同步\",\"发现新版本\",\"网页升级会自动备份，失败自动回滚\"]}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": false,
+      "detail": "Failed to load resource: net::ERR_INCOMPLETE_CHUNKED_ENCODING"
+    }
+  ],
+  "errors": [
+    "Failed to load resource: net::ERR_INCOMPLETE_CHUNKED_ENCODING"
+  ],
+  "rawErrors": [
+    "Manifest: Line: 1, column: 1, Syntax error.",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_INCOMPLETE_CHUNKED_ENCODING",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED",
+    "Failed to load resource: net::ERR_CONNECTION_REFUSED"
+  ]
+}

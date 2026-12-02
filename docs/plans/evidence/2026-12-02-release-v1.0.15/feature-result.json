@@ -1,0 +1,68 @@
+{
+  "steps": [
+    {
+      "step": "capabilities 匿名可读（不含凭证）",
+      "ok": true,
+      "detail": "status=200 body={\"capabilities\":[{\"key\":\"transcription\",\"label\":\"语音转录\",\"available\":true,\"required\":true,\"detail\":\"faster-whisper 与 FFmpeg 就绪\",\"fix\":\"按 uv.lock 安装 transcribe 依赖并确保 ffmpeg 在 PATH；容器镜像必须锁定依赖版本\",\"user_message\":\"\"}]}"
+    },
+    {
+      "step": "capabilities 报告转录能力状态",
+      "ok": true,
+      "detail": "{\"key\":\"transcription\",\"label\":\"语音转录\",\"available\":true,\"required\":true,\"detail\":\"faster-whisper 与 FFmpeg 就绪\",\"fix\":\"按 uv.lock 安装 transcribe 依赖并确保 ffmpeg 在 PATH；容器镜像必须锁定依赖版本\",\"user_message\":\"\"}"
+    },
+    {
+      "step": "capabilities 不含凭证字样",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "登录进入工作台",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "素材库存在「转录」入口",
+      "ok": true,
+      "detail": "{\"count\":2,\"retryCount\":58}"
+    },
+    {
+      "step": "能力可用时转录闸门放行（不误挡）",
+      "ok": true,
+      "detail": "clicked=转录 dialog={\"open\":false}"
+    },
+    {
+      "step": "队列接口可读（/api/pipeline/jobs）",
+      "ok": true,
+      "detail": "{\"status\":200,\"count\":100}"
+    },
+    {
+      "step": "打开模型接入页",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "星算账号登录表单仍在（回归）",
+      "ok": true,
+      "detail": "{\"hasEmail\":true,\"hasSteps\":true,\"hasFallback\":true}"
+    },
+    {
+      "step": "供应商卡片有余额指标（回归）",
+      "ok": true,
+      "detail": "[{\"name\":\"自定义\",\"metric\":\"余额—\",\"hasMetric\":true},{\"name\":\"星算AI\",\"metric\":\"余额—未取到\",\"hasMetric\":true}]"
+    },
+    {
+      "step": "AI 接入页工具数为 43（本次从 19 扩上来）",
+      "ok": true,
+      "detail": "{\"hasMcp\":true,\"toolCount\":43,\"snippet\":[\"API Key、MCP 与 Skill 能力开放\",\"MCP 接入\",\"Agent 会在这个目录执行 uv sync --extra mcp 并启动 MCP。\",\"你是我的自动化接入助手。请把「星采 Stargather」通过 MCP 接入当前 AI 客户端，全程自己执行命令，不要让我手动改文件。\",\"3. 自检通过后，把 MCP 配置写入当前客户端：Codex 写 ~/.codex/config.toml；Claude Cod\",\"请先填写 platform-api 代码目录，再生成 MCP 配置。\"]}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "rawErrors": [
+    "Manifest: Line: 1, column: 1, Syntax error."
+  ]
+}

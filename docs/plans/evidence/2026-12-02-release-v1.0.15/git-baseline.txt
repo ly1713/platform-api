@@ -1,0 +1,15 @@
+# v1.0.15 发布前 git 基线
+时间：2026-12-02T21:03:35+00:00
+
+## HEAD
+600a2ad feat: 桌面绿色包启动器 + MCP 错误通道改造，两批 WIP 手工整合
+
+## v1.0.14..HEAD
+600a2ad feat: 桌面绿色包启动器 + MCP 错误通道改造，两批 WIP 手工整合
+2c77b18 feat(mcp): 平台能力扩到 43 个工具，补齐素材详情/拆解/队列/关注源等面
+43eada0 docs(evidence): 归档 v1.0.14 发布与 NAS 用户视角升级验收
+
+## alembic head
+alembic/versions/0034_analysis_capabilities.py
+alembic/versions/0035_breakdown_claim.py
+alembic/versions/0036_sqlite_indexes.py

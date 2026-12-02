@@ -1,0 +1,34 @@
+# v1.0.15 升级后终态 + 前后数据逐项对照
+采集时间：2026-12-02T22:01:50+00:00
+
+## /api/system/version（升级后）
+{"app_version":"v1.0.15","git_commit":"822e46ebe8fa5844d922ac9daf68652bf7bcd104","build_time":"2026-12-02T21:13:43Z","version_source":"release_image","db_revision":"0036","db_head":"0036","db_in_sync":true}
+
+## 升级 job 终态（updater /upgrade/status）
+busy: False  status: success  commit_verified: True
+steps: backup=ok → pull=ok → recreate=ok → verify=ok → pin=ok
+backup_path: /backups/backup-v1.0.15-20261202T213050Z.tar.gz
+
+## .env（升级器只改 PLATFORM_VERSION，边车变量需手工钉）
+PLATFORM_VERSION=v1.0.15
+PLATFORM_UPDATER_VERSION=v1.0.15   # 原为 v1.0.14，已修（备份 .env.bak-20261202T2135Z）
+
+## 容器（三个都是 v1.0.15）
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.15	Up 26 minutes (healthy)
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.15	Up 26 minutes
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.15	Up 27 minutes (healthy)
+platform-api-db-1	postgres:17-alpine	Up 2 days (healthy)
+
+## 数据量：升级前 → 升级后
+| 表 | 升级前 | 升级后 |
+|---|---|---|
+| platform_account | 2 | 2 |
+| content_item | 9399 | 9399 |
+| media_asset | 9266 | 9266 |
+| ai_provider | 2 | 2 |
+| ai_model | 0 | 0 |
+| job_queue | 1223 | 1223 |
+| transcript | 7154 | 7154 |
+| viral_breakdown | 7123 | 7123 |
+
+本次无新迁移：db_revision=0036 = db_head=0036，db_in_sync=true

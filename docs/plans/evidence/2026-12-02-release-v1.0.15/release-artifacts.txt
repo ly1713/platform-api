@@ -1,0 +1,17 @@
+# v1.0.15 发布产物
+采集时间：2026-12-02T21:30:20+00:00
+
+## CI
+run 46972084176  test=success  build=success  https://github.com/ly1713/platform-api/actions/runs/46972084176
+（首次 run 46970097123 的 test 失败：CI 未装 mcp extra，已由 822e46e 修复后重打 tag）
+
+## GitHub Release
+tag=v1.0.15 draft=false prerelease=false published 2026-12-02T21:28:54Z
+https://github.com/ly1713/platform-api/releases/tag/v1.0.15
+
+## 镜像
+ghcr.io/ly1713/platform-api:v1.0.15         amd64 sha256:8639c61454f58…  arm64 sha256:b90fa2fbfdc87…
+ghcr.io/ly1713/platform-api-updater:v1.0.15 amd64 sha256:36e0c7968e52d…  arm64 sha256:5e8517ebd5bc7…
+
+## tag commit
+822e46ebe8fa5844d922ac9daf68652bf7bcd104

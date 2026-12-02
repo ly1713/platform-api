@@ -1,0 +1,25 @@
+# 合并后 main 门禁复跑（v1.0.15）
+时间：2026-12-02T22:02:04+00:00  HEAD=822e46e
+
+## pytest（本地全量）
+1524 passed, 2 skipped in 246.88s
+（2 skipped 是 PostgreSQL 专项，需 XSAI_TEST_PG_URL；CI 里用真实 PG 服务跑）
+
+## web
+npm run check  → api:check 通过（API types are up to date）+ tsc --noEmit 通过
+npm run build  → vite build ✓ built in 8.40s
+
+## 脚本门禁
+python scripts/audit_frontend_api_calls.py → hand-written calls=0 writes=0 reads=0
+python scripts/audit_ui_styles.py          → ui style audit OK
+python scripts/verify_history_clean.py     → OK: 429 reachable commits contain no vendored MediaCrawler files
+
+## 桌面启动器真机启动（本地）
+- python -m app.desktop 跑完 36 条 alembic 迁移（0001..0036），自动选空闲端口 42207
+- /api/system/version → db_in_sync=true；/api/system/capabilities 匿名 200
+- /api/assets 匿名 401（鉴权正常）；/ 返回前端 200
+- api 与 worker 两进程均起，worker 日志「worker 启动，并发槽 2」
+- SIGTERM → launcher 收尾，api/worker 在 grace 内自行退出，无孤儿进程
+
+## CI
+run 46972084176  test=success  build=success
