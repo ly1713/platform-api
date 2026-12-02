@@ -75,7 +75,7 @@ uv run python -m mcp_server.server --self-check
 MCP server : xsai-platform
 API base   : http://127.0.0.1:9100
 API key    : 已配置 sk-XXXXXXXX…
-工具数      : 14
+工具数      : 43
 ✅ 连通成功，当前账号数：N
 工具清单：
   - check_account
@@ -139,7 +139,11 @@ claude mcp add xsai-platform \
 
 ---
 
-## 可用工具清单（14 个）
+## 可用工具清单（43 个工具 + 3 个 Resource）
+
+> 完整清单以平台实时接口 `GET /api/agent/manifest` 或 `--self-check` 输出为准（前端「AI 接入」页也直接读取同一清单）。
+
+### 平台能力（38 个）
 
 | 工具 | 权限 | 用途 |
 |------|------|------|
@@ -148,17 +152,55 @@ claude mcp add xsai-platform \
 | `start_qr_login` | operate | 发起扫码登录，拿二维码 |
 | `poll_qr_login` | operate | 轮询扫码状态，成功后账号自动入库 |
 | `update_cookie` | operate | 手动用 Cookie 录入/更新账号（兜底） |
+| `list_sync_switches` | read | 查看账号总开关（沉默期）与收藏/稍后再看/关注开关 |
+| `update_sync_switch` | operate | 切换账号沉默期总开关或收藏/稍后再看/关注同步开关 |
+| `list_subscriptions` | read | 列出所有订阅源（收藏夹/点赞/合集/关注）及同步状态 |
 | `list_followed_creators` | read | 列出关注博主及同步状态 |
+| `refresh_followed_creators` | operate | 从平台刷新账号的关注博主列表 |
+| `update_followed_creator` | operate | 切换单个关注博主的跟踪/视频同步/全量同步开关 |
+| `trigger_sync` | operate | 触发订阅/博主同步 |
 | `create_crawl_task` | operate | 建关键词采集任务 |
 | `list_crawl_tasks` | read | 列出采集任务 |
-| `trigger_sync` | operate | 触发订阅/博主同步 |
-| `search_assets` | read | 搜索素材库 |
-| `get_transcript` | read | 取某素材转录 |
+| `run_crawl_task` | operate | 立即触发一个采集任务执行 |
+| `update_crawl_task` | operate | 局部编辑或启停采集任务 |
+| `delete_crawl_task` | operate | 删除采集任务（需显式 `confirm=true`） |
+| `list_crawl_runs` | read | 查看采集任务的历次运行记录 |
+| `search_assets` | read | 搜索素材库（支持平台/关键词/账号/作者/分类/类型/状态筛选、排序与分页） |
+| `get_asset_detail` | read | 获取单条素材详情（元数据、指标、AI 摘要与标签） |
+| `get_transcript` | read | 取某素材转录（分段+全文） |
+| `get_article` | read | 读取文章类素材（如公众号）正文 |
+| `get_asset_comments` | read | 分页读取素材热门评论 |
+| `get_breakdown` | read | 查询某素材的爆款拆解报告或当前处理状态 |
+| `get_understanding` | read | 查询某素材的高级档视频理解结果 |
+| `process_asset` | operate | 触发素材加工（download/transcribe/analyze/understand/breakdown） |
+| `refresh_asset_metrics` | operate | 入队刷新单条素材的最新互动指标 |
+| `delete_asset` | operate | 软删除素材（需显式 `confirm=true`） |
 | `get_analytics` | read | 数据看板摘要 |
+| `get_creator_analytics` | read | 查看作者维度内容量与粉丝排行 |
+| `get_keyword_analytics` | read | 查看关键词采集任务产出排行 |
+| `get_content_trend` | read | 查看单条内容的历史互动指标趋势 |
+| `get_creator_report` | read | 获取单个对标博主的内容策略深度报告 |
 | `export_assets` | read | 导出素材转录+分析（md/json） |
 | `import_article` | operate | 导入单篇公众号文章 |
+| `list_jobs` | read | 查看处理队列任务列表 |
+| `get_job` | read | 查看单条队列任务进度、错误与执行日志 |
+| `retry_job` | operate | 重试一条失败的队列任务 |
 
-> 权限由第 1 步勾选的 scope 决定：只读 Key 调 operate 工具会被拒（403）。
+### 爆款拆解外移（5 个工具 + 3 个 Resource）
+
+| 工具 / Resource | 权限 | 用途 |
+|------|------|------|
+| `list_pending_breakdowns` | read | 列出等待外部处理的爆款拆解任务 |
+| `get_breakdown_packet` | read | 获取素材完整拆解料包（不建租约） |
+| `claim_breakdown` | breakdown | 认领素材，返回 `lease_token` 与完整料包 |
+| `submit_breakdown_report` | breakdown | 回传拆解报告（需带 `lease_token`） |
+| `release_breakdown` | breakdown | 放弃认领，将素材还回队列 |
+| `breakdown://contract` | read | Resource：报告输出契约（字段/类型/样例/硬性规则） |
+| `breakdown://rules/hook-criteria` | read | Resource：当前生效的爆点判据表 |
+| `breakdown://packet/{asset_id}` | read | Resource：完整料包全文 |
+
+> 权限由第 1 步勾选的 scope 决定：只读 Key（`read`）调 `operate` 工具会被拒（403）；外部 Agent 认领与回传拆解报告需勾选 `breakdown`（或 `operate`）。
+> 如遇大批量导出或较慢的扫码请求，可通过环境变量 `PLATFORM_API_TIMEOUT`（默认 `60` 秒）调整超时时间。
 
 ---
 

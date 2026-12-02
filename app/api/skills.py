@@ -71,12 +71,21 @@ def skill_search_assets(
     request: Request,
     platform: str | None = None,
     account_id: int | None = None,
+    author_id: str | None = None,
     keyword: str | None = None,
+    category: str | None = None,
+    content_type: str | None = None,
+    download_status: str | None = None,
     transcribe_status: str | None = None,
+    analyze_status: str | None = None,
+    sort: str = Query("latest", pattern="^(latest|published_at|synced_at|like_count)$"),
     limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     key: ApiKey = Depends(require_scope("read", "operate", "admin")),
 ):
+    from app.models import ContentMetricSnapshot
+
     t0 = time.time()
     stmt = select(MediaAsset, ContentItem).join(ContentItem, MediaAsset.content_id == ContentItem.id)
     stmt = stmt.where(MediaAsset.deleted_at.is_(None))
@@ -84,25 +93,58 @@ def skill_search_assets(
         stmt = stmt.where(ContentItem.platform == platform)
     if account_id is not None:
         stmt = stmt.where(ContentItem.account_id == account_id)
+    if author_id:
+        stmt = stmt.where(ContentItem.author_id == author_id)
     if keyword:
         stmt = stmt.where(ContentItem.title.contains(keyword))
+    if category:
+        stmt = stmt.where(ContentItem.auto_category == category)
+    if content_type:
+        stmt = stmt.where(ContentItem.content_type == content_type)
+    if download_status:
+        stmt = stmt.where(MediaAsset.download_status == download_status)
     if transcribe_status:
         stmt = stmt.where(MediaAsset.transcribe_status == transcribe_status)
-    stmt = stmt.order_by(MediaAsset.id.desc()).limit(limit)
+    if analyze_status:
+        stmt = stmt.where(MediaAsset.analyze_status == analyze_status)
+    if sort == "published_at":
+        stmt = stmt.order_by(ContentItem.published_at.desc().nullslast(), MediaAsset.id.desc())
+    elif sort == "synced_at":
+        stmt = stmt.order_by(MediaAsset.updated_at.desc(), MediaAsset.id.desc())
+    elif sort == "like_count":
+        latest_like = (
+            select(ContentMetricSnapshot.like)
+            .where(ContentMetricSnapshot.content_id == ContentItem.id)
+            .order_by(ContentMetricSnapshot.captured_at.desc())
+            .limit(1)
+            .correlate(ContentItem)
+            .scalar_subquery()
+        )
+        stmt = stmt.order_by(latest_like.desc().nullslast(), MediaAsset.id.desc())
+    else:
+        stmt = stmt.order_by(MediaAsset.id.desc())
+    stmt = stmt.limit(limit).offset(offset)
     rows = db.execute(stmt).all()
     out = [
         {
             "asset_id": a.id,
+            "content_id": c.id,
             "title": c.title,
             "platform": c.platform,
             "account_id": c.account_id,
+            "author_id": c.author_id,
             "author_name": c.author_name,
+            "content_type": c.content_type or "video",
+            "auto_category": c.auto_category or "",
+            "download_status": a.download_status,
             "transcribe_status": a.transcribe_status,
             "analyze_status": a.analyze_status,
+            "understand_status": a.understand_status,
+            "published_at": c.published_at.isoformat() if c.published_at else None,
         }
         for a, c in rows
     ]
-    _log(db, key.id, "search_assets", f"platform={platform} kw={keyword}", "ok", int((time.time() - t0) * 1000))
+    _log(db, key.id, "search_assets", f"platform={platform} kw={keyword} cat={category} sort={sort}", "ok", int((time.time() - t0) * 1000))
     return out
 
 
@@ -489,3 +531,573 @@ def skill_delete_asset(
         raise HTTPException(status_code=404, detail="素材不存在或已删除") from exc
     _log(db, key.id, "delete_asset", f"asset_id={asset_id} job={job.id}", "ok", int((time.time() - t0) * 1000))
     return {"ok": True, "asset_id": asset_id, "confirmed": True, "audit_id": audit.id, "job_id": job.id}
+
+
+# ---------- 素材详情 / 正文 / 评论 / 拆解 / 理解 / 加工 ----------
+@router.get("/assets/{asset_id}")
+def skill_get_asset_detail(
+    asset_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """获取单条素材详情（元数据、互动指标、状态、转录与 AI 摘要/标签）。"""
+    from app.api.assets import get_asset
+
+    t0 = time.time()
+    try:
+        data = get_asset(asset_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "get_asset_detail", f"asset={asset_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_asset_detail", f"asset={asset_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/assets/{asset_id}/article")
+def skill_get_article(
+    asset_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """读取文章类素材（如公众号）的正文与元数据。"""
+    from app.api.assets import get_article
+
+    t0 = time.time()
+    try:
+        data = get_article(asset_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "get_article", f"asset={asset_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_article", f"asset={asset_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/assets/{asset_id}/comments")
+def skill_get_asset_comments(
+    asset_id: int,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """分页读取素材的热门评论。"""
+    from app.api.assets import list_comments
+
+    t0 = time.time()
+    try:
+        data = list_comments(asset_id, db=db, limit=limit, offset=offset)
+    except HTTPException:
+        _log(db, key.id, "get_asset_comments", f"asset={asset_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_asset_comments", f"asset={asset_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/assets/{asset_id}/breakdown")
+def skill_get_breakdown(
+    asset_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """查询素材已生成的爆款拆解报告或当前处理/认领状态。"""
+    from app.api.assets import get_breakdown
+
+    t0 = time.time()
+    try:
+        data = get_breakdown(asset_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "get_breakdown", f"asset={asset_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_breakdown", f"asset={asset_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/assets/{asset_id}/understanding")
+def skill_get_understanding(
+    asset_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """查询素材的高级档视频理解结果。"""
+    from app.api.assets import get_understanding
+
+    t0 = time.time()
+    try:
+        data = get_understanding(asset_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "get_understanding", f"asset={asset_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_understanding", f"asset={asset_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+class SkillProcessBody(BaseModel):
+    action: str
+    force: bool = False
+    force_category: str | None = None
+    use_cover: bool | None = None
+
+    @field_validator("action")
+    @classmethod
+    def _known_action(cls, value: str) -> str:
+        act = (value or "").strip().lower()
+        if act not in ("download", "transcribe", "analyze", "understand", "breakdown"):
+            raise ValueError("action 必须是 download/transcribe/analyze/understand/breakdown 之一")
+        return act
+
+
+@router.post("/assets/{asset_id}/process")
+def skill_process_asset(
+    asset_id: int,
+    body: SkillProcessBody,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """触发素材加工：download / transcribe / analyze / understand / breakdown。"""
+    from app.api.assets import (
+        BreakdownRequest,
+        ProcessRequest,
+        enqueue_analyze,
+        enqueue_breakdown,
+        enqueue_download,
+        enqueue_process,
+        enqueue_transcribe,
+    )
+
+    t0 = time.time()
+    try:
+        if body.action == "download":
+            result = enqueue_download(asset_id, db=db)
+        elif body.action == "transcribe":
+            result = enqueue_transcribe(asset_id, db=db)
+        elif body.action == "analyze":
+            result = enqueue_analyze(asset_id, db=db)
+        elif body.action == "understand":
+            result = enqueue_process(
+                asset_id,
+                ProcessRequest(
+                    tier="advanced",
+                    force_category=body.force_category,
+                    use_cover=body.use_cover,
+                ),
+                db=db,
+            )
+        else:
+            result = enqueue_breakdown(asset_id, BreakdownRequest(force=body.force), db=db)
+    except HTTPException:
+        _log(db, key.id, "process_asset", f"asset={asset_id} action={body.action}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "process_asset", f"asset={asset_id} action={body.action}", "ok", int((time.time() - t0) * 1000))
+    return {"action": body.action, **result}
+
+
+# ---------- 订阅源 / 采集运行 / 处理队列 ----------
+@router.get("/subscriptions")
+def skill_list_subscriptions(
+    platform: str | None = None,
+    account_id: int | None = None,
+    source_type: str | None = None,
+    enabled: bool | None = None,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """列出所有活跃订阅源（收藏夹/点赞/合集/关注），返回的 id 可直接用于 trigger_sync。"""
+    t0 = time.time()
+    stmt = select(Subscription).where(Subscription.deleted_at.is_(None))
+    if platform:
+        stmt = stmt.where(Subscription.platform == platform)
+    if account_id is not None:
+        stmt = stmt.where(Subscription.account_id == account_id)
+    if source_type:
+        stmt = stmt.where(Subscription.source_type == source_type)
+    if enabled is not None:
+        stmt = stmt.where(Subscription.enabled.is_(enabled))
+    subs = db.scalars(stmt.order_by(Subscription.id)).all()
+    out = [
+        {
+            "id": s.id,
+            "account_id": s.account_id,
+            "platform": s.platform,
+            "source_type": s.source_type,
+            "remote_id": s.remote_id,
+            "title": s.title,
+            "enabled": s.enabled,
+            "sync_videos": s.sync_videos,
+            "auto_download": s.auto_download,
+            "interval_minutes": s.interval_minutes,
+            "last_sync_at": s.last_sync_at.isoformat() if s.last_sync_at else None,
+        }
+        for s in subs
+    ]
+    _log(db, key.id, "list_subscriptions", f"platform={platform} type={source_type}", "ok", int((time.time() - t0) * 1000))
+    return out
+
+
+@router.post("/crawl-tasks/{task_id}/run")
+def skill_run_crawl_task(
+    task_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """立即触发一个已有的关键词采集任务执行。"""
+    from app.application.commands.crawl import CrawlCommandError, enqueue_crawl
+
+    t0 = time.time()
+    try:
+        job = enqueue_crawl(db, task_id)
+    except CrawlCommandError as exc:
+        _log(db, key.id, "run_crawl_task", f"task={task_id}", "error", int((time.time() - t0) * 1000))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _log(db, key.id, "run_crawl_task", f"task={task_id}", "ok", int((time.time() - t0) * 1000))
+    return {"job_id": job.id, "status": "queued"}
+
+
+@router.get("/jobs")
+def skill_list_jobs(
+    status: str | None = None,
+    job_type: str | None = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """列出处理队列任务（复用 /api/pipeline/jobs）。"""
+    from app.api.pipeline import list_jobs
+
+    t0 = time.time()
+    rows = list_jobs(db=db, status=status, job_type=job_type, limit=limit, offset=offset)
+    _log(db, key.id, "list_jobs", f"status={status} type={job_type}", "ok", int((time.time() - t0) * 1000))
+    return rows
+
+
+@router.get("/jobs/{job_id}")
+def skill_get_job(
+    job_id: int,
+    include_logs: bool = False,
+    log_limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """查看单条队列任务的进度、错误信息与可选执行日志。"""
+    from app.api.pipeline import get_job, get_job_logs
+
+    t0 = time.time()
+    try:
+        data = get_job(job_id, db=db)
+        if include_logs:
+            data = {**data, "logs": get_job_logs(job_id, db=db, limit=log_limit, after_id=0)["logs"]}
+    except HTTPException:
+        _log(db, key.id, "get_job", f"job={job_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_job", f"job={job_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.post("/jobs/{job_id}/retry")
+def skill_retry_job(
+    job_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """重试一条失败的处理队列任务。"""
+    from app.api.pipeline import retry_job
+
+    t0 = time.time()
+    try:
+        result = retry_job(job_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "retry_job", f"job={job_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "retry_job", f"job={job_id}", "ok", int((time.time() - t0) * 1000))
+    return result
+
+
+# ---------- P1: 采集任务管理 / 关注刷新与同步开关 / 深度分析与指标刷新 ----------
+class SkillCrawlTaskUpdateBody(BaseModel):
+    platform: str | None = None
+    keyword: str | None = None
+    account_id: int | None = None
+    sort: str | None = None
+    limit_per_run: int | None = None
+    comment_mode: str | None = None
+    to_candidate: bool | None = None
+    min_play: int | None = None
+    interval_minutes: int | None = None
+    enabled: bool | None = None
+
+
+@router.post("/crawl-tasks/{task_id}/update")
+def skill_update_crawl_task(
+    task_id: int,
+    body: SkillCrawlTaskUpdateBody,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """局部更新或启停一个关键词采集任务（仅传需要修改的字段）。"""
+    from app.api.crawl_tasks import _out as _crawl_out
+    from app.application.commands.crawl_task import apply_crawl_task_command
+
+    t0 = time.time()
+    task = db.get(CrawlTask, task_id)
+    if task is None:
+        _log(db, key.id, "update_crawl_task", f"task={task_id}", "error", int((time.time() - t0) * 1000))
+        raise HTTPException(status_code=404, detail="任务不存在")
+    merged = {
+        "platform": task.platform,
+        "keyword": task.keyword,
+        "account_id": task.account_id,
+        "sort": task.sort,
+        "limit_per_run": task.limit_per_run,
+        "comment_mode": task.comment_mode,
+        "to_candidate": task.to_candidate,
+        "min_play": task.min_play,
+        "interval_minutes": task.interval_minutes,
+        "enabled": task.enabled,
+    }
+    changes = body.model_dump(exclude_unset=True)
+    merged.update(changes)
+    try:
+        cmd = CrawlTaskCommand(**merged)
+        task = apply_crawl_task_command(db, task, cmd)
+    except ValueError as exc:
+        _log(db, key.id, "update_crawl_task", f"task={task_id}", "error", int((time.time() - t0) * 1000))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _log(db, key.id, "update_crawl_task", f"task={task_id} keys={sorted(changes)}", "ok", int((time.time() - t0) * 1000))
+    return _crawl_out(task)
+
+
+@router.post("/crawl-tasks/{task_id}/delete")
+def skill_delete_crawl_task(
+    task_id: int,
+    body: dict,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """删除一个关键词采集任务（必须显式传 confirm=true）。"""
+    t0 = time.time()
+    if (body or {}).get("confirm") is not True:
+        raise HTTPException(status_code=422, detail="删除采集任务必须显式确认：confirm=true")
+    task = db.get(CrawlTask, task_id)
+    if task is None:
+        _log(db, key.id, "delete_crawl_task", f"task={task_id}", "error", int((time.time() - t0) * 1000))
+        raise HTTPException(status_code=404, detail="任务不存在")
+    db.delete(task)
+    db.commit()
+    _log(db, key.id, "delete_crawl_task", f"task={task_id}", "ok", int((time.time() - t0) * 1000))
+    return {"ok": True, "task_id": task_id, "confirmed": True}
+
+
+@router.get("/crawl-tasks/{task_id}/runs")
+def skill_list_crawl_runs(
+    task_id: int,
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """查看某个关键词采集任务的历次运行记录。"""
+    from app.api.crawl_tasks import list_runs
+
+    t0 = time.time()
+    rows = list_runs(task_id, db=db, limit=limit)
+    _log(db, key.id, "list_crawl_runs", f"task={task_id}", "ok", int((time.time() - t0) * 1000))
+    return rows
+
+
+class SkillRefreshFollowsBody(BaseModel):
+    account_id: int
+    force: bool = False
+
+
+@router.post("/followed-creators/refresh")
+async def skill_refresh_followed_creators(
+    body: SkillRefreshFollowsBody,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """刷新指定账号的关注博主列表（带缓存与风控冷却保护）。"""
+    from app.api.followed_creators import RefreshIn, refresh
+
+    t0 = time.time()
+    try:
+        result = await refresh(RefreshIn(account_id=body.account_id, force=body.force), db=db)
+    except HTTPException:
+        _log(db, key.id, "refresh_followed_creators", f"account={body.account_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "refresh_followed_creators", f"account={body.account_id}", "ok", int((time.time() - t0) * 1000))
+    return result
+
+
+class SkillFollowedCreatorToggleBody(BaseModel):
+    sync_enabled: bool | None = None
+    sync_videos: bool | None = None
+    full_sync: bool | None = None
+
+
+@router.post("/followed-creators/{fc_id}/update")
+def skill_update_followed_creator(
+    fc_id: int,
+    body: SkillFollowedCreatorToggleBody,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """切换单个关注博主的跟踪/同步视频/全量同步开关。"""
+    from app.api.followed_creators import ToggleIn, update_followed_creator
+
+    t0 = time.time()
+    try:
+        result = update_followed_creator(
+            fc_id,
+            ToggleIn(
+                sync_enabled=body.sync_enabled,
+                sync_videos=body.sync_videos,
+                full_sync=body.full_sync,
+            ),
+            db=db,
+        )
+    except HTTPException:
+        _log(db, key.id, "update_followed_creator", f"fc={fc_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "update_followed_creator", f"fc={fc_id}", "ok", int((time.time() - t0) * 1000))
+    return result
+
+
+@router.get("/accounts/{account_id}/sync-switches")
+def skill_list_sync_switches(
+    account_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """查看账号总开关（沉默期）以及收藏/稍后再看/关注列表同步开关状态。"""
+    from app.api.sync_switches import list_switches
+
+    t0 = time.time()
+    try:
+        data = list_switches(account_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "list_sync_switches", f"account={account_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    account = db.get(PlatformAccount, account_id)
+    data = {**data, "account_sync_enabled": bool(account.sync_enabled) if account else False}
+    _log(db, key.id, "list_sync_switches", f"account={account_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+class SkillSyncSwitchBody(BaseModel):
+    key: str  # account / favorite / watch_later / creator
+    enabled: bool
+    only_new: bool | None = None
+
+
+@router.post("/accounts/{account_id}/sync-switches")
+async def skill_update_sync_switch(
+    account_id: int,
+    body: SkillSyncSwitchBody,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """切换账号级同步开关：key='account' 控制沉默期总开关，或 favorite/watch_later/creator。"""
+    from app import schemas
+    from app.api.accounts import update_account_sync_enabled
+    from app.api.sync_switches import SwitchIn, update_switch
+
+    t0 = time.time()
+    try:
+        if body.key == "account":
+            out = update_account_sync_enabled(
+                account_id, schemas.AccountSyncToggle(enabled=body.enabled), db=db
+            )
+            result = {"key": "account", "account_id": account_id, "enabled": bool(out.sync_enabled)}
+        else:
+            result = await update_switch(
+                account_id, body.key, SwitchIn(enabled=body.enabled, only_new=body.only_new), db=db
+            )
+    except HTTPException:
+        _log(db, key.id, "update_sync_switch", f"account={account_id} key={body.key}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "update_sync_switch", f"account={account_id} key={body.key} enabled={body.enabled}", "ok", int((time.time() - t0) * 1000))
+    return result
+
+
+@router.get("/analytics/creators")
+def skill_get_creator_analytics(
+    limit: int = Query(20, ge=1, le=200),
+    account_id: int | None = None,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """作者维度排行榜（发布量、粉丝、认证信息）。"""
+    from app.api.analytics import analytics_creators
+
+    t0 = time.time()
+    data = analytics_creators(db=db, limit=limit, account_id=account_id)
+    _log(db, key.id, "get_creator_analytics", f"limit={limit}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/analytics/keywords")
+def skill_get_keyword_analytics(
+    limit: int = Query(20, ge=1, le=200),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """关键词采集任务产出统计排行。"""
+    from app.api.analytics import analytics_keywords
+
+    t0 = time.time()
+    data = analytics_keywords(db=db, limit=limit)
+    _log(db, key.id, "get_keyword_analytics", f"limit={limit}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/analytics/content/{content_id}/trend")
+def skill_get_content_trend(
+    content_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """单条内容的历史互动指标趋势快照。"""
+    from app.api.analytics import content_trend
+
+    t0 = time.time()
+    data = content_trend(content_id, db=db)
+    _log(db, key.id, "get_content_trend", f"content={content_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.get("/analytics/creator/{author_id}/report")
+def skill_get_creator_report(
+    author_id: str,
+    platform: str | None = None,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """单个对标博主的内容策略深度报告（概览/节奏/Top/爆款规律/支柱/基准/缺口）。"""
+    from app.api.analytics import creator_report
+
+    t0 = time.time()
+    try:
+        data = creator_report(author_id, platform=platform, db=db)
+    except HTTPException:
+        _log(db, key.id, "get_creator_report", f"author={author_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "get_creator_report", f"author={author_id}", "ok", int((time.time() - t0) * 1000))
+    return data
+
+
+@router.post("/assets/{asset_id}/refresh-metrics")
+def skill_refresh_asset_metrics(
+    asset_id: int,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("operate", "admin")),
+):
+    """按需入队刷新单条素材的最新互动指标（播放/点赞/评论/收藏/分享）。"""
+    from app.api.assets import enqueue_refresh_metrics
+
+    t0 = time.time()
+    try:
+        result = enqueue_refresh_metrics(asset_id, db=db)
+    except HTTPException:
+        _log(db, key.id, "refresh_asset_metrics", f"asset={asset_id}", "error", int((time.time() - t0) * 1000))
+        raise
+    _log(db, key.id, "refresh_asset_metrics", f"asset={asset_id}", "ok", int((time.time() - t0) * 1000))
+    return result

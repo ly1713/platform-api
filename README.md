@@ -224,8 +224,8 @@ uv sync --extra mcp                                             # 接入 Claude 
 不存在「只有网页能点」的操作。
 
 - **HTTP API**：标准 REST，任何语言可调，`Authorization: Bearer sk-...` 鉴权。
-- **MCP**：本地 stdio 进程，把平台能力转成 14 个工具（`search_assets` / `get_transcript` /
-  `create_crawl_task` / `trigger_sync` / `export_assets` …）接进 Claude Code / Codex。
+- **MCP**：本地 stdio 进程，把平台能力转成 43 个工具（`search_assets` / `get_asset_detail` /
+  `get_transcript` / `process_asset` / `list_subscriptions` / `list_jobs` / `get_creator_report` / `claim_breakdown` …）与 3 个 Resource 接进 Claude Code / Codex。
 - **API Key** 按 scope 授权（`read` / `operate` / `admin`）+ 限流，每次调用落审计日志。
 
 网页 **「AI 接入」** 页内置「复制给 Agent」向导：填好平台地址、Key、项目目录后一键生成

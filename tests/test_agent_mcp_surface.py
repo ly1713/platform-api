@@ -106,3 +106,73 @@ def test_hook_criteria_endpoint_reports_current_table(client):
     assert body["max_matches"] == 12
     for item in body["criteria"]:
         assert f"[{item['id']}]" in body["text"]
+
+
+def test_mcp_resources_return_str_without_json_crash(client, monkeypatch):
+    """breakdown://contract 为纯文本，不能因 _get() 调 resp.json() 而崩；判据表也应返回 str。"""
+    pytest.importorskip("mcp")
+    import os
+
+    os.environ.setdefault("PLATFORM_API_KEY", "dummy-for-import")
+    from mcp_server import server
+
+    raw = client.post("/api/ai/keys", json={"name": "res", "scopes": ["read"]}).json()["api_key"]
+
+    class _ClientProxy:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, path, params=None):
+            return client.get(path, params=params, headers={"Authorization": f"Bearer {raw}"})
+
+        def post(self, path, json=None, params=None):
+            return client.post(path, json=json, params=params, headers={"Authorization": f"Bearer {raw}"})
+
+    monkeypatch.setattr(server, "_client", lambda: _ClientProxy())
+
+    contract_text = server.breakdown_contract_resource()
+    # 契约是**纯文本**渲染，版本号写在标题里（`# 拆解报告结构（ext-v1）`），
+    # 不是 JSON 字段名。断言「版本号出现」即可，别去要求一个不存在的
+    # `contract_version` 字面量——那会逼实现为了迁就测试而改契约格式。
+    assert isinstance(contract_text, str)
+    assert "拆解报告结构" in contract_text
+    from app.core import breakdown_contract
+
+    assert breakdown_contract.BREAKDOWN_CONTRACT_VERSION in contract_text
+
+    criteria_text = server.breakdown_criteria_resource()
+    assert isinstance(criteria_text, str) and "爆点判据" in criteria_text
+
+
+def test_mcp_http_error_preserves_backend_detail(client, monkeypatch):
+    """422/409/404 等错误必须把后端 detail 带进异常消息，让 Agent 能自纠。"""
+    pytest.importorskip("mcp")
+    import os
+
+    os.environ.setdefault("PLATFORM_API_KEY", "dummy-for-import")
+    from mcp_server import server
+
+    raw = client.post("/api/ai/keys", json={"name": "err", "scopes": ["read", "operate"]}).json()["api_key"]
+
+    class _ClientProxy:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def get(self, path, params=None):
+            return client.get(path, params=params, headers={"Authorization": f"Bearer {raw}"})
+
+        def post(self, path, json=None, params=None):
+            return client.post(path, json=json, params=params, headers={"Authorization": f"Bearer {raw}"})
+
+    monkeypatch.setattr(server, "_client", lambda: _ClientProxy())
+
+    with pytest.raises(RuntimeError) as exc_info:
+        server.delete_asset(asset_id=999999, confirm=False)
+    msg = str(exc_info.value)
+    assert "422" in msg and "confirm=true" in msg

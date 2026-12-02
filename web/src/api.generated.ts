@@ -1372,6 +1372,48 @@ export interface SetupStateOut {
   "unverified_work_types"?: string[]
 }
 
+/** SkillCrawlTaskUpdateBody */
+export interface SkillCrawlTaskUpdateBody {
+  "platform"?: string | null
+  "keyword"?: string | null
+  "account_id"?: number | null
+  "sort"?: string | null
+  "limit_per_run"?: number | null
+  "comment_mode"?: string | null
+  "to_candidate"?: boolean | null
+  "min_play"?: number | null
+  "interval_minutes"?: number | null
+  "enabled"?: boolean | null
+}
+
+/** SkillFollowedCreatorToggleBody */
+export interface SkillFollowedCreatorToggleBody {
+  "sync_enabled"?: boolean | null
+  "sync_videos"?: boolean | null
+  "full_sync"?: boolean | null
+}
+
+/** SkillProcessBody */
+export interface SkillProcessBody {
+  "action": string
+  "force"?: boolean
+  "force_category"?: string | null
+  "use_cover"?: boolean | null
+}
+
+/** SkillRefreshFollowsBody */
+export interface SkillRefreshFollowsBody {
+  "account_id": number
+  "force"?: boolean
+}
+
+/** SkillSyncSwitchBody */
+export interface SkillSyncSwitchBody {
+  "key": string
+  "enabled": boolean
+  "only_new"?: boolean | null
+}
+
 /** StorageRootCreatedOut */
 export interface StorageRootCreatedOut {
   "id": number
@@ -2015,8 +2057,24 @@ export interface ApiPaths {
   "/api/skills/accounts/{account_id}/check": {
     "POST": "skill_check_account_api_skills_accounts__account_id__check_post"
   }
+  "/api/skills/accounts/{account_id}/sync-switches": {
+    "GET": "skill_list_sync_switches_api_skills_accounts__account_id__sync_switches_get"
+    "POST": "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post"
+  }
   "/api/skills/analytics": {
     "GET": "skill_get_analytics_api_skills_analytics_get"
+  }
+  "/api/skills/analytics/content/{content_id}/trend": {
+    "GET": "skill_get_content_trend_api_skills_analytics_content__content_id__trend_get"
+  }
+  "/api/skills/analytics/creator/{author_id}/report": {
+    "GET": "skill_get_creator_report_api_skills_analytics_creator__author_id__report_get"
+  }
+  "/api/skills/analytics/creators": {
+    "GET": "skill_get_creator_analytics_api_skills_analytics_creators_get"
+  }
+  "/api/skills/analytics/keywords": {
+    "GET": "skill_get_keyword_analytics_api_skills_analytics_keywords_get"
   }
   "/api/skills/assets": {
     "GET": "skill_search_assets_api_skills_assets_get"
@@ -2024,21 +2082,72 @@ export interface ApiPaths {
   "/api/skills/assets/export": {
     "POST": "skill_export_assets_api_skills_assets_export_post"
   }
+  "/api/skills/assets/{asset_id}": {
+    "GET": "skill_get_asset_detail_api_skills_assets__asset_id__get"
+  }
+  "/api/skills/assets/{asset_id}/article": {
+    "GET": "skill_get_article_api_skills_assets__asset_id__article_get"
+  }
+  "/api/skills/assets/{asset_id}/breakdown": {
+    "GET": "skill_get_breakdown_api_skills_assets__asset_id__breakdown_get"
+  }
+  "/api/skills/assets/{asset_id}/comments": {
+    "GET": "skill_get_asset_comments_api_skills_assets__asset_id__comments_get"
+  }
   "/api/skills/assets/{asset_id}/delete": {
     "POST": "skill_delete_asset_api_skills_assets__asset_id__delete_post"
   }
+  "/api/skills/assets/{asset_id}/process": {
+    "POST": "skill_process_asset_api_skills_assets__asset_id__process_post"
+  }
+  "/api/skills/assets/{asset_id}/refresh-metrics": {
+    "POST": "skill_refresh_asset_metrics_api_skills_assets__asset_id__refresh_metrics_post"
+  }
   "/api/skills/assets/{asset_id}/transcript": {
     "GET": "skill_get_transcript_api_skills_assets__asset_id__transcript_get"
+  }
+  "/api/skills/assets/{asset_id}/understanding": {
+    "GET": "skill_get_understanding_api_skills_assets__asset_id__understanding_get"
   }
   "/api/skills/crawl-tasks": {
     "GET": "skill_list_crawl_tasks_api_skills_crawl_tasks_get"
     "POST": "skill_create_crawl_task_api_skills_crawl_tasks_post"
   }
+  "/api/skills/crawl-tasks/{task_id}/delete": {
+    "POST": "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post"
+  }
+  "/api/skills/crawl-tasks/{task_id}/run": {
+    "POST": "skill_run_crawl_task_api_skills_crawl_tasks__task_id__run_post"
+  }
+  "/api/skills/crawl-tasks/{task_id}/runs": {
+    "GET": "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get"
+  }
+  "/api/skills/crawl-tasks/{task_id}/update": {
+    "POST": "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post"
+  }
   "/api/skills/followed-creators": {
     "GET": "skill_list_followed_creators_api_skills_followed_creators_get"
   }
+  "/api/skills/followed-creators/refresh": {
+    "POST": "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post"
+  }
+  "/api/skills/followed-creators/{fc_id}/update": {
+    "POST": "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post"
+  }
   "/api/skills/import-article": {
     "POST": "skill_import_article_api_skills_import_article_post"
+  }
+  "/api/skills/jobs": {
+    "GET": "skill_list_jobs_api_skills_jobs_get"
+  }
+  "/api/skills/jobs/{job_id}": {
+    "GET": "skill_get_job_api_skills_jobs__job_id__get"
+  }
+  "/api/skills/jobs/{job_id}/retry": {
+    "POST": "skill_retry_job_api_skills_jobs__job_id__retry_post"
+  }
+  "/api/skills/subscriptions": {
+    "GET": "skill_list_subscriptions_api_skills_subscriptions_get"
   }
   "/api/skills/subscriptions/{subscription_id}/sync": {
     "POST": "skill_trigger_sync_api_skills_subscriptions__subscription_id__sync_post"
@@ -2424,9 +2533,15 @@ export type preview_models_api_model_access_providers_preview_models_postBody = 
 export type patch_provider_api_model_access_providers_provider_id_patchBody = ProviderPatch
 export type xingsuan_login_api_model_access_xingsuan_login_postBody = XingsuanLoginIn
 export type skill_update_cookie_api_skills_accounts_cookie_postBody = CookieUpdateBody
+export type skill_update_sync_switch_api_skills_accounts_account_id_sync_switches_postBody = SkillSyncSwitchBody
 export type skill_export_assets_api_skills_assets_export_postBody = ExportBody
 export type skill_delete_asset_api_skills_assets_asset_id_delete_postBody = Record<string, unknown>
+export type skill_process_asset_api_skills_assets_asset_id_process_postBody = SkillProcessBody
 export type skill_create_crawl_task_api_skills_crawl_tasks_postBody = CrawlTaskCommand
+export type skill_delete_crawl_task_api_skills_crawl_tasks_task_id_delete_postBody = Record<string, unknown>
+export type skill_update_crawl_task_api_skills_crawl_tasks_task_id_update_postBody = SkillCrawlTaskUpdateBody
+export type skill_refresh_followed_creators_api_skills_followed_creators_refresh_postBody = SkillRefreshFollowsBody
+export type skill_update_followed_creator_api_skills_followed_creators_fc_id_update_postBody = SkillFollowedCreatorToggleBody
 export type skill_import_article_api_skills_import_article_postBody = Record<string, unknown>
 export type create_subscription_api_subscriptions_postBody = SubscriptionIn
 export type update_subscription_api_subscriptions_sub_id_putBody = SubscriptionIn
@@ -2476,9 +2591,15 @@ export interface ApiRequestBodies {
   "patch_provider_api_model_access_providers__provider_id__patch": patch_provider_api_model_access_providers_provider_id_patchBody
   "xingsuan_login_api_model_access_xingsuan_login_post": xingsuan_login_api_model_access_xingsuan_login_postBody
   "skill_update_cookie_api_skills_accounts_cookie_post": skill_update_cookie_api_skills_accounts_cookie_postBody
+  "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post": skill_update_sync_switch_api_skills_accounts_account_id_sync_switches_postBody
   "skill_export_assets_api_skills_assets_export_post": skill_export_assets_api_skills_assets_export_postBody
   "skill_delete_asset_api_skills_assets__asset_id__delete_post": skill_delete_asset_api_skills_assets_asset_id_delete_postBody
+  "skill_process_asset_api_skills_assets__asset_id__process_post": skill_process_asset_api_skills_assets_asset_id_process_postBody
   "skill_create_crawl_task_api_skills_crawl_tasks_post": skill_create_crawl_task_api_skills_crawl_tasks_postBody
+  "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": skill_delete_crawl_task_api_skills_crawl_tasks_task_id_delete_postBody
+  "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": skill_update_crawl_task_api_skills_crawl_tasks_task_id_update_postBody
+  "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": skill_refresh_followed_creators_api_skills_followed_creators_refresh_postBody
+  "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": skill_update_followed_creator_api_skills_followed_creators_fc_id_update_postBody
   "skill_import_article_api_skills_import_article_post": skill_import_article_api_skills_import_article_postBody
   "create_subscription_api_subscriptions_post": create_subscription_api_subscriptions_postBody
   "update_subscription_api_subscriptions__sub_id__put": update_subscription_api_subscriptions_sub_id_putBody
@@ -2524,9 +2645,15 @@ export interface ApiRequiredBodyOperations {
   "patch_provider_api_model_access_providers__provider_id__patch": true
   "xingsuan_login_api_model_access_xingsuan_login_post": true
   "skill_update_cookie_api_skills_accounts_cookie_post": true
+  "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post": true
   "skill_export_assets_api_skills_assets_export_post": true
   "skill_delete_asset_api_skills_assets__asset_id__delete_post": true
+  "skill_process_asset_api_skills_assets__asset_id__process_post": true
   "skill_create_crawl_task_api_skills_crawl_tasks_post": true
+  "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": true
+  "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": true
+  "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": true
+  "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": true
   "skill_import_article_api_skills_import_article_post": true
   "create_subscription_api_subscriptions_post": true
   "update_subscription_api_subscriptions__sub_id__put": true
@@ -2736,11 +2863,65 @@ export interface ApiPathParams {
   "skill_check_account_api_skills_accounts__account_id__check_post": {
   "account_id": number
 }
+  "skill_list_sync_switches_api_skills_accounts__account_id__sync_switches_get": {
+  "account_id": number
+}
+  "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post": {
+  "account_id": number
+}
+  "skill_get_content_trend_api_skills_analytics_content__content_id__trend_get": {
+  "content_id": number
+}
+  "skill_get_creator_report_api_skills_analytics_creator__author_id__report_get": {
+  "author_id": string
+}
+  "skill_get_asset_detail_api_skills_assets__asset_id__get": {
+  "asset_id": number
+}
+  "skill_get_article_api_skills_assets__asset_id__article_get": {
+  "asset_id": number
+}
+  "skill_get_breakdown_api_skills_assets__asset_id__breakdown_get": {
+  "asset_id": number
+}
+  "skill_get_asset_comments_api_skills_assets__asset_id__comments_get": {
+  "asset_id": number
+}
   "skill_delete_asset_api_skills_assets__asset_id__delete_post": {
+  "asset_id": number
+}
+  "skill_process_asset_api_skills_assets__asset_id__process_post": {
+  "asset_id": number
+}
+  "skill_refresh_asset_metrics_api_skills_assets__asset_id__refresh_metrics_post": {
   "asset_id": number
 }
   "skill_get_transcript_api_skills_assets__asset_id__transcript_get": {
   "asset_id": number
+}
+  "skill_get_understanding_api_skills_assets__asset_id__understanding_get": {
+  "asset_id": number
+}
+  "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": {
+  "task_id": number
+}
+  "skill_run_crawl_task_api_skills_crawl_tasks__task_id__run_post": {
+  "task_id": number
+}
+  "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": {
+  "task_id": number
+}
+  "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": {
+  "task_id": number
+}
+  "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": {
+  "fc_id": number
+}
+  "skill_get_job_api_skills_jobs__job_id__get": {
+  "job_id": number
+}
+  "skill_retry_job_api_skills_jobs__job_id__retry_post": {
+  "job_id": number
 }
   "skill_trigger_sync_api_skills_subscriptions__subscription_id__sync_post": {
   "subscription_id": number
@@ -2865,16 +3046,56 @@ export interface ApiQueryParams {
   "platform": string
   "account_id"?: number | null
 }
+  "skill_get_creator_report_api_skills_analytics_creator__author_id__report_get": {
+  "platform"?: string | null
+}
+  "skill_get_creator_analytics_api_skills_analytics_creators_get": {
+  "limit"?: number
+  "account_id"?: number | null
+}
+  "skill_get_keyword_analytics_api_skills_analytics_keywords_get": {
+  "limit"?: number
+}
   "skill_search_assets_api_skills_assets_get": {
   "platform"?: string | null
   "account_id"?: number | null
+  "author_id"?: string | null
   "keyword"?: string | null
+  "category"?: string | null
+  "content_type"?: string | null
+  "download_status"?: string | null
   "transcribe_status"?: string | null
+  "analyze_status"?: string | null
+  "sort"?: string
+  "limit"?: number
+  "offset"?: number
+}
+  "skill_get_asset_comments_api_skills_assets__asset_id__comments_get": {
+  "limit"?: number
+  "offset"?: number
+}
+  "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": {
   "limit"?: number
 }
   "skill_list_followed_creators_api_skills_followed_creators_get": {
   "platform"?: string | null
   "account_id"?: number | null
+}
+  "skill_list_jobs_api_skills_jobs_get": {
+  "status"?: string | null
+  "job_type"?: string | null
+  "limit"?: number
+  "offset"?: number
+}
+  "skill_get_job_api_skills_jobs__job_id__get": {
+  "include_logs"?: boolean
+  "log_limit"?: number
+}
+  "skill_list_subscriptions_api_skills_subscriptions_get": {
+  "platform"?: string | null
+  "account_id"?: number | null
+  "source_type"?: string | null
+  "enabled"?: boolean | null
 }
   "list_subscriptions_api_subscriptions_get": {
   "archived"?: boolean
@@ -3007,15 +3228,38 @@ export const apiRoutes = {
   "skill_start_qr_login_api_skills_accounts_qr_login_post": { method: "POST", path: "/api/skills/accounts/qr-login" },
   "skill_poll_qr_login_api_skills_accounts_qr_login__session_id__get": { method: "GET", path: "/api/skills/accounts/qr-login/{session_id}" },
   "skill_check_account_api_skills_accounts__account_id__check_post": { method: "POST", path: "/api/skills/accounts/{account_id}/check" },
+  "skill_list_sync_switches_api_skills_accounts__account_id__sync_switches_get": { method: "GET", path: "/api/skills/accounts/{account_id}/sync-switches" },
+  "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post": { method: "POST", path: "/api/skills/accounts/{account_id}/sync-switches" },
   "skill_get_analytics_api_skills_analytics_get": { method: "GET", path: "/api/skills/analytics" },
+  "skill_get_content_trend_api_skills_analytics_content__content_id__trend_get": { method: "GET", path: "/api/skills/analytics/content/{content_id}/trend" },
+  "skill_get_creator_report_api_skills_analytics_creator__author_id__report_get": { method: "GET", path: "/api/skills/analytics/creator/{author_id}/report" },
+  "skill_get_creator_analytics_api_skills_analytics_creators_get": { method: "GET", path: "/api/skills/analytics/creators" },
+  "skill_get_keyword_analytics_api_skills_analytics_keywords_get": { method: "GET", path: "/api/skills/analytics/keywords" },
   "skill_search_assets_api_skills_assets_get": { method: "GET", path: "/api/skills/assets" },
   "skill_export_assets_api_skills_assets_export_post": { method: "POST", path: "/api/skills/assets/export" },
+  "skill_get_asset_detail_api_skills_assets__asset_id__get": { method: "GET", path: "/api/skills/assets/{asset_id}" },
+  "skill_get_article_api_skills_assets__asset_id__article_get": { method: "GET", path: "/api/skills/assets/{asset_id}/article" },
+  "skill_get_breakdown_api_skills_assets__asset_id__breakdown_get": { method: "GET", path: "/api/skills/assets/{asset_id}/breakdown" },
+  "skill_get_asset_comments_api_skills_assets__asset_id__comments_get": { method: "GET", path: "/api/skills/assets/{asset_id}/comments" },
   "skill_delete_asset_api_skills_assets__asset_id__delete_post": { method: "POST", path: "/api/skills/assets/{asset_id}/delete" },
+  "skill_process_asset_api_skills_assets__asset_id__process_post": { method: "POST", path: "/api/skills/assets/{asset_id}/process" },
+  "skill_refresh_asset_metrics_api_skills_assets__asset_id__refresh_metrics_post": { method: "POST", path: "/api/skills/assets/{asset_id}/refresh-metrics" },
   "skill_get_transcript_api_skills_assets__asset_id__transcript_get": { method: "GET", path: "/api/skills/assets/{asset_id}/transcript" },
+  "skill_get_understanding_api_skills_assets__asset_id__understanding_get": { method: "GET", path: "/api/skills/assets/{asset_id}/understanding" },
   "skill_list_crawl_tasks_api_skills_crawl_tasks_get": { method: "GET", path: "/api/skills/crawl-tasks" },
   "skill_create_crawl_task_api_skills_crawl_tasks_post": { method: "POST", path: "/api/skills/crawl-tasks" },
+  "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/delete" },
+  "skill_run_crawl_task_api_skills_crawl_tasks__task_id__run_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/run" },
+  "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": { method: "GET", path: "/api/skills/crawl-tasks/{task_id}/runs" },
+  "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/update" },
   "skill_list_followed_creators_api_skills_followed_creators_get": { method: "GET", path: "/api/skills/followed-creators" },
+  "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": { method: "POST", path: "/api/skills/followed-creators/refresh" },
+  "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": { method: "POST", path: "/api/skills/followed-creators/{fc_id}/update" },
   "skill_import_article_api_skills_import_article_post": { method: "POST", path: "/api/skills/import-article" },
+  "skill_list_jobs_api_skills_jobs_get": { method: "GET", path: "/api/skills/jobs" },
+  "skill_get_job_api_skills_jobs__job_id__get": { method: "GET", path: "/api/skills/jobs/{job_id}" },
+  "skill_retry_job_api_skills_jobs__job_id__retry_post": { method: "POST", path: "/api/skills/jobs/{job_id}/retry" },
+  "skill_list_subscriptions_api_skills_subscriptions_get": { method: "GET", path: "/api/skills/subscriptions" },
   "skill_trigger_sync_api_skills_subscriptions__subscription_id__sync_post": { method: "POST", path: "/api/skills/subscriptions/{subscription_id}/sync" },
   "list_subscriptions_api_subscriptions_get": { method: "GET", path: "/api/subscriptions" },
   "create_subscription_api_subscriptions_post": { method: "POST", path: "/api/subscriptions" },
