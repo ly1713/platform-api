@@ -52,6 +52,21 @@ def get_version(db: Session = Depends(get_db)):
     }
 
 
+@public_router.get("/capabilities", response_model=schemas.RuntimeCapabilitiesOut)
+def get_capabilities():
+    """公开只读的运行能力探测。
+
+    为什么放在公开路由：用户点「转录」时前端必须先知道这个环境到底能不能转，
+    而现在登录页/素材页在会话过期或首次进入时也可能触发这个检查——把它挡在
+    require_admin 后面，前端就只能拿到 401，然后只能显示"未知错误"。
+
+    内容不含敏感信息：只有组件名、是否可用、缺什么、怎么补。
+    """
+    from app.core.runtime_capabilities import runtime_capabilities
+
+    return {"capabilities": [c.as_dict() for c in runtime_capabilities()]}
+
+
 @router.get("/update/check", response_model=schemas.UpdateCheckOut)
 async def check_update():
     """检查是否有新版本（只读查询 GitHub Releases）。"""

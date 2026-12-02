@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "errors": [],
+  "facts": {
+    "tag": "v1.0.13",
+    "commit": "312963528f082052e4b64a5d30a9c9c81450a9dc",
+    "image": "ghcr.io/ly1713/platform-api:v1.0.13",
+    "image_digest": "sha256:566d2c1840e690f7066e5e9585bfe624758c648a19e61ce0d8c4050af16aa6c1",
+    "image_commit": "312963528f082052e4b64a5d30a9c9c81450a9dc",
+    "image_version": "v1.0.13",
+    "running_version": "v1.0.13",
+    "running_commit": "312963528f082052e4b64a5d30a9c9c81450a9dc",
+    "running_source": "release_image"
+  }
+}

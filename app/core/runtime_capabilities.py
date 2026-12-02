@@ -22,6 +22,9 @@ class RuntimeCapability:
     required: bool
     detail: str
     fix: str
+    # 面向**普通用户**的一句话（"为什么现在用不了"）。
+    # detail/fix 是写给运维的，直接拿去给桌面用户看等于没说。
+    user_message: str = ""
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -61,28 +64,50 @@ def _transcription_stack_error() -> str:
     return ""
 
 
+def _user_friendly_reason(detail: str) -> str:
+    """把缺失项翻译成**普通用户能看懂**的一句话。
+
+    诊断页和前端弹窗是完全不同的读者：
+      - 运维/开发看 ``fix``："按 uv.lock 安装 transcribe 依赖"——他懂。
+      - 桌面用户看同样的文字只会更困惑："什么是 uv.lock？我要去哪装？"
+    所以用户向说明单独生成，只讲"缺什么、所以现在不能做什么"，
+    不出现 lockfile、镜像、PATH 这类词。
+    """
+    missing: list[str] = []
+    if "faster-whisper" in detail:
+        missing.append("语音识别引擎（faster-whisper）")
+    if "FFmpeg" in detail or "ffmpeg" in detail:
+        missing.append("音视频处理工具（FFmpeg）")
+    if missing:
+        return "本机缺少" + "、".join(missing) + "，因此暂时无法转录。"
+    # 依赖装了但导入崩了（缺 CUDA 库、CPU 架构不匹配等）：如实说，别假装没装。
+    return f"语音转写组件已安装，但无法加载：{detail}"
+
+
 def runtime_capabilities() -> list[RuntimeCapability]:
     ffmpeg = shutil.which("ffmpeg")
     faster_whisper = _module_available("faster_whisper")
     stack_error = _transcription_stack_error() if ffmpeg and faster_whisper else ""
     transcription_ok = bool(ffmpeg and faster_whisper and not stack_error)
+    detail = (
+        "faster-whisper 与 FFmpeg 就绪"
+        if transcription_ok
+        else f"转录依赖无法导入：{stack_error}"
+        if stack_error
+        else "缺少 " + "、".join(
+            item
+            for item, ok in (("faster-whisper", faster_whisper), ("FFmpeg", bool(ffmpeg)))
+            if not ok
+        )
+    )
     return [
         RuntimeCapability(
             key="transcription",
             label="语音转录",
             available=transcription_ok,
             required=True,
-            detail=(
-                "faster-whisper 与 FFmpeg 就绪"
-                if transcription_ok
-                else f"转录依赖无法导入：{stack_error}"
-                if stack_error
-                else "缺少 " + "、".join(
-                    item
-                    for item, ok in (("faster-whisper", faster_whisper), ("FFmpeg", bool(ffmpeg)))
-                    if not ok
-                )
-            ),
+            detail=detail,
             fix="按 uv.lock 安装 transcribe 依赖并确保 ffmpeg 在 PATH；容器镜像必须锁定依赖版本",
+            user_message="" if transcription_ok else _user_friendly_reason(detail),
         ),
     ]

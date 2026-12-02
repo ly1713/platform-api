@@ -69,23 +69,30 @@ PLATFORM_API_KEY=sk-你刚复制的key \
 uv run python -m mcp_server.server --self-check
 ```
 
-看到这样就是通了：
+看到这样就是通了（**工具通道和 resource 通道各验一次**——只验工具的话，
+resource 全废也会显示成功，这是踩过的坑）：
 
 ```
 MCP server : xsai-platform
 API base   : http://127.0.0.1:9100
 API key    : 已配置 sk-XXXXXXXX…
 工具数      : 43
-✅ 连通成功，当前账号数：N
+✅ 工具通道连通，当前账号数：N
+✅ resource 通道连通：contract 1134 字符，判据表 399 字符
 工具清单：
   - check_account
   - create_crawl_task
   ...
+resource 清单：
+  - breakdown://contract
+  - breakdown://rules/hook-criteria
+  - breakdown://packet/{asset_id}（模板，需真实 asset_id）
 ```
 
 常见报错：
 - `❌ 未配置 PLATFORM_API_KEY` → 环境变量名写错了，必须是 `PLATFORM_API_KEY`。
-- `❌ 后端返回 401` → Key 无效或已被吊销，重新在第 1 步建一个。
+- `❌ 工具通道不通：权限不足（HTTP 401）：…` → Key 无效或已被吊销，重新在第 1 步建一个。
+- `❌ resource 通道不通：…` → Key 有工具权限但读不了规则（通常是 `read` scope 没勾）。
 - `❌ 连不上后端` → 平台没启动，或 `PLATFORM_API_BASE` 地址/端口不对。
 
 > 环境变量两个：
@@ -142,12 +149,13 @@ claude mcp add xsai-platform \
 ## 可用工具清单（43 个工具 + 3 个 Resource）
 
 > 完整清单以平台实时接口 `GET /api/agent/manifest` 或 `--self-check` 输出为准（前端「AI 接入」页也直接读取同一清单）。
+> `--self-check` 同时验工具通道与 resource 通道：只数工具数会漏掉「resource 全废」这种情况。
 
 ### 平台能力（38 个）
 
 | 工具 | 权限 | 用途 |
 |------|------|------|
-| `list_accounts` | read | 列出所有账号及登录态 |
+| `list_accounts` | read | 列出所有账号及登录态（返回 `{items,count}`） |
 | `check_account` | operate | 立即体检某账号 |
 | `start_qr_login` | operate | 发起扫码登录，拿二维码 |
 | `poll_qr_login` | operate | 轮询扫码状态，成功后账号自动入库 |
@@ -201,6 +209,12 @@ claude mcp add xsai-platform \
 
 > 权限由第 1 步勾选的 scope 决定：只读 Key（`read`）调 `operate` 工具会被拒（403）；外部 Agent 认领与回传拆解报告需勾选 `breakdown`（或 `operate`）。
 > 如遇大批量导出或较慢的扫码请求，可通过环境变量 `PLATFORM_API_TIMEOUT`（默认 `60` 秒）调整超时时间。
+
+> **列表类工具返回 `{"items": [...], "count": n}`，不是裸数组。**
+> 原因是 MCP SDK 的一个坑：工具返回裸 list 时它会逐个元素转内容块，
+> 空 list 就转出**零个内容块**——客户端收到 `content: []` 且 `isError: false`，
+> agent 分不清「确实没有数据」和「工具坏了」，会一直重试。
+> 包一层后 `count: 0` 就是明确答案。
 
 ---
 

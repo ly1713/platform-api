@@ -9,29 +9,63 @@ from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import URL, make_url
 
 
-def _default_data_dir() -> Path:
-    """默认数据目录。
+def portable_data_dir() -> Path:
+    """各平台约定的用户数据目录，桌面版数据落在这里。
 
-    开发/容器沿用「源码旁边的 data/」；**打包后的桌面版**不能用它——安装目录
-    通常在 Program Files 或只读的 .app 包里，写 secret.key / SQLite 库会失败
-    （Windows 上还会被 UAC 虚拟化悄悄重定向到 VirtualStore，表现为"数据莫名消失"）。
-
-    判据用 ``sys.frozen``：PyInstaller 等打包器会置 True。桌面版改用各平台
-    约定的用户数据目录：
       - Windows: %LOCALAPPDATA%\\XingCai
       - macOS:   ~/Library/Application Support/XingCai
       - 其它:    ~/.local/share/XingCai
-    显式设置 PLATFORM_DATA_DIR 时仍以环境变量为准（下面 BaseSettings 会覆盖）。
+    """
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return base / "XingCai"
+
+
+def source_data_dir() -> Path:
+    """源码/容器形态的数据目录（仓库旁的 data/）。"""
+    return Path(__file__).resolve().parent.parent / "data"
+
+
+def is_writable_dir(path: Path) -> bool:
+    """真实写一个探针文件判断目录可写。
+
+    ``os.access(W_OK)`` 在 Windows 上不可靠（对 ACL 与 UAC 虚拟化都不敏感），
+    所以直接写。
+    """
+    probe = path / ".write-probe"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _default_data_dir() -> Path:
+    """默认数据目录。
+
+    绿色包由启动器（app/desktop.py）**显式**设置 PLATFORM_DATA_DIR，所以这里
+    只兜底两种情形：容器/源码开发用仓库旁 data/，PyInstaller 单文件包用用户目录。
+
+    判据刻意不用「前端产物是否存在」：开发机上跑过 `npm run build:release` 之后
+    app/static/index.html 也会存在，用它判断会让开发机的数据目录悄悄搬到用户
+    目录下——已有 Cookie 与素材"凭空消失"，是最难排查的一类问题。
     """
     if getattr(sys, "frozen", False):
-        if sys.platform == "win32":
-            base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        elif sys.platform == "darwin":
-            base = Path.home() / "Library" / "Application Support"
-        else:
-            base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-        return base / "XingCai"
-    return Path(__file__).resolve().parent.parent / "data"
+        portable = portable_data_dir()
+        if is_writable_dir(portable):
+            return portable
+        # 用户目录写不进去（企业策略/只读重定向盘等）：退回源码旁 data/。
+        # 宁可位置不常规，也不能让程序起不来——启动器会把真实路径打印给用户。
+        if is_writable_dir(source_data_dir()):
+            return source_data_dir()
+        return portable
+    return source_data_dir()
 
 
 class Settings(BaseSettings):

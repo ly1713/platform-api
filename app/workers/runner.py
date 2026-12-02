@@ -293,11 +293,27 @@ async def main() -> None:
     await _startup_reconcile()
 
     loop = asyncio.get_running_loop()
+    registered = 0
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
             loop.add_signal_handler(sig, _stop.set)
+            registered += 1
         except NotImplementedError:
-            pass
+            # Windows 的 ProactorEventLoop 不支持 add_signal_handler。以前这里静默
+            # pass，结果 _stop 永远等不到 → 桌面版上 worker 关不掉，只能杀进程（然后
+            # 留下"卡在 running"的任务）。改用 signal.signal 注册同步处理器，把停止
+            # 事件塞回事件循环线程。
+            try:
+                signal.signal(sig, lambda *_: loop.call_soon_threadsafe(_stop.set))
+                registered += 1
+            except (ValueError, OSError):
+                # 非主线程注册信号会被拒；桌面版由启动器在主线程拉起，正常能成功。
+                pass
+
+    if registered == 0:
+        # 一个都没注册上（理论上不该发生）。至少保证 KeyboardInterrupt 能收尾，
+        # 而不是让进程只能被强杀。
+        logger.warning("未能注册任何停止信号，Ctrl+C 可能无法优雅退出")
 
     tasks = [asyncio.create_task(_worker_loop(i)) for i in range(concurrency)]
     tasks.append(asyncio.create_task(_janitor()))

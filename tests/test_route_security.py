@@ -24,6 +24,10 @@ def test_every_non_public_api_route_rejects_anonymous_requests(anon_client):
         "/api/auth/setup",
         "/api/auth/logout",
         "/api/system/version",
+        # 运行能力探测：前端点「转录」前先查它，才能立刻给出"这个环境能不能转 /
+        # 缺什么 / 怎么补"。挡在 require_admin 后面会让首次进入/会话过期的用户
+        # 只拿到 401，表现为交互黑洞。返回内容只有组件名与可用性，无凭证。
+        "/api/system/capabilities",
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",

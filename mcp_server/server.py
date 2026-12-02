@@ -15,6 +15,7 @@
 工具清单与 app/api/skills.py 的路由一一对应，改一边必须改另一边（有测试守着）。
 """
 
+import functools
 import json
 import os
 import sys
@@ -50,69 +51,169 @@ def _client() -> httpx.Client:
     )
 
 
-def _raise_with_detail(resp: httpx.Response) -> None:
-    """把后端返回的 detail 保留进异常信息，避免 httpx 默认吞掉响应体导致 Agent 无法自纠。"""
-    if not resp.is_error:
+def _tool_error_cls():
+    """MCP 的「业务错误」异常类：只有它能原样送到 agent 眼前。"""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    return ToolError
+
+
+def _resource_error_cls():
+    from mcp.server.mcpserver.exceptions import ResourceError
+
+    return ResourceError
+
+
+class BackendError(RuntimeError):
+    """后端返回了非 2xx。保存已翻译好的人话，供上层决定包成哪种 MCP 错误。"""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _as_tool(fn):
+    """把工具里的后端错误翻译成 ``ToolError``，否则 agent 看不到原因。"""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except BackendError as exc:
+            raise _tool_error_cls()(str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise _tool_error_cls()(f"连不上后端 {_BASE}：{exc}") from exc
+
+    return wrapper
+
+
+def _as_resource(fn):
+    """resource 版：SDK 只对 ``ResourceError`` 保留原文。"""
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except BackendError as exc:
+            raise _resource_error_cls()(str(exc)) from exc
+        except ValueError as exc:
+            raise _resource_error_cls()(str(exc)) from exc
+        except httpx.HTTPError as exc:
+            raise _resource_error_cls()(f"连不上后端 {_BASE}：{exc}") from exc
+
+    return wrapper
+
+
+def tool():
+    """``@mcp.tool()`` 的替代：注册前统一包一层错误翻译。
+
+    为什么不在 19 个工具上各加一个 ``@_as_tool``：那需要每个工具都记得写，
+    新加一个忘了写就退回「Error executing tool」的哑巴错误。这里把两件事合成
+    一个装饰器，注册工具时不可能漏。
+    """
+
+    def register(fn):
+        return mcp.tool()(_as_tool(fn))
+
+    return register
+
+
+def _raise_for_status(resp: httpx.Response) -> None:
+    """把后端的状态码变成 agent 能照着改的话。
+
+    两个坑叠在一起，必须一起解决：
+
+    1. httpx 自己的错误串只有 URL 和码，``{"detail": "..."}`` 里的真实原因被丢掉；
+    2. MCP SDK 对「普通异常」只回 ``Error executing tool <name>``，原文留在服务端
+       —— 于是 agent 越权时看到的是一句没有信息量的话，而不是「scope 不够」。
+
+    （2）是 SDK 的既定行为：只有 ``ToolError`` / ``ResourceError`` 的文本会
+    原样到达客户端，其余一律被抹成通用信息。因此这里抛 ``BackendError``，
+    由 ``tool`` / ``_as_resource`` 在注册边界翻成对侧能透传的类型。
+    """
+    if resp.is_success:
         return
-    detail_text = ""
+    detail = ""
     try:
-        payload = resp.json()
-        if isinstance(payload, dict) and "detail" in payload:
-            detail = payload["detail"]
-            detail_text = (
-                detail
-                if isinstance(detail, str)
-                else json.dumps(detail, ensure_ascii=False)
-            )
-        else:
-            detail_text = json.dumps(payload, ensure_ascii=False)
-    except Exception:
-        detail_text = (resp.text or "").strip()
-    detail_text = detail_text[:1500]
-    method = resp.request.method if resp.request else "HTTP"
-    path = resp.request.url.path if resp.request else ""
-    msg = f"HTTP {resp.status_code} ({method} {path})"
-    if detail_text:
-        msg = f"{msg}: {detail_text}"
-    raise RuntimeError(msg)
+        body = resp.json()
+        if isinstance(body, dict):
+            detail = str(body.get("detail") or body.get("message") or "")
+    except ValueError:
+        detail = resp.text.strip()[:300]
+    if resp.status_code in (401, 403):
+        raise BackendError(
+            f"权限不足（HTTP {resp.status_code}）：{detail or '请检查 PLATFORM_API_KEY 的 scope'}",
+            resp.status_code,
+        )
+    if resp.status_code == 404:
+        raise BackendError(f"目标不存在（HTTP 404）：{detail or 'id 写错了？'}", resp.status_code)
+    if resp.status_code == 409:
+        raise BackendError(f"冲突（HTTP 409）：{detail or '资源已被占用'}", resp.status_code)
+    raise BackendError(f"后端返回 HTTP {resp.status_code}：{detail or resp.text[:200]}", resp.status_code)
 
 
 def _get(path: str, **params):
     with _client() as c:
         resp = c.get(path, params={k: v for k, v in params.items() if v is not None})
-        _raise_with_detail(resp)
+        _raise_for_status(resp)
         return resp.json()
 
 
 def _get_text(path: str, **params) -> str:
-    """读取纯文本接口（如 /api/agent/contract 的 PlainTextResponse）。"""
+    """读纯文本端点（如 ``/api/agent/contract``）。
+
+    单独一个函数而不是让 ``_get`` 猜：契约端点返回 ``text/plain``，无条件
+    ``.json()`` 会抛 ``JSONDecodeError``，而 MCP 把异常包成
+    "Error reading resource" —— 真实原因（「这不是 JSON」）在客户端完全看不到。
+    """
     with _client() as c:
         resp = c.get(path, params={k: v for k, v in params.items() if v is not None})
-        _raise_with_detail(resp)
+        _raise_for_status(resp)
         return resp.text
 
 
 def _post(path: str, body: dict | None = None, params: dict | None = None):
     with _client() as c:
         resp = c.post(path, json=body, params={k: v for k, v in (params or {}).items() if v is not None})
-        _raise_with_detail(resp)
+        _raise_for_status(resp)
         return resp.json()
 
 
+def _envelope(path: str, **params) -> dict:
+    """读「返回列表」的端点，包成 ``{"items": [...], "count": n}``。
+
+    存在的唯一原因是 MCP SDK 的一个坑：工具返回**裸 list** 时，SDK 逐个元素
+    转内容块，空 list 就转出**零个内容块**。客户端拿到 ``content: []`` 的成功
+    响应，无法区分「确实没有数据」和「工具出错了」——agent 会卡在这里反复重试。
+
+    ``{"count": 0}`` 是有内容的，语义也明确。``count`` 用后端返回的条数，
+    不重算：将来端点加了分页，这里给的就该是「本页几条」。
+
+    只用于 ``@tool()``；resource 的读者是模型，返回裸文本更自然。
+    """
+    rows = _get(path, **params)
+    if isinstance(rows, list):
+        return {"items": rows, "count": len(rows)}
+    return rows
+
+
 # ---------- 账号 ----------
-@mcp.tool()
-def list_accounts() -> list:
+@tool()
+def list_accounts() -> dict:
     """列出所有平台账号及其登录态（在线/掉线/异常）。"""
-    return _get("/api/skills/accounts")
+    # 返回 {"items": [...], "count": n} 而不是裸 list：MCP SDK 把空 list 转成
+    # **零个内容块**（``_convert_to_content([]) == []``），agent 收到的是「成功但
+    # 什么都没有」，分不清「真的没有账号」和「工具坏了」。包一层就有内容了。
+    return _envelope("/api/skills/accounts")
 
 
-@mcp.tool()
+@tool()
 def check_account(account_id: int) -> dict:
     """对指定账号立即做一次登录态体检。"""
     return _post(f"/api/skills/accounts/{account_id}/check", {})
 
 
-@mcp.tool()
+@tool()
 def start_qr_login(platform: str, account_id: int | None = None) -> dict:
     """发起扫码登录，返回二维码图片(base64)和 session_id。
     platform: bilibili / kuaishou / zhihu / douyin / xhs（支持扫码的才可）。
@@ -120,13 +221,13 @@ def start_qr_login(platform: str, account_id: int | None = None) -> dict:
     return _post("/api/skills/accounts/qr-login", None, params={"platform": platform, "account_id": account_id})
 
 
-@mcp.tool()
+@tool()
 def poll_qr_login(session_id: str) -> dict:
     """轮询扫码状态：pending/scanned/success/expired。success 后账号自动入库。"""
     return _get(f"/api/skills/accounts/qr-login/{session_id}")
 
 
-@mcp.tool()
+@tool()
 def update_cookie(
     platform: str,
     cookie: str,
@@ -148,7 +249,7 @@ def update_cookie(
 
 
 # ---------- 采集/同步 ----------
-@mcp.tool()
+@tool()
 def create_crawl_task(
     platform: str,
     keyword: str,
@@ -176,19 +277,19 @@ def create_crawl_task(
     })
 
 
-@mcp.tool()
-def list_crawl_tasks() -> list:
+@tool()
+def list_crawl_tasks() -> dict:
     """列出所有关键词采集任务及状态。"""
-    return _get("/api/skills/crawl-tasks")
+    return _envelope("/api/skills/crawl-tasks")
 
 
-@mcp.tool()
+@tool()
 def run_crawl_task(task_id: int) -> dict:
     """立即触发一个已有的关键词采集任务执行，返回 job_id。"""
     return _post(f"/api/skills/crawl-tasks/{task_id}/run", {})
 
 
-@mcp.tool()
+@tool()
 def list_subscriptions(
     platform: str = "",
     account_id: int = 0,
@@ -206,14 +307,14 @@ def list_subscriptions(
     )
 
 
-@mcp.tool()
+@tool()
 def trigger_sync(subscription_id: int) -> dict:
     """手动触发一个订阅源（收藏夹/关注博主）的同步，返回 job_id。"""
     return _post(f"/api/skills/subscriptions/{subscription_id}/sync", {})
 
 
-@mcp.tool()
-def list_followed_creators(platform: str = "", account_id: int = 0) -> list:
+@tool()
+def list_followed_creators(platform: str = "", account_id: int = 0) -> dict:
     """列出已关注的博主及同步状态（platform: bilibili / douyin）。
     返回的 id 可直接传给 trigger_sync 触发该博主同步。"""
     params = {}
@@ -221,11 +322,11 @@ def list_followed_creators(platform: str = "", account_id: int = 0) -> list:
         params["platform"] = platform
     if account_id:
         params["account_id"] = account_id
-    return _get("/api/skills/followed-creators", **params)
+    return _envelope("/api/skills/followed-creators", **params)
 
 
 # ---------- 素材/转录/分析/加工 ----------
-@mcp.tool()
+@tool()
 def search_assets(
     platform: str = "",
     keyword: str = "",
@@ -239,10 +340,14 @@ def search_assets(
     sort: str = "latest",
     limit: int = 20,
     offset: int = 0,
-) -> list:
+) -> dict:
     """搜索素材库内容（支持平台/关键词/账号/作者/分类/类型/加工状态筛选、排序与分页）。
-    sort: latest / published_at / synced_at / like_count。"""
-    return _get(
+    sort: latest / published_at / synced_at / like_count。
+
+    返回 ``{"items": [...], "count": n}`` 而不是裸 list：MCP SDK 把裸 list
+    逐个元素转内容块，空 list 会转出零个内容块，客户端分不清「没数据」和「出错」。
+    """
+    return _envelope(
         "/api/skills/assets",
         platform=platform or None,
         keyword=keyword or None,
@@ -259,43 +364,43 @@ def search_assets(
     )
 
 
-@mcp.tool()
+@tool()
 def get_asset_detail(asset_id: int) -> dict:
     """获取单条素材详情（元数据、互动指标、状态、转录与 AI 摘要/标签）。"""
     return _get(f"/api/skills/assets/{asset_id}")
 
 
-@mcp.tool()
+@tool()
 def get_transcript(asset_id: int) -> dict:
     """获取某素材的转录文本（分段+全文）。"""
     return _get(f"/api/skills/assets/{asset_id}/transcript")
 
 
-@mcp.tool()
+@tool()
 def get_article(asset_id: int) -> dict:
     """读取文章类素材（如微信公众号文章）的清洗后正文与元数据。"""
     return _get(f"/api/skills/assets/{asset_id}/article")
 
 
-@mcp.tool()
+@tool()
 def get_asset_comments(asset_id: int, limit: int = 50, offset: int = 0) -> dict:
     """分页读取素材的热门评论（按点赞数倒序）。"""
     return _get(f"/api/skills/assets/{asset_id}/comments", limit=limit, offset=offset)
 
 
-@mcp.tool()
+@tool()
 def get_breakdown(asset_id: int) -> dict:
     """查询某素材的爆款拆解报告（未完成时返回当前状态、认领信息与执行器模式）。"""
     return _get(f"/api/skills/assets/{asset_id}/breakdown")
 
 
-@mcp.tool()
+@tool()
 def get_understanding(asset_id: int) -> dict:
     """查询某素材的高级档视频理解结果（分类、维度、时间轴、关键片段）。"""
     return _get(f"/api/skills/assets/{asset_id}/understanding")
 
 
-@mcp.tool()
+@tool()
 def process_asset(
     asset_id: int,
     action: str,
@@ -314,7 +419,7 @@ def process_asset(
     return _post(f"/api/skills/assets/{asset_id}/process", body)
 
 
-@mcp.tool()
+@tool()
 def delete_asset(asset_id: int, confirm: bool = False, reason: str = "") -> dict:
     """软删除指定素材（由 worker 异步清理本地文件）。必须显式传 confirm=True 才会执行。"""
     return _post(
@@ -323,26 +428,26 @@ def delete_asset(asset_id: int, confirm: bool = False, reason: str = "") -> dict
     )
 
 
-@mcp.tool()
+@tool()
 def get_analytics() -> dict:
     """获取数据看板摘要（账号、任务、热门内容）。"""
     return _get("/api/skills/analytics")
 
 
-@mcp.tool()
+@tool()
 def export_assets(asset_ids: list[int], format: str = "md") -> dict:
     """把素材的转录+分析导出为 markdown 或 json。"""
     return _post("/api/skills/assets/export", {"asset_ids": asset_ids, "format": format})
 
 
-@mcp.tool()
+@tool()
 def import_article(url: str) -> dict:
     """导入单篇微信公众号文章到素材库（mp.weixin.qq.com/s... 链接）。"""
     return _post("/api/skills/import-article", {"url": url})
 
 
 # ---------- 处理队列 ----------
-@mcp.tool()
+@tool()
 def list_jobs(
     status: str = "",
     job_type: str = "",
@@ -359,7 +464,7 @@ def list_jobs(
     )
 
 
-@mcp.tool()
+@tool()
 def get_job(job_id: int, include_logs: bool = False, log_limit: int = 100) -> dict:
     """查看单条队列任务的进度与错误信息；include_logs=True 时附带执行日志。"""
     return _get(
@@ -369,14 +474,14 @@ def get_job(job_id: int, include_logs: bool = False, log_limit: int = 100) -> di
     )
 
 
-@mcp.tool()
+@tool()
 def retry_job(job_id: int) -> dict:
     """重试一条失败的处理队列任务。"""
     return _post(f"/api/skills/jobs/{job_id}/retry", {})
 
 
 # ---------- 采集管理 / 关注与同步开关 / 深度分析 ----------
-@mcp.tool()
+@tool()
 def update_crawl_task(
     task_id: int,
     enabled: bool | None = None,
@@ -410,25 +515,25 @@ def update_crawl_task(
     return _post(f"/api/skills/crawl-tasks/{task_id}/update", body)
 
 
-@mcp.tool()
+@tool()
 def delete_crawl_task(task_id: int, confirm: bool = False) -> dict:
     """删除一个关键词采集任务。必须显式传 confirm=True 才会执行。"""
     return _post(f"/api/skills/crawl-tasks/{task_id}/delete", {"confirm": confirm})
 
 
-@mcp.tool()
+@tool()
 def list_crawl_runs(task_id: int, limit: int = 20) -> list:
     """查看某个关键词采集任务的历次运行记录（抓取数、新增数、状态、报错）。"""
     return _get(f"/api/skills/crawl-tasks/{task_id}/runs", limit=limit)
 
 
-@mcp.tool()
+@tool()
 def refresh_followed_creators(account_id: int, force: bool = False) -> dict:
     """从平台刷新指定账号的关注博主列表（默认走 6h 缓存，受风控冷却保护）。"""
     return _post("/api/skills/followed-creators/refresh", {"account_id": account_id, "force": force})
 
 
-@mcp.tool()
+@tool()
 def update_followed_creator(
     fc_id: int,
     sync_enabled: bool | None = None,
@@ -448,13 +553,13 @@ def update_followed_creator(
     return _post(f"/api/skills/followed-creators/{fc_id}/update", body)
 
 
-@mcp.tool()
+@tool()
 def list_sync_switches(account_id: int) -> dict:
     """查看账号总开关（沉默期）以及收藏/稍后再看/关注列表的同步开关状态。"""
     return _get(f"/api/skills/accounts/{account_id}/sync-switches")
 
 
-@mcp.tool()
+@tool()
 def update_sync_switch(
     account_id: int,
     key: str,
@@ -468,31 +573,31 @@ def update_sync_switch(
     return _post(f"/api/skills/accounts/{account_id}/sync-switches", body)
 
 
-@mcp.tool()
+@tool()
 def get_creator_analytics(limit: int = 20, account_id: int = 0) -> list:
     """查看作者维度内容量与粉丝排行榜。"""
     return _get("/api/skills/analytics/creators", limit=limit, account_id=account_id or None)
 
 
-@mcp.tool()
+@tool()
 def get_keyword_analytics(limit: int = 20) -> list:
     """查看各关键词采集任务的累计产出排行。"""
     return _get("/api/skills/analytics/keywords", limit=limit)
 
 
-@mcp.tool()
+@tool()
 def get_content_trend(content_id: int) -> list:
     """查看单条内容的历史互动指标（播放/点赞/评论/收藏/分享）变化趋势。"""
     return _get(f"/api/skills/analytics/content/{content_id}/trend")
 
 
-@mcp.tool()
+@tool()
 def get_creator_report(author_id: str, platform: str = "") -> dict:
     """获取单个对标博主的内容策略深度报告（概览/发布节奏/Top/爆款规律/内容支柱/对标基准/缺口）。"""
     return _get(f"/api/skills/analytics/creator/{author_id}/report", platform=platform or None)
 
 
-@mcp.tool()
+@tool()
 def refresh_asset_metrics(asset_id: int) -> dict:
     """入队刷新单条素材的最新互动指标（播放/点赞/评论/收藏/分享），返回 job_id。"""
     return _post(f"/api/skills/assets/{asset_id}/refresh-metrics", {})
@@ -508,13 +613,13 @@ def refresh_asset_metrics(asset_id: int) -> dict:
 # - 规则另有 resource 形态（见下），不占工具定义的上下文预算。
 
 
-@mcp.tool()
+@tool()
 def list_pending_breakdowns(limit: int = 10) -> dict:
     """列出等着外部处理的爆款拆解任务（未认领或租约已过期）。"""
     return _get("/api/agent/breakdown/pending", limit=limit)
 
 
-@mcp.tool()
+@tool()
 def get_breakdown_packet(
     asset_id: int,
     max_chars: int | None = None,
@@ -532,7 +637,7 @@ def get_breakdown_packet(
     return _get(f"/api/agent/breakdown/{asset_id}/packet", **params)
 
 
-@mcp.tool()
+@tool()
 def claim_breakdown(asset_id: int, agent_name: str = "", max_chars: int | None = None) -> dict:
     """认领一条素材：返回 lease_token + 完整料包。
 
@@ -543,7 +648,7 @@ def claim_breakdown(asset_id: int, agent_name: str = "", max_chars: int | None =
     return _post(f"/api/agent/breakdown/{asset_id}/claim", params=params)
 
 
-@mcp.tool()
+@tool()
 def submit_breakdown_report(
     asset_id: int,
     lease_token: str,
@@ -567,7 +672,7 @@ def submit_breakdown_report(
     )
 
 
-@mcp.tool()
+@tool()
 def release_breakdown(asset_id: int, lease_token: str, reason: str = "") -> dict:
     """放弃认领，把素材还回队列（次数保留）。"""
     return _post(
@@ -580,6 +685,7 @@ def release_breakdown(asset_id: int, lease_token: str, reason: str = "") -> dict
 
 
 @mcp.resource("breakdown://contract")
+@_as_resource
 def breakdown_contract_resource() -> str:
     """拆解报告输出契约：字段、类型、样例、硬性规则、契约版本。
 
@@ -591,8 +697,13 @@ def breakdown_contract_resource() -> str:
 
 
 @mcp.resource("breakdown://rules/hook-criteria")
+@_as_resource
 def breakdown_criteria_resource() -> str:
     """当前生效的爆点判据表（用户在设置页可改，以平台为准）。"""
+    # 端点给的是 {criteria, max_matches, text}；这里只取渲染好的 text。
+    # resource 的读者是模型，它要的是能直接照抄的判据表，不是包一层的 JSON。
+    # 兜底别省：端点瘦身过的话 `["text"]` 会 KeyError，而 ResourceError 只会
+    # 显示成一句无信息量的话，所以缺字段时退回整包 JSON，至少还有内容。
     data = _get("/api/agent/hook-criteria")
     if isinstance(data, dict) and isinstance(data.get("text"), str):
         return data["text"]
@@ -600,30 +711,68 @@ def breakdown_criteria_resource() -> str:
 
 
 @mcp.resource("breakdown://packet/{asset_id}")
+@_as_resource
 def breakdown_packet_resource(asset_id: str) -> str:
     """一条素材的完整料包全文（料包大时直接读，不塞进对话上下文）。"""
-    data = _get(f"/api/agent/breakdown/{int(asset_id)}/packet")
-    return json.dumps(data, ensure_ascii=False)
+    try:
+        asset = int(asset_id)
+    except ValueError as exc:
+        # 模板 resource 的 asset_id 来自 URI，是字符串。写错时给出人话，
+        # 否则会以 ValueError 冒到 SDK，变回无信息量的通用错误。
+        raise ValueError(f"asset_id 必须是整数，收到 {asset_id!r}") from exc
+    return json.dumps(
+        _get(f"/api/agent/breakdown/{asset}/packet"), ensure_ascii=False, indent=2
+    )
+
+
+def _self_check() -> None:
+    """不启动 MCP transport，只验证接入链路是否真的通。
+
+    验三件事，缺一件都算没接通：
+
+    1. 工具真的注册上了（数量 + 清单）；
+    2. **工具通道**读得回数据（列一次账号）；
+    3. **resource 通道**读得出内容——这一条是 2026-11-29 那个缺陷留下的教训：
+       当时自检只数工具、只列账号，三个 resource 全废也照样打勾。
+       带模板的 resource（``breakdown://packet/{id}``）需要真实 asset_id，跳过。
+    """
+    print("MCP server : xsai-platform")
+    print(f"API base   : {_BASE}")
+    print(f"API key    : {'已配置 ' + _KEY[:10] + '…' if _KEY else '❌ 未配置 PLATFORM_API_KEY'}")
+    tools = sorted(t.name for t in mcp._tool_manager.list_tools())
+    print(f"工具数      : {len(tools)}")
+    if not _KEY:
+        raise SystemExit("先在前端「AI 接入」页创建 API Key，再设 PLATFORM_API_KEY")
+
+    try:
+        accounts = _get("/api/skills/accounts")
+    except BackendError as exc:
+        raise SystemExit(f"❌ 工具通道不通：{exc}") from exc
+    except httpx.HTTPError as exc:
+        raise SystemExit(f"❌ 连不上后端 {_BASE}：{exc}") from exc
+    print(f"✅ 工具通道连通，当前账号数：{len(accounts)}")
+
+    # 直接调 resource 函数，等于验证「客户端读 resource 时走的那条路」。
+    try:
+        contract_chars = len(breakdown_contract_resource())
+        criteria_chars = len(breakdown_criteria_resource())
+    except Exception as exc:  # noqa: BLE001 resource 全挂时仍要看得到清单
+        raise SystemExit(f"❌ resource 通道不通：{exc}") from exc
+    print(f"✅ resource 通道连通：contract {contract_chars} 字符，判据表 {criteria_chars} 字符")
+
+    print("工具清单：")
+    for name in tools:
+        print(f"  - {name}")
+    templates = sorted(t.uri_template for t in mcp._resource_manager.list_templates())
+    print("resource 清单：")
+    for uri in sorted(mcp._resource_manager._resources):
+        print(f"  - {uri}")
+    for uri in templates:
+        print(f"  - {uri}（模板，需真实 asset_id）")
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":
     if "--self-check" in sys.argv:
-        # 不启动 MCP transport，只验证：能否连上后端 + Key 是否有效 + 工具能否列账号。
-        print(f"MCP server : xsai-platform")
-        print(f"API base   : {_BASE}")
-        print(f"API key    : {'已配置 ' + _KEY[:10] + '…' if _KEY else '❌ 未配置 PLATFORM_API_KEY'}")
-        print(f"工具数      : {len(mcp._tool_manager.list_tools())}")
-        if not _KEY:
-            raise SystemExit("先在前端「AI 接入」页创建 API Key，再设 PLATFORM_API_KEY")
-        try:
-            accounts = _get("/api/skills/accounts")
-        except RuntimeError as exc:
-            raise SystemExit(f"❌ 后端请求失败：{exc}") from exc
-        except httpx.HTTPError as exc:
-            raise SystemExit(f"❌ 连不上后端 {_BASE}：{exc}") from exc
-        print(f"✅ 连通成功，当前账号数：{len(accounts)}")
-        print("工具清单：")
-        for t in sorted(t.name for t in mcp._tool_manager.list_tools()):
-            print(f"  - {t}")
-        raise SystemExit(0)
+        _self_check()
     mcp.run()

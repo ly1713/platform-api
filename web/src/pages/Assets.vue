@@ -943,6 +943,9 @@ async function loadProcess(assetId: number, opts: { resetInputs?: boolean } = {}
 
 async function runProcess(tier: string) {
   if (!detail.value || procBusy.value) return
+  // 「普通」档就是转录，和卡片上的「转录」按钮是同一条依赖链，
+  // 必须过同一个能力闸门，否则单条挡住了、详情页还能绕过。
+  if (tier === 'basic' && !(await ensureTranscribeReady())) return
   procBusy.value = true
   try {
     await apiCall('enqueue_process_api_assets__asset_id__process_post', { asset_id: detail.value.asset_id }, { body: {
@@ -1294,7 +1297,98 @@ const ASSET_ACTIONS = {
   analyze: 'enqueue_analyze_api_assets__asset_id__analyze_post',
 } as const
 
+// ---------------------------------------------------------------- 转写能力拦截
+// 首发包**不含**语音转写所需的运行时（faster-whisper + FFmpeg）。用户点「转录」
+// 时如果只是丢进队列，他会看到一个任务永远停在 pending，或者几秒后冒出一条
+// 看不懂的后端报错——这就是交互黑洞。
+// 所以点击时先查一次能力：缺依赖就弹出说明清楚「为什么不能转 / 要补什么 /
+// 补完去哪」，绝不静默入队。
+type Capability = {
+  key: string
+  label: string
+  available: boolean
+  required: boolean
+  detail: string
+  fix: string
+  /** 面向普通用户的一句话说明（"为什么现在用不了"）。 */
+  user_message?: string
+}
+
+// 缓存一次即可：能力在进程生命周期内不会变（要么装了要么没装），
+// 每次点击都打一次接口纯属浪费。
+let capabilityCache: Capability[] | null = null
+let capabilityInFlight: Promise<Capability[] | null> | null = null
+
+async function loadCapabilities(): Promise<Capability[] | null> {
+  if (capabilityCache) return capabilityCache
+  if (capabilityInFlight) return capabilityInFlight
+  capabilityInFlight = apiCall('get_capabilities_api_system_capabilities_get', {})
+    .then((res) => {
+      const caps = ((res as { capabilities?: Capability[] })?.capabilities || []) as Capability[]
+      capabilityCache = caps
+      return caps
+    })
+    .catch(() => null) // 探测失败不能挡住用户操作，下面按"未知"处理
+    .finally(() => {
+      capabilityInFlight = null
+    })
+  return capabilityInFlight
+}
+
+function showTranscribeUnavailable(cap: Capability) {
+  // 用 ElMessageBox 而不是轻提示：这是一条**需要用户读完并做决定**的说明，
+  // 一闪而过的 toast 会被忽略，用户随后又点一次，循环往复。
+  //
+  // 文案分层：user_message 是给普通用户的人话（"本机缺少…"），detail/fix 是
+  // 给运维的技术细节（uv.lock / 镜像）。给桌面用户看后者等于没说。
+  const headline = cap.user_message || '当前环境缺少语音转写所需的组件，暂时无法转录。'
+  const technical = [cap.detail, cap.fix].filter(Boolean).join('　·　')
+  const html = `
+    <div style="line-height:1.8">
+      <p style="margin:0 0 12px;font-size:15px">
+        <b>${headline}</b>
+      </p>
+      <p style="margin:0 0 12px;background:#fff7e6;border-left:3px solid #e6a23c;
+                padding:10px 12px;border-radius:4px">
+        这台机器缺少语音转写所需的组件，所以这个功能暂时用不了。
+        这不影响下载、速览和爆款拆解。
+      </p>
+      <p style="margin:0 0 8px;color:#5a5f6a">
+        补装之后回到本页重新点「转录」即可，不需要重启平台。
+      </p>
+      ${technical ? `<p style="margin:0;color:#9aa0aa;font-size:12px">技术信息：${technical}</p>` : ''}
+    </div>
+  `
+  ElMessageBox.alert(html, '暂时无法转录', {
+    dangerouslyUseHTMLString: true,
+    confirmButtonText: '我知道了',
+    type: 'warning',
+  }).catch(() => {})
+}
+
+/** 转录前的能力闸门。返回 true 表示可以继续入队。 */
+async function ensureTranscribeReady(): Promise<boolean> {
+  const caps = await loadCapabilities()
+  if (!caps) {
+    // 探测接口都拿不到（后端异常/网络问题）：不能装作没事，也不能误报"缺组件"。
+    ElMessageBox.alert(
+      '暂时无法确认这台机器能否转录（能力探测没有返回结果）。请刷新页面重试；'
+        + '如果反复出现，请查看数据目录 logs 里的 api.log。',
+      '无法开始转录',
+      { confirmButtonText: '我知道了', type: 'warning' },
+    ).catch(() => {})
+    return false
+  }
+  const cap = caps.find((c) => c.key === 'transcription')
+  if (!cap) return true // 后端没报这项能力：按"不限制"处理，避免误挡
+  if (cap.available) return true
+  showTranscribeUnavailable(cap)
+  return false
+}
+
 async function act(id: number, kind: keyof typeof ASSET_ACTIONS) {
+  // 转录必须先过能力闸门：绝不允许"点了没反应/排进一个永远跑不了的任务"。
+  if (kind === 'transcribe' && !(await ensureTranscribeReady())) return
   await apiCall(ASSET_ACTIONS[kind], { asset_id: id })
   ElMessage.success('已加入队列')
   await load()
