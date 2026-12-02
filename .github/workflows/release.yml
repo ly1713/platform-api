@@ -44,7 +44,11 @@ jobs:
       - name: 安装 ffmpeg（转录解码测试需要真实 ffmpeg）
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: 安装依赖
-        run: uv sync --extra postgres --extra dev
+        # mcp extra 是必须的：没有它 tests/test_agent_mcp_surface.py 里 7 条
+        # importorskip 会静默跳过、3 条直接报 SystemExit/ModuleNotFoundError。
+        # 结果是「CI 绿了但 MCP 表面一次都没跑」——这个洞直到 2026-12-02 才暴露：
+        # 那一版的核心改动就是 MCP 工具与错误通道。
+        run: uv sync --extra postgres --extra dev --extra mcp
       - name: 确认 PostgreSQL 就绪（防止迁移测试静默 skip）
         run: |
           python - <<'PY'
@@ -67,6 +71,16 @@ jobs:
             -q -rs -p no:cacheprovider | tee /tmp/mig.txt
           if grep -q "skipped" /tmp/mig.txt; then
             echo "::error::迁移相关测试被 skip，说明 PostgreSQL 未生效"; exit 1
+          fi
+      - name: 断言 MCP 表面测试确实执行（未 skip）
+        # 与上一步同一个道理：importorskip 会把「依赖没装」变成静默跳过，
+        # 而跳过看起来和通过一模一样。MCP 工具/错误通道是本项目的对外契约，
+        # 必须真的跑。
+        run: |
+          uv run pytest tests/test_agent_mcp_surface.py \
+            -q -rs -p no:cacheprovider | tee /tmp/mcp.txt
+          if grep -qi "skipped\|ModuleNotFoundError" /tmp/mcp.txt; then
+            echo "::error::MCP 测试被 skip 或依赖缺失，说明 mcp extra 未生效"; exit 1
           fi
 
   build:
