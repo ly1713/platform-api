@@ -303,3 +303,83 @@ def test_probe_falls_back_to_inherit_when_all_protocols_fail(monkeypatch, sessio
     assert out.protocol is None
     assert out.protocol_source == "inherit"
     assert out.capabilities["text"]["value"] is False
+
+
+# ---------------------------------------------------------------- 本轮真实缺陷的回归
+def test_failure_detail_never_survives_as_an_empty_string():
+    """回归：超时异常 str() 是空串，过去 detail 会写成 ""，页面什么都不显示。
+
+    实测 gemini-4-argon 的 image 记录 detail 就是 ""，根因是
+    ``str(httpx.ReadTimeout("")) == ""``。
+    """
+    import httpx
+
+    empty = httpx.ReadTimeout("")
+    assert str(empty) == ""  # 前提：httpx 自己就是这么构造的
+    detail = model_probe._failure_detail(empty, "sk-secret")
+    assert detail.strip() != ""
+    assert "超时" in detail
+
+    # 网络类同理
+    assert model_probe._failure_detail(httpx.ConnectError(""), "k").strip() != ""
+
+    # 有消息的异常原样保留，不被改写
+    assert model_probe._failure_detail(ValueError("具体原因"), "k") == "具体原因"
+
+
+def test_failure_detail_redacts_the_api_key():
+    detail = model_probe._failure_detail(RuntimeError("bad key sk-live-abcdef123456"), "sk-live-abcdef123456")
+    assert "sk-live-abcdef123456" not in detail
+    assert "REDACTED" in detail
+
+
+def test_chat_probe_drops_temperature_for_models_that_reject_it(monkeypatch, session):
+    """回归：探测不再对 claude-fable-5-2 这类模型强塞 temperature。
+
+    模型侧回 400 ``does not support non-default temperature``；能力表标
+    ``temperature=False``，探测必须据此剔除该参数，否则可用模型被判失败。
+    """
+    import asyncio
+
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai",
+        base_url="https://api.example.com/v1", api_key_encrypted="c",
+    )
+    session.add(provider)
+    session.commit()
+
+    captured: dict = {}
+
+    def fake_chat_request(prov, model, request, *, api_key, protocol=None, supports_temperature=None):
+        captured["body"] = dict(request)
+        captured["supports_temperature"] = supports_temperature
+        from app.modules.model_protocols import ProtocolRequest
+
+        return ProtocolRequest("https://api.example.com/v1/chat/completions", {}, dict(request))
+
+    async def fake_send(request, *, timeout):
+        return {"choices": [{"message": {"content": '{"ok": true}'}}]}
+
+    monkeypatch.setattr(model_probe.model_protocols, "chat_request", fake_chat_request)
+    monkeypatch.setattr(model_probe.model_protocols, "send_request", fake_send)
+
+    asyncio.run(
+        model_probe._chat(
+            provider,
+            "claude-fable-5-2",
+            request={"messages": [{"role": "user", "content": "hi"}], "temperature": 0},
+            api_key="k",
+            timeout=5,
+        )
+    )
+    # 能力表说这个型号不吃自定义 temperature → 传下去的是 False，由构建器剔除
+    assert captured["supports_temperature"] is False
+
+
+def test_probe_applies_catalog_temperature_for_known_models():
+    """同时确认能力表查询本身：已知型号有结论，未知型号返回 None（照原样发）。"""
+    import asyncio
+
+    assert asyncio.run(model_probe._temperature_supported("claude-fable-5-2")) is False
+    assert asyncio.run(model_probe._temperature_supported("gpt-6-sol")) is True
+    assert asyncio.run(model_probe._temperature_supported("never-heard-of-it-9")) is None

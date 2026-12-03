@@ -769,26 +769,58 @@ async def xingsuan_login(
     )
     db.commit()
 
-    # 探测：每个模型按自己声明的能力决定测哪几项（视频最贵，不声明就不测）。
-    specs = result.to_dict_extra.get("probe_specs") or {}
-    for model_id, spec in specs.items():
-        _enqueue_probe(db, int(model_id), spec)
+    # 能力先照抄开源目录：导入完页面立刻就有结论，不用等 44 个模型挨个打上游。
+    from app.services import model_probe
+
+    await model_probe.apply_catalog_capabilities_for_provider(db, result.provider_id)
+
+    # 自动探测默认关闭（settings.model_auto_probe）。开着的时候仍按各模型声明的
+    # 能力决定测哪几项——视频最贵，没声明就不测。
+    from app.config import settings
+
+    auto_probe = bool(getattr(settings, "model_auto_probe", False))
+    if auto_probe:
+        specs = result.to_dict_extra.get("probe_specs") or {}
+        for model_id, spec in specs.items():
+            # 必须带 model=：_enqueue_probe 只有在拿到模型时才会把状态改回 testing，
+            # 否则会被上一步能力表写的 catalogued 盖住，页面一直显示「已对照」。
+            _enqueue_probe(db, int(model_id), spec, model=db.get(AiModel, int(model_id)))
 
     rows = db.scalars(
         select(AiModel).where(AiModel.provider_id == result.provider_id).order_by(AiModel.id)
     ).all()
     provider = db.get(AiProvider, result.provider_id)
     _api_log(db, actor, "model_access.xingsuan_login", "ok", started)
+    from app.services.xingsuan_provision import assign_after_probe
+
+    # 能力已经有了（哪怕来自能力表），槽位就该填上；否则「登录一次就配好」不成立。
+    assign_after_probe(db)
+    # assign_after_probe 只填空槽位，已配好的不会出现在返回值里，所以直接查库里实况。
+    unfilled = [
+        work
+        for work in REQUIRED_WORK_TYPES
+        if db.scalar(
+            select(ModelAssignment.primary_model_id).where(ModelAssignment.work_type == work)
+        )
+        is None
+    ]
     return schemas.XingsuanLoginOut(
         status="ok",
-        message=f"已接入 {len(rows)} 个模型，正在后台检测能力；检测通过的会自动分配",
+        message=(
+            f"已接入 {len(rows)} 个模型，能力来自模型能力表；需要实测可在页面上对单个模型重新检测"
+            if not auto_probe
+            else f"已接入 {len(rows)} 个模型，正在后台检测能力；检测通过的会自动分配"
+        ),
         provider=_mask_provider(provider) if provider else None,
         models=[_model_payload(db, row) for row in rows],
         model_count=len(rows),
         removed=result.removed,
         kept_in_use=result.kept_in_use,
-        probe_requested=result.probe_requested,
-        assign_pending=list(REQUIRED_WORK_TYPES),
+        # 自动探测默认关：这次导入没有排任何实测任务，别让前端以为在等探测。
+        # 开关打开时按各模型声明的项回填，和真正排队的 spec 一致。
+        probe_requested=result.probe_requested if auto_probe else {},
+        # 分配刚在下面跑完，回填真实结果，而不是永远报三个「待分配」。
+        assign_pending=[work for work in REQUIRED_WORK_TYPES if work in unfilled],
         key_created=bool(bucket.get("_key_created")),
     )
 
@@ -969,6 +1001,15 @@ def import_models(
         else:
             db.delete(row)
     db.commit()
+
+    # 能力表先填一遍：导入返回时前端就能显示「文字/看图/看视频」，不用轮询等探测。
+    from app.services import model_probe
+
+    for row in created:
+        model_probe.apply_catalog_capabilities_sync(db, row.id)
+
+    # 用户在导入对话框里显式勾了探测项 = 明确要求实测，照做（这一项不受
+    # settings.model_auto_probe 影响，那是「导入后自动跑」的开关）。
     if any(body.probe.model_dump().values()):
         for row in created:
             _enqueue_probe(db, row.id, body.probe.model_dump(), model=row)

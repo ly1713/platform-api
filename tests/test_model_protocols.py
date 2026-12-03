@@ -230,3 +230,143 @@ def test_chat_request_honors_explicit_protocol_override():
     assert req.url == "https://gateway.example.com/v1beta/models/gemini-x:generateContent"
     assert req.headers["x-goog-api-key"] == "goog"
     assert "Authorization" not in req.headers
+
+
+# ---------------------------------------------------------------- 本轮真实缺陷的回归
+def test_upstream_error_message_keeps_what_the_server_actually_said(monkeypatch):
+    """回归：非 2xx 必须保留上游原话。
+
+    之前直接 ``raise_for_status()``，用户与排障只能看到
+    「Client error '400 Bad Request' for url ...」，而上游其实回了
+    ``claude_passthrough_only`` / ``model_endpoint_mismatch`` /
+    ``does not support non-default temperature`` 这类可执行的理由。
+    """
+    import asyncio
+
+    bodies = {
+        "/v1/chat/completions": (
+            400,
+            {"error": {"code": "claude_passthrough_only",
+                       "message": "该模型在当前分组下仅支持 Anthropic /v1/messages 调用"}},
+        ),
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status, payload = bodies[request.url.path]
+        return httpx.Response(status, json=payload)
+
+    real_client = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(model_protocols.httpx, "AsyncClient", factory)
+    req = model_protocols.chat_request(
+        _provider(), "claude-sonnet-5", {"messages": [{"role": "user", "content": "hi"}]}, api_key="k"
+    )
+    with pytest.raises(model_protocols.ModelProtocolError) as caught:
+        asyncio.run(model_protocols.send_request(req, timeout=5))
+
+    message = str(caught.value)
+    assert "400" in message
+    # 上游的 code 与人话都要在
+    assert "claude_passthrough_only" in message
+    assert "仅支持 Anthropic" in message
+    # 状态码仍可被调用方取出，错误分类不变
+    assert caught.value.http_status == 400
+    assert caught.value.error_class == "bad_request"
+    assert model_protocols.http_status_of(caught.value) == 400
+
+
+def test_upstream_error_message_falls_back_to_plain_text_body(monkeypatch):
+    """网关直接回纯文本时也要留住内容，不能只剩状态码。"""
+    import asyncio
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="upstream gateway exploded")
+
+    real_client = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(model_protocols.httpx, "AsyncClient", factory)
+    req = model_protocols.chat_request(
+        _provider(), "m", {"messages": [{"role": "user", "content": "hi"}]}, api_key="k"
+    )
+    with pytest.raises(model_protocols.ModelProtocolError) as caught:
+        asyncio.run(model_protocols.send_request(req, timeout=5))
+    assert "upstream gateway exploded" in str(caught.value)
+
+
+def test_chat_request_drops_temperature_when_model_rejects_it():
+    """回归：claude-fable-5-2 / claude-sonnet-5-5 不接受自定义 temperature。
+
+    实测：带 temperature=0 回 400，去掉后 200。模型本来可用，是请求不合规。
+    """
+    provider = _provider(protocol="openai")
+    request = {"messages": [{"role": "user", "content": "hi"}], "temperature": 0}
+
+    allowed = model_protocols.chat_request(
+        provider, "t", request, api_key="k", supports_temperature=True
+    )
+    assert allowed.body["temperature"] == 0
+
+    stripped = model_protocols.chat_request(
+        provider, "t", request, api_key="k", supports_temperature=False
+    )
+    assert "temperature" not in stripped.body
+
+    # 没给依据时保持原样，不擅自删参数
+    untouched = model_protocols.chat_request(provider, "t", request, api_key="k")
+    assert untouched.body["temperature"] == 0
+
+
+def test_video_request_sends_video_as_image_url_not_video_url():
+    """回归：OpenAI content 里没有 ``video_url``，网关会静默丢弃。
+
+    实测同一份 video/mp4 字节：
+      image_url → {"colors":["红","蓝","绿"],"text":"TOKA"} ✅
+      video_url → 模型回「没有收到视频」❌
+    这是 44 个模型视频能力全部判红的直接原因。
+    """
+    provider = _provider(protocol="openai", base_url="https://api.example.com/v1")
+    req = model_protocols.video_request(
+        provider,
+        "gpt-6-sol",
+        "video-base64",
+        "describe",
+        transport="openai_video_url",
+        api_key="k",
+    )
+    parts = req.body["messages"][0]["content"]
+    kinds = [part["type"] for part in parts]
+    assert "video_url" not in kinds
+    assert "image_url" in kinds
+    image = next(part for part in parts if part["type"] == "image_url")
+    assert image["image_url"]["url"].startswith("data:video/mp4;base64,")
+
+
+def test_empty_content_reports_finish_reason_instead_of_a_bare_empty():
+    """回归：finish_reason=tool_calls 被误报成「响应内容为空」。
+
+    实测 gemini-4-carbon 在视频探测里 finish_reason=tool_calls、content=null，
+    旧代码只说一句「模型响应内容为空」，看不出到底是哪一类失败。
+    """
+    data = {
+        "choices": [
+            {"message": {"role": "assistant", "content": None}, "finish_reason": "tool_calls"}
+        ]
+    }
+    with pytest.raises(model_protocols.EmptyResponseError) as caught:
+        model_protocols.parse_chat_response("openai", data)
+    text = str(caught.value)
+    assert "tool_calls" in text
+    assert "内容为空" not in text or "工具" in text
+
+    truncated = {"choices": [{"message": {"content": ""}, "finish_reason": "length"}]}
+    with pytest.raises(model_protocols.EmptyResponseError) as caught2:
+        model_protocols.parse_chat_response("openai", truncated)
+    assert "length" in str(caught2.value)

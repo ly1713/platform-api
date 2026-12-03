@@ -107,9 +107,6 @@ def test_login_imports_models_and_defers_assignment(client, session, fake_ok):
 
     assert body["status"] == "ok"
     assert body["model_count"] == 2
-    # 关键：登录这一刻还不能有分配——能力一项都没实测过。
-    assert session.query(ModelAssignment).count() == 0
-    assert sorted(body["assign_pending"]) == ["cover_classify", "text_analysis", "video_understanding"]
 
     provider = session.scalar(select(AiProvider))
     assert provider is not None
@@ -122,8 +119,24 @@ def test_login_imports_models_and_defers_assignment(client, session, fake_ok):
 
     models = session.scalars(select(AiModel).order_by(AiModel.model_key)).all()
     assert [row.model_key for row in models] == ["alpha-chat", "beta-video"]
-    assert all(row.probe_status == "testing" for row in models)
+    # 默认不再逐条自动探测（settings.model_auto_probe=False）：能力来自开源能力表，
+    # 所以不该出现 probe_model 任务，状态也不是 testing。
+    # （能力表拉不到时保持 untested，同样不是 testing，也不猜能力。）
+    assert all(row.probe_status != "testing" for row in models)
+    jobs = session.scalars(select(JobQueue).where(JobQueue.job_type == "probe_model")).all()
+    assert jobs == []
 
+
+def test_auto_probe_still_available_when_enabled(client, session, fake_ok, monkeypatch):
+    """把 settings.model_auto_probe 打开，行为回到「登录即探测」。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "model_auto_probe", True, raising=False)
+    resp = client.post("/api/model-access/xingsuan/login", json=_payload())
+    assert resp.status_code == 200, resp.text
+
+    models = session.scalars(select(AiModel).order_by(AiModel.model_key)).all()
+    assert all(row.probe_status == "testing" for row in models)
     jobs = session.scalars(select(JobQueue).where(JobQueue.job_type == "probe_model")).all()
     assert len(jobs) == 2
 
@@ -454,3 +467,24 @@ def test_fetch_balance_converts_cents_to_yuan(monkeypatch):
     assert asyncio.run(_reply({"user": {"email": "a@b.test"}})) is None
     # 非 2xx → None
     assert asyncio.run(_reply({"balance_cents": 100}, status=500)) is None
+
+
+def test_login_reports_real_assignment_state(client, session, fake_ok):
+    """真实事故：登录响应把 ``assign_pending`` 写死成三个槽位。
+
+    自动分配在登录流程里就跑完了，写死的结果会让前端以为还得等探测，
+    而 ``probe_requested`` 写死成三项又暗示排了实测任务——实际一个都没排。
+    """
+    resp = client.post("/api/model-access/xingsuan/login", json=_payload())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    # 没有排任何实测任务。
+    assert body["probe_requested"] == {}
+    # 待分配列表必须来自库里实况：已配好的槽位不能还在列表里。
+    filled = {
+        row.work_type
+        for row in session.scalars(select(ModelAssignment)).all()
+        if row.primary_model_id is not None
+    }
+    assert set(body["assign_pending"]).isdisjoint(filled)

@@ -39,6 +39,13 @@ CLAIM_MARKER = "model_access_legacy_claimed"
 IMPORT_MARKER = "model_access_legacy_imported"
 _LEGACY_SELECTION_KEYS = ("process_provider", "process_vision_model", "process_classify_model")
 _LEGACY_LLM_KEYS = ("llm_base_url", "llm_api_key", "llm_model")
+
+# 已有更可信依据的能力项，legacy 补丁不许碰。
+#
+# catalog 必须在这里：真实事故——能力表把 claude-fable-5-2 标成「文字+看图」，
+# 启动时的 legacy 补丁又把它改写成「由旧版 llm_* 配置认领，尚未做能力检测」。
+# 结果是每次重启都把有依据的结论退化成占位符，用户看到的状态来回跳。
+_KEEP_SOURCES = ("probe", "manual_override", "legacy", "catalog")
 _LOCK_NAME = "platform:legacy-llm-claim"
 
 
@@ -206,7 +213,7 @@ def _ensure_capabilities(
     *,
     image: bool,
 ) -> None:
-    """只补缺失/旧的 legacy 能力，绝不覆盖 probe/manual_override 结论。"""
+    """只补缺失/旧的 legacy 能力，绝不覆盖 probe/manual_override/catalog 结论。"""
     revision = int(provider.config_revision or 1)
     protocol = model_protocols.resolve_protocol(model, provider)
     caps = dict(model.capabilities or {})
@@ -214,7 +221,7 @@ def _ensure_capabilities(
     if text_work:
         for name in ("text", "json"):
             current = caps.get(name) if isinstance(caps.get(name), dict) else {}
-            if current.get("source") not in ("probe", "manual_override", "legacy"):
+            if current.get("source") not in _KEEP_SOURCES:
                 caps[name] = _legacy_capability(
                     True,
                     revision=revision,
@@ -223,7 +230,7 @@ def _ensure_capabilities(
                 )
         if image:
             current = caps.get("image") if isinstance(caps.get("image"), dict) else {}
-            if current.get("source") not in ("probe", "manual_override", "legacy"):
+            if current.get("source") not in _KEEP_SOURCES:
                 caps["image"] = _legacy_capability(
                     True,
                     revision=revision,
@@ -233,7 +240,7 @@ def _ensure_capabilities(
     if "video_understanding" in work_types:
         transport = "gemini_inline" if protocol == "gemini" else "openai_video_url"
         current = caps.get("video") if isinstance(caps.get("video"), dict) else {}
-        if current.get("source") not in ("probe", "manual_override", "legacy"):
+        if current.get("source") not in _KEEP_SOURCES:
             caps["video"] = _legacy_capability(
                 True,
                 revision=revision,
@@ -242,7 +249,7 @@ def _ensure_capabilities(
                 extra={"transport": transport},
             )
         current_json = caps.get("json") if isinstance(caps.get("json"), dict) else {}
-        if current_json.get("source") not in ("probe", "manual_override", "legacy"):
+        if current_json.get("source") not in _KEEP_SOURCES:
             caps["json"] = _legacy_capability(
                 True,
                 revision=revision,

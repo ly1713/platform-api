@@ -208,7 +208,9 @@ def capabilities_of(model: AiModel, provider: AiProvider | None = None) -> dict:
     protocol = model_protocols.resolve_protocol(model, provider)
     raw = model.capabilities if isinstance(model.capabilities, dict) else {}
     out: dict[str, dict] = {}
-    trusted_sources = ("probe", "manual_override", "legacy")
+    # catalog：来自开源能力表（app.services.model_catalog），不是实测也不是人工确认，
+    # 但它有可追溯的依据（目录记录），按「可信但可被实测覆盖」处理。
+    trusted_sources = ("probe", "manual_override", "legacy", "catalog")
     for name, value in raw.items():
         if not isinstance(value, dict):
             continue

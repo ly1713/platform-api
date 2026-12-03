@@ -25,11 +25,19 @@ class ModelProtocolError(RuntimeError):
     """协议或响应结构错误；``error_class`` 供调用审计使用。"""
 
     error_class = "unknown"
+    # 上游 HTTP 状态码；只有「上游真的回了个非 2xx」时才填，其余保持 None。
+    # 调用方（``http_status_of``）靠它把 401/429/5xx 区分出来，不再依赖
+    # ``httpx.HTTPStatusError``——为了让错误消息带上游原话，这里已经不抛它了。
+    http_status: int | None = None
 
-    def __init__(self, message: str, *, error_class: str | None = None):
+    def __init__(
+        self, message: str, *, error_class: str | None = None, http_status: int | None = None
+    ):
         super().__init__(message)
         if error_class:
             self.error_class = error_class
+        if http_status is not None:
+            self.http_status = int(http_status)
 
 
 class UnsupportedCapabilityError(ModelProtocolError):
@@ -195,17 +203,30 @@ def _gemini_parts(content: object) -> list[dict]:
 
 
 def chat_request(
-    provider, model: str, request: dict, *, api_key: str, protocol: str | None = None
+    provider,
+    model: str,
+    request: dict,
+    *,
+    api_key: str,
+    protocol: str | None = None,
+    supports_temperature: bool | None = None,
 ) -> ProtocolRequest:
     """构建一次对话请求；request 使用统一的 OpenAI 风格 messages。
 
     ``protocol`` 显式传入时优先（调用方用 ``resolve_protocol(model, provider)`` 取模型级
     协议）；不传则回退供应商协议，保持既有调用点语义。
+
+    ``supports_temperature=False`` 时**剔除** ``temperature``。有些模型不接受任何自定义
+    temperature（能力表 ``temperature=false``，例如 claude-fable-5-2、claude-sonnet-5-5），
+    带上就回 400 ``does not support non-default temperature``——这不是模型不能用，
+    是请求不合规，曾经因此把可用模型判成不可用。
     """
     protocol = validate_protocol(protocol) if protocol else _protocol(provider)
     body = dict(request or {})
     messages = body.pop("messages", [])
     body["model"] = model
+    if supports_temperature is False:
+        body.pop("temperature", None)
 
     if protocol == "openai":
         body["messages"] = [
@@ -304,7 +325,13 @@ def video_request(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": prompt},
-                    {"type": "video_url", "video_url": {"url": data_uri}},
+                    # 必须走 ``image_url`` 而不是 ``video_url``：OpenAI 的 content
+                    # 类型里没有 ``video_url``，网关会**静默丢弃**它，模型收到的消息
+                    # 里就只剩一段文字。实测同一份 video/mp4 字节：
+                    #   image_url + video/mp4 → {"colors":["红","蓝","绿"],"text":"TOKA"} ✅
+                    #   video_url + video/mp4 → 模型回「没有收到视频」❌
+                    # 这是 44 个模型视频能力全部判红的直接原因。
+                    {"type": "image_url", "image_url": {"url": data_uri}},
                 ],
             }
         ],
@@ -420,8 +447,21 @@ def parse_chat_response(protocol: str, data: dict) -> dict:
         choices = data.get("choices") if isinstance(data, dict) else None
         if not choices:
             raise EmptyResponseError("模型响应没有 choices")
-        text = (choices[0].get("message") or {}).get("content")
+        choice = choices[0] if isinstance(choices[0], dict) else {}
+        text = (choice.get("message") or {}).get("content")
         if not isinstance(text, str) or not text.strip():
+            # 空内容要区分原因：模型想调工具、被内容过滤、还是真的没说话。
+            # 之前一律报「响应内容为空」，把 tool_calls 这种能解释的情况也说成空。
+            finish = str(choice.get("finish_reason") or choice.get("finish") or "").strip()
+            message = choice.get("message") or {}
+            if finish == "tool_calls" or message.get("tool_calls"):
+                raise EmptyResponseError("模型要求调用工具（finish_reason=tool_calls），没有直接回答文本")
+            if finish == "length":
+                raise EmptyResponseError("模型输出被长度上限截断（finish_reason=length），没有可用文本")
+            if finish == "content_filter":
+                raise EmptyResponseError("模型输出被内容过滤拦截（finish_reason=content_filter）")
+            if finish:
+                raise EmptyResponseError(f"模型响应内容为空（finish_reason={finish}）")
             raise EmptyResponseError("模型响应内容为空")
         return {"text": text, "usage": data.get("usage") or {}, "model": model}
     if name == "anthropic":
@@ -430,6 +470,14 @@ def parse_chat_response(protocol: str, data: dict) -> dict:
             raise EmptyResponseError("模型响应没有 content")
         text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
         if not text.strip():
+            stop = str(data.get("stop_reason") or "").strip()
+            types = sorted({str(b.get("type")) for b in blocks if isinstance(b, dict) and b.get("type")})
+            if stop == "tool_use" or "tool_use" in types:
+                raise EmptyResponseError("模型要求调用工具（stop_reason=tool_use），没有直接回答文本")
+            if stop == "max_tokens":
+                raise EmptyResponseError("模型输出被 max_tokens 截断，没有可用文本")
+            if types:
+                raise EmptyResponseError(f"模型响应内容为空（content 块类型：{'、'.join(types)}）")
             raise EmptyResponseError("模型响应内容为空")
         return {"text": text, "usage": data.get("usage") or {}, "model": model}
     if name == "gemini":
@@ -441,6 +489,9 @@ def parse_chat_response(protocol: str, data: dict) -> dict:
             raise EmptyResponseError("模型响应没有 parts")
         text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
         if not text.strip():
+            finish = str(candidates[0].get("finishReason") or "").strip()
+            if finish:
+                raise EmptyResponseError(f"模型响应内容为空（finishReason={finish}）")
             raise EmptyResponseError("模型响应内容为空")
         return {"text": text, "usage": data.get("usageMetadata") or {}, "model": model}
     raise ModelProtocolError(f"不支持的模型协议: {protocol!r}", error_class="bad_request")
@@ -479,13 +530,59 @@ def classify_error(exc: BaseException) -> str:
 
 
 def http_status_of(exc: BaseException) -> int | None:
+    """上游 HTTP 状态码；两种来源都认。
+
+    ``send_request`` 现在抛 ``ModelProtocolError``（带 ``http_status``），但调用链
+    里仍可能有别的 httpx 客户端直接抛 ``HTTPStatusError``，所以两边都取。
+    """
+    status = getattr(exc, "http_status", None)
+    if isinstance(status, int):
+        return status
     if isinstance(exc, httpx.HTTPStatusError):
         return exc.response.status_code
     return None
 
 
+def _upstream_error_message(response: httpx.Response) -> str:
+    """从非 2xx 响应里取出上游真正说了什么。
+
+    之前直接 ``raise_for_status()``，得到的只有「Client error '400 Bad Request'
+    for url ...」——上游明明回了 ``claude_passthrough_only``、
+    ``model_endpoint_mismatch``、``does not support non-default temperature``
+    这类可执行的理由，全被丢掉了，于是页面上只能看到状态码，排障全靠猜。
+    """
+    status = response.status_code
+    detail = ""
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        # OpenAI/Anthropic/Gemini 三家的错误体形状不同，逐个取：
+        #   {"error": {"message": ..., "code": ...}} / {"error": {"type","message"}}
+        #   {"error": "字符串"}
+        if isinstance(error, dict):
+            detail = str(error.get("message") or error.get("detail") or "").strip()
+            code = str(error.get("code") or error.get("type") or "").strip()
+            if code and detail:
+                detail = f"[{code}] {detail}"
+            elif code:
+                detail = f"[{code}]"
+        elif isinstance(error, str):
+            detail = error.strip()
+        if not detail:
+            detail = str(payload.get("message") or payload.get("detail") or "").strip()
+    if not detail:
+        # 有些网关直接回纯文本 HTML/字符串。
+        text = (response.text or "").strip()
+        detail = text[:300]
+    base = f"上游 HTTP {status}"
+    return f"{base}：{detail}" if detail else base
+
+
 async def send_request(request: ProtocolRequest, *, timeout: float) -> dict:
-    """发送一次请求并返回响应 JSON；非 2xx 抛 ``httpx.HTTPStatusError``。
+    """发送一次请求并返回响应 JSON；非 2xx 抛带**上游原话**的 ``ModelProtocolError``。
 
     GET（模型清单）不带请求体；POST（对话/视频）发送 JSON body。
     """
@@ -497,7 +594,12 @@ async def send_request(request: ProtocolRequest, *, timeout: float) -> dict:
             response = await client.get(request.url, headers=request.headers)
         else:
             response = await client.post(request.url, headers=request.headers, json=request.body)
-        response.raise_for_status()
+        if response.status_code >= 400:
+            raise ModelProtocolError(
+                _upstream_error_message(response),
+                error_class=classify_http_status(response.status_code),
+                http_status=response.status_code,
+            )
         try:
             data = response.json()
         except ValueError as exc:
