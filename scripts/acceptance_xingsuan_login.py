@@ -464,67 +464,125 @@ async def main() -> int:
             await page.wait_for_timeout(1500)
             await page.screenshot(path=str(out / "01-after-login.png"), full_page=True)
 
+            # 账号登录是页顶的一级入口：不点任何按钮、不开弹窗，进页面就该看见它。
             await page.goto(f"{base}/#/models", wait_until="networkidle")
             await page.wait_for_timeout(800)
-            await page.click("button:has-text('添加模型')")
-            await page.wait_for_timeout(400)
-            visible = await page.locator(".xs-login").is_visible()
+            visible = await page.locator(".xs-connect").is_visible()
             if not visible:
-                fail("account_form_default", "供应商默认星算时应直接显示账号登录表单")
+                fail("account_form_default", "模型接入页顶部应直接显示星算账号登录，不需要先点「添加模型」")
             else:
                 ok("account_form_default")
-            await page.screenshot(path=str(out / "02-add-model-account-form.png"), full_page=True)
+            # 一级入口里不能出现「先填请求地址 / API Key」的字段：星算走账号登录，
+            # 地址与密钥由平台自己换。出现了就是设计要求没落地。
+            form_text = await page.locator(".xs-connect-form").inner_text()
+            if "请求地址" in form_text or "API Key" in form_text:
+                fail("no_manual_fields", f"账号登录表单里出现了手填字段：{form_text!r}")
+            else:
+                ok("no_manual_fields")
+            await page.screenshot(path=str(out / "02-account-form-top.png"), full_page=True)
 
-            await page.locator(".xs-login input").nth(0).fill("wrong@example.test")
-            await page.locator(".xs-login input[type=password]").fill("bad-pass")
-            submit = page.get_by_role("button", name="登录并自动配置")
+            await page.locator(".xs-connect-form input").nth(0).fill("wrong@example.test")
+            await page.locator(".xs-connect-form input[type=password]").fill("bad-pass")
+            submit = page.get_by_role("button", name="一键启用", exact=True)
             await submit.scroll_into_view_if_needed()
             await submit.click()
             await page.wait_for_timeout(2000)
             await page.screenshot(path=str(out / "03a-after-first-submit.png"), full_page=True)
             report["network_after_submit"] = list(report["network"])
-            if await page.locator(".xs-login-msg").count() == 0:
+            if await page.locator(".xs-connect-msg").count() == 0:
                 fail("invalid_credentials_message", "点下登录按钮后没有出现任何提示文案")
-                ok("debug_no_message")
                 msg = ""
             else:
-                msg = await page.locator(".xs-login-msg").inner_text()
+                msg = await page.locator(".xs-connect-msg").inner_text()
             if msg and "邮箱或密码不正确" not in msg:
                 fail("invalid_credentials_message", f"未见错误提示，实际：{msg!r}")
             elif msg:
                 ok("invalid_credentials_message", message=msg)
             await page.screenshot(path=str(out / "03-invalid-credentials.png"), full_page=True)
 
-            await page.locator(".xs-login input").nth(0).fill(XS_EMAIL)
-            await page.locator(".xs-login input[type=password]").fill(XS_PASSWORD)
-            await page.get_by_role("button", name="登录并自动配置").click()
+            await page.locator(".xs-connect-form input").nth(0).fill(XS_EMAIL)
+            await page.locator(".xs-connect-form input[type=password]").fill(XS_PASSWORD)
+            await page.get_by_role("button", name="一键启用", exact=True).click()
             await page.wait_for_timeout(2000)
-            captcha_visible = await page.locator(".xs-captcha").is_visible()
+            captcha_visible = await page.locator(".xs-captcha-row").is_visible()
             if not captcha_visible:
-                fail("captcha_inline", "验证码没有就地出现在同一个弹窗里")
+                fail("captcha_inline", "验证码没有就地出现在页顶登录表单里")
             else:
                 ok("captcha_inline")
             await page.screenshot(path=str(out / "04-captcha-inline.png"), full_page=True)
 
             if captcha_visible:
-                await page.locator(".xs-captcha input").fill("ab12")
-            await page.get_by_role("button", name="登录并自动配置").click()
+                await page.locator(".xs-captcha-row input").fill("ab12")
+            await page.get_by_role("button", name="一键启用", exact=True).click()
             await page.wait_for_timeout(3000)
             report["after_success_dom"] = await page.evaluate(
-                """() => ({
-                  overlays: document.querySelectorAll('.el-overlay').length,
-                  dialogTitles: [...document.querySelectorAll('.el-dialog__title')].map((n) => n.textContent),
-                  toasts: [...document.querySelectorAll('.el-message')].map((n) => n.textContent),
-                  accountInput: document.querySelector('.xs-login input')?.value ?? null,
-                })"""
+                """() => {
+                  // 只数**看得见**的遮罩：Element Plus 关掉的弹窗会把 .el-overlay
+                  // 留在 DOM 里（display:none），按数量数会把「已经关掉的弹窗」
+                  // 当成「挡住页面的弹窗」，断言就变成了假的。
+                  const visible = (el) => {
+                    const r = el.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none';
+                  };
+                  return {
+                    overlays: [...document.querySelectorAll('.el-overlay')].filter(visible).length,
+                    dialogTitles: [...document.querySelectorAll('.el-dialog__title')]
+                      .filter(visible).map((n) => n.textContent),
+                    toasts: [...document.querySelectorAll('.el-message')].map((n) => n.textContent),
+                    accountInput: document.querySelector('.xs-connect input')?.value ?? null,
+                  };
+                }"""
             )
             await page.screenshot(path=str(out / "05a-after-captcha-submit.png"), full_page=True)
-            if await page.locator(".xs-login-msg").count():
-                report["final_message"] = await page.locator(".xs-login-msg").inner_text()
-            dialog_open = await page.locator(".el-dialog:has-text('添加模型')").is_visible()
-            ok("login_success", dialog_closed=not dialog_open, final_message=report.get("final_message", ""))
-            if dialog_open:
-                fail("login_success", "登录成功后对话框没有关闭")
+            if await page.locator(".xs-connect-msg").count():
+                report["final_message"] = await page.locator(".xs-connect-msg").inner_text()
+            ok("login_success", final_message=report.get("final_message", ""))
+            # 成功之后不能有任何遮罩挡着：一级入口是页面内容，不该用弹窗收尾。
+            if report["after_success_dom"]["overlays"]:
+                fail("no_overlay_after_success", f"登录成功后仍有遮罩：{report['after_success_dom']}")
+
+            # 注册入口：没有星算账号的人第一步是注册，且必须直达星算注册页。
+            register = await page.evaluate(
+                """() => {
+                  const a = [...document.querySelectorAll('.xs-connect a')]
+                    .find((x) => (x.textContent || '').includes('立即注册'));
+                  return a ? { href: a.href, target: a.target } : null;
+                }"""
+            )
+            if not register or "register" not in register["href"] or register["target"] != "_blank":
+                fail("register_button", f"面板上没有直达注册页的「立即注册」：{register}")
+            else:
+                ok("register_button", href=register["href"])
+
+            # 账号条：接入之后第一眼要能看到「多少钱、去哪充」。
+            account_bar = await page.evaluate(
+                """() => {
+                  const bar = document.querySelector('.xs-account');
+                  const link = [...(bar?.querySelectorAll('a') || [])]
+                    .find((x) => (x.textContent || '').includes('充值'));
+                  return {
+                    present: !!bar,
+                    text: (bar?.innerText || '').replace(/\\s+/g, ' ').trim(),
+                    balance: bar?.querySelector('.xs-account-money .value')?.textContent?.trim() || '',
+                    rechargeHref: link?.href || '',
+                    formOpen: !!document.querySelector('.xs-connect-form'),
+                  };
+                }"""
+            )
+            if not account_bar["present"]:
+                fail("balance_bar", "接入后没有出现账号/余额条")
+            elif not account_bar["balance"].startswith("¥") or account_bar["balance"] == "¥—":
+                fail("balance_bar", f"余额不是可读数字：{account_bar['balance']!r}（{account_bar['text']}）")
+            else:
+                ok("balance_bar", text=account_bar["text"])
+            if not account_bar["rechargeHref"].endswith("/wallet.html"):
+                fail("recharge_button", f"充值按钮没有指向星算钱包页：{account_bar['rechargeHref']!r}")
+            else:
+                ok("recharge_button", href=account_bar["rechargeHref"])
+            if account_bar["formOpen"]:
+                fail("form_collapsed_after_login", "接入成功后登录表单仍然占着版面")
+            else:
+                ok("form_collapsed_after_login")
 
             await page.goto(f"{base}/#/models", wait_until="networkidle")
             await page.wait_for_timeout(1500)
@@ -535,11 +593,6 @@ async def main() -> int:
                 ok("models_imported", rows=rows)
             await page.screenshot(path=str(out / "05-models-imported.png"), full_page=True)
 
-            # 若弹窗仍开着（这就是要如实记录的缺陷），先记录下来再收掉，避免它挡住后续点击。
-            if await page.locator(".el-overlay:visible").count():
-                fail("dialog_closed_after_success", "登录成功后「添加模型」弹窗仍然挡在页面上")
-                await page.keyboard.press("Escape")
-                await page.wait_for_timeout(600)
             await page.click(".ui-tab:has-text('工作分配')", timeout=10000)
             await page.wait_for_timeout(1500)
 

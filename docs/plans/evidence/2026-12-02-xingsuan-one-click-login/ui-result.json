@@ -1,0 +1,65 @@
+{
+  "steps": [
+    {
+      "step": "页顶就有星算账号登录面板",
+      "ok": true,
+      "detail": "{\"head\":\"用星算AI 账号登录，模型自动接进来\",\"panelTop\":163}"
+    },
+    {
+      "step": "表单区只有邮箱/密码（不需要请求地址或 API Key）",
+      "ok": true,
+      "detail": "{\"inputs\":[{\"type\":\"text\",\"placeholder\":\"登录 xsai5.xyz 的邮箱\",\"autocomplete\":\"username\"},{\"type\":\"password\",\"placeholder\":\"\",\"autocomplete\":\"current-password\"}],\"formText\":\"星算邮箱\\n密码\\n一键启用\"}"
+    },
+    {
+      "step": "面板有一键启用按钮",
+      "ok": true,
+      "detail": "[\"一键启用\",\"已有密钥？改用粘贴 API Key\"]"
+    },
+    {
+      "step": "空提交给出可读原因且焦点回到邮箱框",
+      "ok": true,
+      "detail": "{\"msg\":\"请填写星算邮箱和密码\",\"focusedPlaceholder\":\"登录 xsai5.xyz 的邮箱\",\"activeTag\":\"INPUT\"}"
+    },
+    {
+      "step": "邮箱框能用真键盘输入收值",
+      "ok": true,
+      "detail": "\"nobody@example.com\""
+    },
+    {
+      "step": "提交真的发到 /api/model-access/xingsuan/login",
+      "ok": true,
+      "detail": "{\"url\":\"http://127.0.0.1:9188/api/model-access/xingsuan/login\",\"method\":\"POST\"}"
+    },
+    {
+      "step": "登录失败时面板里给可读终态（不是进行中文案）",
+      "ok": true,
+      "detail": "{\"text\":\"邮箱或密码不正确（再错 2 次需要输入验证码）\",\"isErr\":true,\"busy\":false,\"stillOnPage\":true}"
+    },
+    {
+      "step": "回退路径（粘贴 API Key）字段完整",
+      "ok": true,
+      "detail": "{\"open\":true,\"hasBaseUrl\":true,\"hasKey\":true,\"labels\":[\"供应商\",\"请求地址\",\"请求协议\",\"API Key\",\"检测视频能力（会产生极少量调用费用，将检测 0 个模型）\"]}"
+    },
+    {
+      "step": "「接入其他供应商」里星算预设不给填地址、只指回页顶登录",
+      "ok": true,
+      "detail": "{\"open\":true,\"hasRedirect\":true,\"hasBaseUrlField\":false,\"submitButtons\":[\"去上面用账号登录\",\"已有密钥？改用粘贴 API Key\",\"关闭\"]}"
+    },
+    {
+      "step": "弹窗的「去上面用账号登录」关窗并把焦点送回邮箱框",
+      "ok": true,
+      "detail": "{\"back\":{\"x\":482.0078125,\"y\":400.15625,\"text\":\"去上面用账号登录\"},\"dialogCount\":0,\"panelInView\":true,\"focusedPlaceholder\":\"登录 xsai5.xyz 的邮箱\"}"
+    },
+    {
+      "step": "窄屏（420px）不横向溢出",
+      "ok": true,
+      "detail": "{\"overflows\":0,\"scrollW\":420,\"vw\":420}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,65 @@
+{
+  "steps": [
+    {
+      "step": "面板上有「立即注册」并指向星算注册页",
+      "ok": true,
+      "detail": "{\"href\":\"https://xsai5.xyz/register.html\",\"target\":\"_blank\",\"text\":\"立即注册\"}"
+    },
+    {
+      "step": "未接入时不显示余额/充值块，登录表单直接展开",
+      "ok": true,
+      "detail": "{\"hasAccountBar\":false,\"formOpen\":true}"
+    },
+    {
+      "step": "提交真的发到 /api/model-access/xingsuan/login",
+      "ok": true,
+      "detail": "{\"url\":\"http://127.0.0.1:9188/api/model-access/xingsuan/login\",\"method\":\"POST\"}"
+    },
+    {
+      "step": "真实账号登录成功，页面出现账号条",
+      "ok": true,
+      "detail": "{\"hasBar\":true,\"barText\":\"星算账号已接入 星算AI · 自动分组（全部模型）（星聊） 余额 ¥6857.74 12-02 23:29 刷新余额 充值\",\"balance\":\"¥6857.74\",\"balanceFlag\":\"\",\"msg\":\"已接入 44 个模型，正在后台检测能力；检测通过的会自动分配\",\"isErr\":false,\"busy\":false,\"formOpen\":false}"
+    },
+    {
+      "step": "余额显示真实数字（不是占位符）",
+      "ok": true,
+      "detail": "{\"balance\":\"¥6857.74\",\"flag\":\"\"}"
+    },
+    {
+      "step": "余额旁边有「充值」并直达星算充值页",
+      "ok": true,
+      "detail": "{\"href\":\"https://xsai5.xyz/wallet.html\",\"target\":\"_blank\"}"
+    },
+    {
+      "step": "接入后登录表单收起（先看余额，不被表单占版面）",
+      "ok": true,
+      "detail": "{\"formOpen\":false}"
+    },
+    {
+      "step": "「换账号或重新登录」能展开表单并把焦点送回邮箱框",
+      "ok": true,
+      "detail": "{\"reopen\":{\"x\":1134.0234375,\"y\":437.234375,\"text\":\"换账号或重新登录\",\"href\":\"\"},\"formOpen\":true,\"focused\":\"登录 xsai5.xyz 的邮箱\"}"
+    },
+    {
+      "step": "账号下的模型真的导入了",
+      "ok": true,
+      "detail": "{\"rows\":44,\"text\":\"接入其他模型供应商 供应商管理 共 44 个模型 已启用 44\"}"
+    },
+    {
+      "step": "供应商弹窗里星算卡片有「充值」直达钱包页",
+      "ok": true,
+      "detail": "{\"rows\":[{\"name\":\"星算AI · 自动分组（全部模型）（星聊）\",\"recharge\":{\"href\":\"https://xsai5.xyz/wallet.html\",\"target\":\"_blank\"}}]}"
+    },
+    {
+      "step": "窄屏（420px）不横向溢出",
+      "ok": true,
+      "detail": "{\"overflows\":0,\"scrollW\":420,\"vw\":420}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": []
+}

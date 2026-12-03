@@ -7,18 +7,125 @@
       <button class="ui-btn" @click="refreshCurrent">刷新</button>
     </div>
 
-    <section class="xingsuan-strip">
-      <span class="xingsuan-mark" aria-hidden="true"><el-icon><StarFilled /></el-icon></span>
-      <div class="xingsuan-copy">
-        <strong>星算AI 已为本项目做模型调用深度优化</strong>
-        <span>针对视频理解、结构化输出和主备模型切换链路做了适配。</span>
-      </div>
-      <div class="xingsuan-actions">
-        <span class="xingsuan-note">其他模型仍可自由接入</span>
-        <a class="ui-btn primary" :href="XINGSUAN_HOME" target="_blank" rel="noopener noreferrer">
-          了解星算AI <el-icon><TopRight /></el-icon>
-        </a>
-      </div>
+    <section ref="xsPanelRef" class="xs-connect">
+      <header class="xs-connect-head">
+        <span class="xs-mark" aria-hidden="true"><el-icon><StarFilled /></el-icon></span>
+        <div class="xs-connect-copy">
+          <h2>用星算AI 账号登录，模型自动接进来</h2>
+          <p>
+            登录后平台用这一次登录换到该账号的访问密钥，导入账号下全部模型，逐个检测能不能读文字、看图、读视频，
+            再把通过检测的模型自动填进「文字分析」「封面判类」「视频理解」。请求地址和 API Key 都由平台处理，
+            这里只需要邮箱和密码。
+          </p>
+        </div>
+        <div class="xs-head-actions">
+          <!-- 没有星算账号的人第一步是注册，不是登录。把它做成按钮放在最显眼的位置，
+               而不是藏在官网首页的某个角落。 -->
+          <a class="ui-btn sm" :href="XINGSUAN_REGISTER" target="_blank" rel="noopener noreferrer">
+            立即注册
+          </a>
+          <a class="xs-home" :href="XINGSUAN_HOME" target="_blank" rel="noopener noreferrer">
+            星算AI 官网 <el-icon><TopRight /></el-icon>
+          </a>
+        </div>
+      </header>
+
+      <!-- 已经接入过就先把「账号 + 余额 + 充值」摆在最前面：用户回到这一页最先想知道
+           的不是怎么再登录一次，而是「我还有多少钱、怎么充」。 -->
+      <section v-if="xingsuanProvider" class="xs-account">
+        <span class="xs-account-flag">星算账号已接入</span>
+        <span class="xs-account-name" :title="xingsuanProvider.name">{{ xingsuanProvider.name }}</span>
+        <div class="xs-account-money">
+          <span class="label">余额</span>
+          <span
+            class="value"
+            :class="{ stale: xingsuanProvider.balance_error && xingsuanProvider.balance_amount != null }"
+            :title="balanceTitle(xingsuanProvider)"
+          >
+            {{ refreshingBalance === xingsuanProvider.id ? '刷新中…' : fmtBalance(xingsuanProvider) }}
+          </span>
+          <span v-if="xingsuanProvider.balance_error" class="metric-flag" :title="xingsuanProvider.balance_error">
+            {{ xingsuanProvider.balance_amount == null ? '未取到' : '上次' }}
+          </span>
+          <span v-else-if="xingsuanProvider.balance_updated_at" class="xs-account-time">
+            {{ fmtBalanceTime(xingsuanProvider) }}
+          </span>
+        </div>
+        <div class="xs-account-actions">
+          <button
+            class="ui-btn sm ghost"
+            :disabled="refreshingBalance === xingsuanProvider.id"
+            @click="refreshBalance(xingsuanProvider)"
+          >
+            刷新余额
+          </button>
+          <a
+            class="ui-btn sm"
+            :href="XINGSUAN_WALLET"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="在新标签页打开星算AI 的余额与充值页"
+          >
+            充值 <el-icon><TopRight /></el-icon>
+          </a>
+        </div>
+      </section>
+      <p v-if="xingsuanProvider" class="xs-account-note">
+        充值与账单在星算官网完成。平台不保存星算的登录态，所以那边可能需要你先登录一次；余额数字是平台上次查到的结果，点「刷新余额」重新查。
+      </p>
+
+      <form v-if="xsFormOpen" class="xs-connect-form" @submit.prevent="loginXingsuan">
+        <div class="xs-field">
+          <label for="xs-account-email">星算邮箱</label>
+          <el-input
+            id="xs-account-email"
+            ref="xsEmailRef"
+            v-model="xsAccount.email"
+            placeholder="登录 xsai5.xyz 的邮箱"
+            autocomplete="username"
+          />
+        </div>
+        <div class="xs-field">
+          <label for="xs-account-password">密码</label>
+          <el-input
+            id="xs-account-password"
+            v-model="xsAccount.password"
+            type="password"
+            show-password
+            autocomplete="current-password"
+          />
+        </div>
+        <button type="submit" class="ui-btn primary xs-submit" :disabled="xsLoggingIn">
+          {{ xsLoggingIn ? '登录中…' : '一键启用' }}
+        </button>
+        <div v-if="xsCaptcha" class="xs-field xs-captcha-field">
+          <label for="xs-account-captcha">图形验证码</label>
+          <div class="xs-captcha-row">
+            <img :src="xsCaptcha.image_data_url" alt="图形验证码" />
+            <el-input id="xs-account-captcha" v-model="xsAccount.captcha_code" placeholder="填图里的字符" @keyup.enter="loginXingsuan" />
+          </div>
+        </div>
+      </form>
+
+      <p v-if="xsLoginMessage" class="xs-connect-msg" :class="{ err: xsLoginFailed }">{{ xsLoginMessage }}</p>
+
+      <footer class="xs-connect-foot">
+        <span class="hint">
+          密码只用于这一次登录，不保存、不写日志；平台保存的是星算按账号下发的密钥密文。
+          换账号重新登录会把该供应商的模型清单覆盖成当前账号的，仍被工作分配引用的旧模型只停用、不删除。
+        </span>
+        <div class="xs-foot-actions">
+          <!-- 已经接入过的人不该每次进页面都面对一张空登录表单：
+               默认收起，要换账号时才展开。 -->
+          <button v-if="xingsuanProvider && !xsFormOpen" class="ui-btn sm ghost" @click="openAccountForm">
+            换账号或重新登录
+          </button>
+          <button v-if="xingsuanProvider && xsFormOpen" class="ui-btn sm ghost" @click="xsFormOpen = false">
+            收起
+          </button>
+          <button class="ui-btn sm ghost" @click="openManualKeyEntry">已有密钥？改用粘贴 API Key</button>
+        </div>
+      </footer>
     </section>
 
     <section class="vision-strip" role="note">
@@ -59,7 +166,7 @@
         <span v-if="legacyStatus.needs_api_key" class="hint">旧配置缺少访问密钥，请重新添加供应商。</span>
       </section>
       <div class="ui-bar">
-        <button class="ui-btn primary" @click="openAdd">添加模型</button>
+        <button class="ui-btn" @click="openAdd">接入其他模型供应商</button>
         <button class="ui-btn" @click="openProviders">供应商管理</button>
         <span class="grow" />
         <span class="ui-badge">共 {{ models.length }} 个模型</span>
@@ -68,9 +175,12 @@
 
       <section class="ui-panel" v-loading="loading">
         <div v-if="!loading && !models.length" class="ui-empty">
-          <div class="big">还没有导入模型</div>
-          <p>先添加一个模型，系统会自动检测它能做什么。</p>
-          <button class="ui-btn primary" @click="openAdd">添加模型</button>
+          <div class="big">还没有接入模型</div>
+          <p>用邮箱和密码登录星算AI，模型会自动导入并检测能力，不用填请求地址或 API Key。</p>
+          <div class="empty-actions">
+            <button class="ui-btn primary" @click="focusAccountLogin">用星算AI 账号一键启用</button>
+            <button class="ui-btn" @click="openAdd">改用其他供应商</button>
+          </div>
         </div>
         <div v-else class="ui-table-scroll">
         <table class="ui-table">
@@ -182,7 +292,7 @@
             <p class="hint" v-if="item.work_type === 'video_understanding'">主模型失败时自动尝试备用模型；两个都必须具备视觉能力。</p>
             <p class="hint" v-else>主模型失败时自动尝试备用模型，失败原因会保留。</p>
             <p v-if="item.work_type === 'video_understanding' && !candidates(item.work_type).length" class="vision-empty">
-              暂无通过视频检测的模型。请先在「已导入模型」中添加模型并点「检测」；检测会用一段带文字的三色序列视频验证它是否真的按时间读视频。
+              暂无通过视频检测的模型。请先在「已导入模型」中接入模型并点「检测」；检测会用一段带文字的三色序列视频验证它是否真的按时间读视频。
             </p>
             <div v-if="item.legacy_pending_validation" class="legacy-assignment">
               <span class="ui-badge warn">旧配置待检测</span>
@@ -303,55 +413,23 @@
       </div>
     </template>
 
-    <el-dialog v-model="addDialog" title="添加模型" width="720px" :close-on-click-modal="false">
+    <el-dialog v-model="addDialog" title="接入模型供应商" width="720px" :close-on-click-modal="false">
       <div class="step-body">
         <label>供应商</label>
         <el-select v-model="providerPreset" style="width: 100%" @change="applyPreset">
           <el-option v-for="p in presets" :key="p.key" :label="p.label" :value="p.key" />
         </el-select>
 
-        <template v-if="providerPreset === 'xingsuan' && !xsManual">
-          <section class="xs-login">
-            <ol class="xs-steps">
-              <li><b>01</b><span>账号登录，换到该账号的访问密钥</span></li>
-              <li><b>02</b><span>导入账号下全部模型，开始检测能力</span></li>
-              <li><b>03</b><span>检测通过的模型自动填进三个工作槽位</span></li>
-            </ol>
-            <div class="dialog-grid">
-              <div>
-                <label>星算邮箱</label>
-                <el-input v-model="xsAccount.email" placeholder="登录 xsai5.xyz 的邮箱" autocomplete="username" />
-              </div>
-              <div>
-                <label>密码</label>
-                <el-input
-                  v-model="xsAccount.password"
-                  type="password"
-                  show-password
-                  autocomplete="current-password"
-                  @keyup.enter="loginXingsuan"
-                />
-              </div>
-            </div>
-            <div v-if="xsCaptcha" class="xs-captcha">
-              <img :src="xsCaptcha.image_data_url" alt="图形验证码" />
-              <div>
-                <label>图形验证码</label>
-                <el-input v-model="xsAccount.captcha_code" placeholder="填图里的字符" @keyup.enter="loginXingsuan" />
-              </div>
-            </div>
-            <p v-if="xsLoginMessage" class="xs-login-msg" :class="{ err: xsLoginFailed }">
-              {{ xsLoginMessage }}
-            </p>
-            <p class="hint">
-              密码只用于这一次登录，不保存、不写日志。平台保存的是星算按账号下发的密钥密文，
-              在「供应商管理」里可以随时查看和更换。
-            </p>
-            <button class="ui-btn sm ghost xs-fallback" @click="useManualEntry">
-              已有密钥？改用粘贴 API Key 接入
-            </button>
-          </section>
-        </template>
+        <section v-if="providerPreset === 'xingsuan' && !xsManual" class="xs-redirect">
+          <p>
+            星算AI 不需要在这里填请求地址和密钥。页面上方的「一键启用」用它自己的账号登录，
+            模型和密钥由平台自动接进来，检测通过后自动分配。
+          </p>
+          <div class="ui-bar">
+            <button class="ui-btn primary" @click="backToAccountLogin">去上面用账号登录</button>
+            <button class="ui-btn" @click="useManualEntry">已有密钥？改用粘贴 API Key</button>
+          </div>
+        </section>
 
         <template v-else>
           <a v-if="providerPreset === 'xingsuan'" class="xingsuan-link" :href="XINGSUAN_HOME" target="_blank" rel="noopener noreferrer">
@@ -419,14 +497,11 @@
       <template #footer>
         <button class="ui-btn" @click="addDialog = false">关闭</button>
         <button
-          v-if="providerPreset === 'xingsuan' && !xsManual"
+          v-if="!(providerPreset === 'xingsuan' && !xsManual)"
           class="ui-btn primary"
-          :disabled="xsLoggingIn"
-          @click="loginXingsuan"
+          :disabled="!selectedModels.length || importing"
+          @click="submitImport"
         >
-          {{ xsLoggingIn ? '登录中…' : '登录并自动配置' }}
-        </button>
-        <button v-else class="ui-btn primary" :disabled="!selectedModels.length || importing" @click="submitImport">
           {{ importing ? '导入中…' : '导入' }}
         </button>
       </template>
@@ -453,7 +528,7 @@
         </div>
       </div>
       <div v-else v-loading="providerLoading" class="provider-list">
-        <div v-if="!providerLoading && !providers.length" class="ui-empty">还没有供应商，添加模型时会自动创建。</div>
+        <div v-if="!providerLoading && !providers.length" class="ui-empty">还没有供应商，接入模型时会自动创建。</div>
         <div v-for="p in providers" :key="p.id" class="provider-row">
           <div class="provider-main">
             <div><b>{{ p.name }}</b><span class="ui-badge" :class="p.enabled ? 'ok' : 'warn'">{{ p.enabled ? '已启用' : '已停用' }}</span></div>
@@ -490,6 +565,17 @@
             </div>
           </div>
           <div class="provider-actions">
+            <!-- 供应商卡片上也放一个充值入口：用户是在「余额不够」的时候来这里的，
+                 让他再回页顶找按钮是多余的一步。只有星算有充值页，别家不给。 -->
+            <a
+              v-if="p.preset_key === 'xingsuan'"
+              class="ui-btn sm"
+              :href="XINGSUAN_WALLET"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              充值
+            </a>
             <button class="ui-btn sm" :disabled="testingProvider === p.id" @click="testProvider(p)">
               {{ testingProvider === p.id ? '测试中…' : '测试连接' }}
             </button>
@@ -527,6 +613,10 @@ import { formatDateTime } from '../utils/time'
 import PagedBar from '../components/PagedBar.vue'
 
 const XINGSUAN_HOME = 'https://xsai5.xyz'
+// 钱包页就是星算的「余额 + 充值」页：充值按钮点开的是它自己的充值弹窗。
+// 不深链到弹窗（它没有 URL 参数入口），直接落到钱包页，用户一眼能看到余额和「充值」。
+const XINGSUAN_WALLET = 'https://xsai5.xyz/wallet.html'
+const XINGSUAN_REGISTER = 'https://xsai5.xyz/register.html'
 
 const tab = ref<'models' | 'assignments' | 'calls'>('models')
 const loading = ref(false)
@@ -561,6 +651,14 @@ const xsCaptcha = ref<{ id: string; image_data_url: string } | null>(null)
 const xsLoggingIn = ref(false)
 const xsLoginMessage = ref('')
 const xsLoginFailed = ref(false)
+// 已接入过星算账号的人，进页面先看余额和充值，不该先看一张空登录表单。
+// 没有接入过（第一次来）就默认展开——那时登录就是唯一要做的事。
+const xsFormOpen = ref(true)
+// 星算账号登录是主入口（页顶常驻），所以它不再依赖「接入模型供应商」弹窗存在。
+// 这两个 ref 只用于登录被拦下时把焦点送回去：用户点了按钮却什么都没发生时，
+// 视线必须被引到「哪儿没填」，否则会以为按钮坏了。
+const xsPanelRef = ref<HTMLElement | null>(null)
+const xsEmailRef = ref<{ focus: () => void } | null>(null)
 const provider = reactive({ name: '', protocol: 'openai', base_url: '', api_key: '' })
 const selectedModels = ref<string[]>([])
 const availableModels = ref<string[]>([])
@@ -625,10 +723,12 @@ function setupHint(state: any) {
 }
 
 function setupActionLabel(action: string) {
+  // 「接入供应商」「导入模型」这两步的主路径都是页顶的星算账号登录，
+  // 所以按钮文案直接指向那一块，而不是再把用户送进「接入模型供应商」弹窗。
   const labels: Record<string, string> = {
-    add_provider: '添加模型',
+    add_provider: '去登录星算',
     enable_provider: '管理供应商',
-    import_models: '添加模型',
+    import_models: '去登录星算',
     assign_work: '去分配',
     verify: '检测模型',
   }
@@ -638,7 +738,8 @@ function setupActionLabel(action: string) {
 function runSetupAction(action: string) {
   if (action === 'enable_provider') return openProviders()
   if (action === 'assign_work') { tab.value = 'assignments'; return }
-  return openAdd()
+  if (action === 'verify') return openAdd()
+  return focusAccountLogin()
 }
 
 function workHint(type: string) {
@@ -875,6 +976,19 @@ async function loadProviders() {
   }
 }
 
+// 页顶那块「账号 + 余额 + 充值」只对星算供应商有意义：充值页是星算的，
+// 换别的网关点过去是错的。手动粘贴密钥建的星算供应商也算，因为余额同样查得到。
+const xingsuanProvider = computed<any | null>(
+  () => (providers.value || []).find((p: any) => p.preset_key === 'xingsuan') || null,
+)
+
+function openAccountForm() {
+  xsFormOpen.value = true
+  xsLoginMessage.value = ''
+  xsLoginFailed.value = false
+  window.setTimeout(() => xsEmailRef.value?.focus(), 60)
+}
+
 function editProvider(row: any) {
   editingProvider.value = row
   Object.assign(providerForm, {
@@ -924,16 +1038,45 @@ function openAdd() {
   addDialog.value = true
   providerPreset.value = 'xingsuan'
   xsManual.value = false
-  Object.assign(xsAccount, { email: '', password: '', captcha_code: '' })
-  xsCaptcha.value = null
-  xsLoginMessage.value = ''
-  xsLoginFailed.value = false
   Object.assign(provider, { name: '星算AI', protocol: 'openai', base_url: 'https://api.xsai5.xyz/v1', api_key: '' })
   selectedModels.value = []
   availableModels.value = []
   modelSearch.value = ''
   manualModel.value = ''
   discoverMessage.value = ''
+}
+
+/**
+ * 从页顶的一键启用跳到「粘贴 API Key」的老路。
+ *
+ * 这是一条回退路径：星算账号被限流、开了二次验证、或者手上只有别人给的密钥时，
+ * 账号登录走不通，得留一条能自己填密钥的门。入口要显眼但语气是「退路」，
+ * 不能和主路径抢主次。
+ */
+function openManualKeyEntry() {
+  openAdd()
+  xsManual.value = true
+  // 打开弹窗时请求地址已经预填成星算的，这里保留：用户在回退路径里
+  // 唯一要做的是粘密钥，不该再让他去记一遍中转地址。
+}
+
+/** 关掉可能开着的弹窗，把视线和焦点送回页顶的主入口。 */
+function focusAccountLogin() {
+  addDialog.value = false
+  xsManual.value = false
+  xsLoginMessage.value = ''
+  xsLoginFailed.value = false
+  tab.value = 'models'
+  // 点击任何「去登录」都必须真的露出表单：已接入时表单默认是收起的，
+  // 只滚动不展开，用户滚到页顶看到的还是余额块，会以为按钮没反应。
+  xsFormOpen.value = true
+  xsPanelRef.value?.scrollIntoView({ block: 'center' })
+  window.setTimeout(() => xsEmailRef.value?.focus(), 60)
+}
+
+/** 弹窗里点「去上面用账号登录」：与空状态按钮同一条路径。 */
+function backToAccountLogin() {
+  focusAccountLogin()
 }
 
 function applyPreset(key: string) {
@@ -961,6 +1104,7 @@ async function loginXingsuan() {
   if (!xsAccount.email.trim() || !xsAccount.password) {
     xsLoginFailed.value = true
     xsLoginMessage.value = '请填写星算邮箱和密码'
+    xsEmailRef.value?.focus()
     return
   }
   xsLoggingIn.value = true
@@ -1001,6 +1145,10 @@ async function loginXingsuan() {
     ElMessage.success(message)
     addDialog.value = false
     await loadAll()
+    // 登录顺带把余额写进了库：立刻重拉供应商，让页顶那块马上显示真实余额和充值入口，
+    // 而不是等用户自己去点一次刷新。
+    await loadProviders()
+    xsFormOpen.value = false
     startProbePolling()
     await assignDiagnose()
   } catch {
@@ -1304,6 +1452,12 @@ async function recommend() {
 
 onMounted(async () => {
   await loadAll()
+  // 页顶的余额/充值块要用供应商数据。这里只读一次，失败也不拦页面：
+  // 拉不到供应商不该让整页打不开，用户还能照常登录接入。
+  void loadProviders().then(() => {
+    // 已经接入过的人默认收起登录表单：他要看的是余额和充值。
+    if (xingsuanProvider.value) xsFormOpen.value = false
+  })
   if (models.value.some((m) => m.probe_status === 'testing')) startProbePolling()
   // 用户可能刚登录完就关页面再回来：空槽位在这里补，不依赖那次标签页还开着。
   // 只在确实缺分配时才发这个写请求，否则每次打开页面都会记一条审计。
@@ -1313,32 +1467,166 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 </script>
 
 <style scoped>
-.xingsuan-strip {
+/* 星算账号登录：页顶的一级入口。
+   它是这一页的主路径（登录即接入），所以用整块版面 + 真正能提交的表单，
+   而不是一条提示条加一个通往弹窗的按钮。 */
+.xs-connect {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px 18px;
-  padding: 14px 18px;
+  gap: 12px;
+  padding: 16px 18px 14px;
   border: 2px solid var(--ink);
-  background: color-mix(in oklab, var(--accent-soft) 52%, var(--surface));
+  background: color-mix(in oklab, var(--accent-soft) 46%, var(--surface));
   box-shadow: var(--shadow-1);
 }
-.xingsuan-mark {
-  width: 34px;
-  height: 34px;
+.xs-connect-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px 16px;
+}
+.xs-mark {
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 18px;
+  font-size: 17px;
   border: 1px solid var(--ink);
 }
-.xingsuan-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.xingsuan-copy strong { color: var(--ink); font-size: var(--fs-base); }
-.xingsuan-copy span { color: var(--ink-2); font-size: var(--fs-sm); }
-.xingsuan-actions { display: flex; align-items: center; gap: 14px; }
-.xingsuan-note { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
-.xingsuan-actions .ui-btn { text-decoration: none; white-space: nowrap; }
+.xs-connect-copy { min-width: 0; }
+.xs-connect-copy h2 {
+  margin: 0;
+  font-size: var(--fs-lg);
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.xs-connect-copy p {
+  margin: 5px 0 0;
+  max-width: 78ch;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+.xs-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+  font-size: var(--fs-sm);
+  text-decoration: none;
+  white-space: nowrap;
+  padding-top: 4px;
+}
+.xs-home:hover { text-decoration: underline; text-underline-offset: 3px; }
+.xs-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.xs-head-actions .ui-btn { text-decoration: none; }
+/* 已接入账号条：一行里说清「是谁、还有多少钱、去哪充值」。
+   余额用等宽字体单独成块，因为它是这块版面里唯一需要被快速读到的数字。 */
+.xs-account {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.xs-account-flag {
+  padding: 1px 6px;
+  border: 1px solid var(--ok);
+  background: var(--ok-soft);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.xs-account-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 34ch;
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+.xs-account-money { display: flex; align-items: baseline; gap: 6px; }
+.xs-account-money .label { color: var(--muted); font-size: var(--fs-xs); }
+.xs-account-money .value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.xs-account-money .value.stale { opacity: 0.72; }
+.xs-account-time { color: var(--muted); font-size: var(--fs-xs); }
+.xs-account-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.xs-account-actions .ui-btn { text-decoration: none; }
+.xs-account-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.xs-connect-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.xs-field { min-width: 0; }
+.xs-field label { display: block; margin-bottom: 4px; color: var(--ink-2); font-size: var(--fs-sm); }
+.xs-submit { height: 32px; white-space: nowrap; }
+/* 验证码出现时单独占一整行：它不是一个「字段」，而是登录被拦下后的第二步，
+   压在密码右边会让人以为还要填第四个值才能提交。 */
+.xs-captcha-field { grid-column: 1 / -1; }
+.xs-captcha-row { display: grid; grid-template-columns: auto minmax(0, 260px); gap: 12px; align-items: center; }
+.xs-captcha-row img {
+  height: 38px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  display: block;
+}
+.xs-connect-msg {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in oklab, var(--ok) 42%, var(--line));
+  background: var(--ok-soft);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+.xs-connect-msg.err {
+  border-color: color-mix(in oklab, var(--danger, #c0392b) 42%, var(--line));
+  background: var(--danger-soft, oklch(0.94 0.04 25));
+  color: var(--ink);
+}
+.xs-connect-foot {
+  display: flex;
+  align-items: baseline;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+}
+.xs-connect-foot .hint { flex: 1 1 420px; margin: 0; }
+.xs-foot-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.xs-redirect {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.xs-redirect p { margin: 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.6; }
 .vision-strip {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -1489,42 +1777,9 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 }
 .metric:disabled { cursor: progress; }
 .metric:disabled .metric-value { color: var(--muted); }
-.xs-login {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border: 1px solid var(--line);
-  border-top: 3px solid var(--accent);
-  background: var(--surface-2);
-}
-.xs-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.xs-steps li { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
-.xs-steps b {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--accent);
-  letter-spacing: 0.04em;
-}
-.xs-steps span { color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.45; }
-.xs-captcha { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: end; }
-.xs-captcha img {
-  height: 40px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  display: block;
-}
-.xs-login-msg { margin: 0; font-size: var(--fs-sm); color: var(--ok); line-height: 1.5; }
-.xs-login-msg.err { color: var(--danger); }
-.xs-fallback { align-self: flex-start; }
+/* 空状态两个按钮并排：主路径（账号登录）与「我真的想用别的供应商」要一眼分得开，
+   竖排会读成「先点上面那个，再点下面那个」。 */
+.empty-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 4px; }
 .dialog-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
 .dialog-grid label { display: block; margin-bottom: 4px; }
 .model-picker { margin-top: 12px; border: 1px solid var(--line); background: var(--surface-2); }
@@ -1534,19 +1789,20 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 .model-picker-row { display: flex; align-items: center; gap: 8px; padding: 3px 12px; cursor: pointer; }
 .model-picker-row:hover { background: var(--surface); }
 .model-name { overflow-wrap: anywhere; }
-@media (max-width: 900px) {
-  .xingsuan-strip { grid-template-columns: auto minmax(0, 1fr); }
-  .xingsuan-actions { grid-column: 2; justify-content: space-between; }
+@media (max-width: 960px) {
+  .xs-connect-head { grid-template-columns: auto minmax(0, 1fr); }
+  .xs-head-actions { grid-column: 2; justify-content: flex-start; }
+  .xs-connect-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .xs-submit { grid-column: 1 / -1; justify-self: start; }
 }
 @media (max-width: 620px) {
-  .xingsuan-strip { grid-template-columns: 1fr; }
-  .xingsuan-mark { display: none; }
-  .xingsuan-actions { grid-column: 1; align-items: flex-start; flex-direction: column; gap: 8px; }
-  .xingsuan-note { white-space: normal; }
-}
-@media (max-width: 620px) {
-  .xs-steps { grid-template-columns: 1fr; }
-  .xs-captcha { grid-template-columns: 1fr; }
+  .xs-connect-head { grid-template-columns: minmax(0, 1fr); }
+  .xs-mark { display: none; }
+  .xs-head-actions { grid-column: 1; justify-content: flex-start; }
+  .xs-connect-form { grid-template-columns: minmax(0, 1fr); }
+  .xs-captcha-row { grid-template-columns: minmax(0, 1fr); }
+  .xs-account-actions { margin-left: 0; width: 100%; }
+  .xs-account-name { max-width: 100%; }
 }
 @media (max-width: 1100px) { .assignment-grid { grid-template-columns: 1fr; } }
 @media (max-width: 760px) {
