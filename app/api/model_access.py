@@ -179,6 +179,35 @@ def _mask_provider(row: AiProvider) -> dict:
     }
 
 
+def _probe_status_of(row: AiModel, caps: dict) -> str:
+    """页面显示用的能力状态。
+
+    库里的 ``probe_status`` 是「上次实测的结果」，实测过期后它就不再代表当前
+    结论了。这里按能力记录的真实来源重算：只要有维度是能力表给的，就说明旧实测
+    已经让位，应该显示「已对照能力表」，而不是继续挂着一个过期的 failed——
+    用户会上报「明明导入成功，红字却说我全部模型都坏了」。
+    """
+    status = str(row.probe_status or "untested")
+    if status == "testing":
+        return status
+    items = [cap for cap in caps.values() if isinstance(cap, dict)]
+    if any(cap.get("replaced_probe") for cap in items):
+        return "catalogued"
+    # 能力表把实测全覆盖了（没有任何维度还挂着 probe），整体状态就该跟着能力表走。
+    if items and all(cap.get("source") == "catalog" for cap in items) and status in ("untested", "failed"):
+        return "catalogued"
+    return status
+
+
+def _probe_error_of(row: AiModel, caps: dict) -> str:
+    """能力被能力表接管后，旧的探测报错不该再显示——它描述的是探针自己的毛病。"""
+    if any(
+        (cap or {}).get("replaced_probe") for cap in caps.values() if isinstance(cap, dict)
+    ):
+        return ""
+    return row.probe_error
+
+
 def _model_payload(db: Session, row: AiModel) -> dict:
     provider = db.get(AiProvider, row.provider_id)
     assigned = db.scalars(
@@ -188,6 +217,7 @@ def _model_payload(db: Session, row: AiModel) -> dict:
         )
     ).all()
     effective = model_protocols.resolve_protocol(row, provider) if provider else ""
+    caps = capabilities_of(row, provider)
     return {
         "id": row.id,
         "provider_id": row.provider_id,
@@ -203,9 +233,9 @@ def _model_payload(db: Session, row: AiModel) -> dict:
         "display_name": row.display_name or row.model_key,
         "import_source": row.import_source,
         "enabled": row.enabled,
-        "capabilities": capabilities_of(row, provider),
-        "probe_status": row.probe_status,
-        "probe_error": row.probe_error,
+        "capabilities": caps,
+        "probe_status": _probe_status_of(row, caps),
+        "probe_error": _probe_error_of(row, caps),
         "probe_started_at": row.probe_started_at.isoformat() if row.probe_started_at else None,
         "probed_at": row.probed_at.isoformat() if row.probed_at else None,
         "assigned_work_types": list(assigned),

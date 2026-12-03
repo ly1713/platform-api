@@ -307,13 +307,24 @@ def _provider_with_models(session, capabilities_by_key):
 
 
 def _caps(value=True, *, revision=1, image=False, video=False):
-    base = {
-        "text": {"value": value, "source": "probe", "config_revision": revision, "probe_version": "v2"},
-        "json": {"value": value, "source": "probe", "config_revision": revision, "probe_version": "v2"},
-        "image": {"value": image, "source": "probe", "config_revision": revision, "probe_version": "v2"},
-        "video": {"value": video, "source": "probe", "config_revision": revision, "probe_version": "v2"},
+    # 用当前探针版本，别写死："v2" 会让这批夹具在探针升级后集体变成过期结论，
+    # 测试失败的原因和被测行为完全无关。
+    from app.services.model_probe import _PROBE_VERSION
+
+    def cap(v):
+        return {
+            "value": v,
+            "source": "probe",
+            "config_revision": revision,
+            "probe_version": _PROBE_VERSION,
+        }
+
+    return {
+        "text": cap(value),
+        "json": cap(value),
+        "image": cap(image),
+        "video": cap(video),
     }
-    return base
 
 
 def test_assign_after_probe_fills_empty_slots(client, session):

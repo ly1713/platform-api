@@ -944,6 +944,7 @@ export interface ModelCapabilityOut {
   "protocol"?: string
   "detail"?: string
   "transport"?: string | null
+  "replaced_probe"?: boolean
 }
 
 /** ModelImportBody */
