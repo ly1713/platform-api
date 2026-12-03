@@ -1,0 +1,6 @@
+GET /brand/xingsuan-logo-dark.png @ v1.0.17 (NAS 192.168.2.4:9100)
+HTTP/1.1 200 OK
+content-type: text/html; charset=utf-8
+cache-control: no-cache
+bytes: 1231
+body starts with: <!doctype html>

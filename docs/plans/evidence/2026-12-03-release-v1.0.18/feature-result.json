@@ -1,0 +1,86 @@
+{
+  "steps": [
+    {
+      "step": "星算深色标志按 PNG 原样返回（不是被回退成 index.html）",
+      "ok": true,
+      "detail": "{\"status\":200,\"type\":\"image/png\",\"bytes\":37449,\"cc\":\"no-cache\"}"
+    },
+    {
+      "step": "星算浅色标志按 PNG 原样返回",
+      "ok": true,
+      "detail": "{\"status\":200,\"type\":\"image/png\",\"bytes\":34827,\"cc\":\"no-cache\"}"
+    },
+    {
+      "step": "favicon 是真图标（不是 HTML）",
+      "ok": true,
+      "detail": "{\"status\":200,\"type\":\"image/png\",\"bytes\":1311,\"cc\":\"no-cache\"}"
+    },
+    {
+      "step": "site.webmanifest 是真清单（不是 HTML）",
+      "ok": true,
+      "detail": "{\"status\":200,\"type\":\"application/manifest+json\",\"bytes\":502,\"cc\":\"no-cache\"}"
+    },
+    {
+      "step": "历史品牌图 login-illustration 也恢复（v1.0.17 上这里是 200 + text/html + 1231 字节）",
+      "ok": true,
+      "detail": "{\"status\":200,\"type\":\"image/png\",\"bytes\":410933,\"cc\":\"no-cache\"}"
+    },
+    {
+      "step": "原样文件带 no-cache（换标志后不会让用户看旧的）",
+      "ok": true,
+      "detail": "{\"cc\":\"no-cache\"}"
+    },
+    {
+      "step": "未知路径仍然回退 index.html（SPA 深链没被弄成 404）",
+      "ok": true,
+      "detail": "{\"status\":200,\"type\":\"text/html; charset=utf-8\",\"isIndex\":true}"
+    },
+    {
+      "step": "登录进入工作台",
+      "ok": true,
+      "detail": "#/overview"
+    },
+    {
+      "step": "页顶星算标志是真图片且已解码（不是裂图框）",
+      "ok": true,
+      "detail": "{\"tag\":\"IMG\",\"src\":\"/brand/xingsuan-logo-dark.png\",\"nw\":185,\"nh\":185,\"w\":42,\"h\":42,\"complete\":true}"
+    },
+    {
+      "step": "页顶不再有「粘贴 API Key」入口",
+      "ok": true,
+      "detail": "{\"hasPasteEntry\":false,\"hasPasteButton\":false,\"buttons\":[\"立即注册\",\"星算AI 官网\",\"刷新余额\",\"充值\",\"换账号或重新登录\"]}"
+    },
+    {
+      "step": "星算预设弹窗：只指回账号登录，零个地址/密钥输入框",
+      "ok": true,
+      "detail": "{\"hasRedirect\":true,\"fieldCount\":0,\"fields\":[],\"buttons\":[\"去上面用账号登录\",\"关闭\"],\"hasImport\":false}"
+    },
+    {
+      "step": "星算预设下没有「导入」按钮（不会误建一个要密钥的星算供应商）",
+      "ok": true,
+      "detail": "[\"去上面用账号登录\",\"关闭\"]"
+    },
+    {
+      "step": "余额指标给出明确结果（真数字，或「未取到」+ 可追的报错）",
+      "ok": true,
+      "detail": "{\"balance\":\"—\",\"flag\":\"未取到\",\"errorTitle\":\"没取到余额：Client error '401 Unauthorized' for url 'https://api.xsai5.xyz/v1/dashboard/billing/subscription'\\nFor more information check: https://developer.mozilla.or\"}"
+    },
+    {
+      "step": "供应商列表里星算卡片有官方标志",
+      "ok": true,
+      "detail": "[{\"name\":\"自定义\",\"logo\":null},{\"name\":\"星算AI\",\"logo\":{\"src\":\"/brand/xingsuan-logo-dark.png\",\"nw\":185,\"complete\":true}}]"
+    },
+    {
+      "step": "窄屏（420px）页面不横向溢出，弹窗可滚动且按钮可达",
+      "ok": true,
+      "detail": "{\"docScrollW\":420,\"vw\":420,\"pageOverflow\":false,\"overlayOverflowX\":\"auto\",\"dialogScrollable\":true,\"deleteReachable\":true}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "rawErrors": []
+}
