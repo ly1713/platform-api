@@ -248,3 +248,115 @@ def test_unknown_kind_is_untested_not_failed(session):
     updated = model_probe.apply_catalog_capabilities_sync(session, model.id)
     assert updated.probe_status == "untested"
     assert updated.probe_error == ""
+
+
+def test_outdated_probe_yields_to_catalog_instead_of_all_broken(session):
+    """真实事故：NAS 上 44 个模型的能力全由旧探针写成 ``source=probe``。
+
+    v1.0.18 的探针发不存在的 ``video_url`` 类型、强塞 ``temperature: 0``，
+    于是视频项全灭、claude 系全被判 400。新版修了探针，但旧结论按「实测优先」
+    继续压过能力表——修复等于没生效。
+
+    正确处理不是把能力一律置为不可用（那会让用户看到「所有模型都坏了」，
+    比旧结论更糟），而是让能力表接管；实测仍是最高优先级，重新实测即覆盖。
+    """
+    from app.models import AiModel, AiProvider
+    from app.services.model_access_service import capabilities_of
+
+    provider = AiProvider(name="xsai", base_url="https://relay.test/v1", protocol="openai")
+    session.add(provider)
+    session.flush()
+    stale_probe = {
+        "value": False,
+        "source": "probe",
+        "config_revision": 1,
+        "protocol": "openai",
+        "probe_version": "v0-old",  # 旧探针写的
+        "detail": "Client error '400 Bad Request'",
+    }
+    model = AiModel(
+        provider_id=provider.id,
+        model_key="claude-fable-5-2",
+        probe_status="failed",
+        capabilities={name: dict(stale_probe) for name in ("text", "json", "image", "video")},
+    )
+    session.add(model)
+    session.commit()
+
+    caps = capabilities_of(model, provider)
+
+    # 文字与看图应当由能力表接回「支持」，而不是继续显示 400 不可用。
+    assert caps["text"]["value"] is True
+    assert caps["text"]["source"] == "catalog"
+    assert caps["image"]["value"] is True
+    # 视频能力表也说不支持，但理由来自能力表而不是上游报错。
+    assert caps["video"]["value"] is False
+    assert "400" not in caps["video"]["detail"]
+    # 页面要知道这条是「从作废实测退回来的」。
+    assert caps["text"]["replaced_probe"] is True
+
+
+def test_private_model_with_old_probe_is_not_broken_by_upgrade(session):
+    """能力表里没有的私有型号：缺 probe_version 时不能被打成不可用。
+
+    宽松判定的原意是「别让升级把私有型号全判死」，这条要继续成立——
+    只有能力表有依据的型号才让位。
+    """
+    from app.models import AiModel, AiProvider
+    from app.services.model_access_service import capabilities_of
+
+    provider = AiProvider(name="p", base_url="https://x.test/v1", protocol="openai")
+    session.add(provider)
+    session.flush()
+    model = AiModel(
+        provider_id=provider.id,
+        model_key="my-private-model",
+        capabilities={
+            "text": {"value": True, "source": "probe", "config_revision": 1, "protocol": "openai"}
+        },
+    )
+    session.add(model)
+    session.commit()
+
+    caps = capabilities_of(model, provider)
+    assert caps["text"]["value"] is True
+    assert caps["text"]["source"] == "probe"
+
+
+def test_outdated_probe_that_proved_capable_is_not_downgraded(session):
+    """作废旧实测不能把「已证明能用」改小。
+
+    真实数据：``qwen3.8-27b-uncensored`` 旧探针实测 ``image=true``（真能看图），
+    而 models.dev 没给这个变体声明 image。若一律采信能力表的否定，用户会白白
+    失去一个可用能力——作废一条「能」的证据去换「不能」是倒退。
+    """
+    from app.models import AiModel, AiProvider
+    from app.services.model_access_service import capabilities_of
+
+    provider = AiProvider(name="p", base_url="https://x.test/v1", protocol="openai")
+    session.add(provider)
+    session.flush()
+    model = AiModel(
+        provider_id=provider.id,
+        model_key="qwen3.8-27b-uncensored",
+        capabilities={
+            "image": {
+                "value": True,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "probe_version": "v0-old",
+                "detail": "通过图片探测",
+            }
+        },
+    )
+    session.add(model)
+    session.commit()
+
+    caps = capabilities_of(model, provider)
+    # 能力表说 image=False，但旧实测证明过 True —— 保持可用。
+    assert caps["image"]["value"] is True
+    assert caps["image"]["source"] == "stale"
+    assert caps["image"]["kept_by_probe"] is True
+    # 不能让用户以为这是重新确认过的结论。
+    assert "需复核" in caps["image"]["detail"]

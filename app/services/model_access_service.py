@@ -188,6 +188,56 @@ def _redact_secrets(text: str, *, secret: str = "") -> str:
     return redact_text(text or "", extra_secrets=(secret,) if secret else ())
 
 
+def _catalog_fallback(model: AiModel, name: str, item: dict | None = None) -> dict | None:
+    """过期实测的兜底：同一型号在能力表里有结论时，用它顶上。
+
+    真实事故：NAS 上 44 个模型的能力全由 v1.0.18 的旧探针写成（``source=probe``），
+    那版探针既发不存在的 ``video_url`` 类型、又强塞 ``temperature: 0``，于是视频项
+    全灭、claude 系全被判 400 不可用。新版本修了探针，但旧结论按「实测优先」继续
+    压过能力表——修复等于没生效。
+
+    版本号能作废一批结论，却作废不了「结论本身是错的」这件事：把能力直接置为不可用，
+    用户看到的是「所有模型都不能用」，比旧结论更糟。能力表是同一型号的公开依据，
+    让它接管才是对的；实测仍然是最高优先级，只要重新实测就会覆盖回来。
+
+    一个例外：旧实测如果**证明过 capable**（``value=True``），能力表说没有也不算数。
+    能力表是公开目录，可能漏报特定变体——实测 `qwen3.8-27b-uncensored` 能看图，而
+    目录没声明 image。作废一条「能」的证据去换「不能」，是把用户的可用能力改小，
+    属于倒退。这类结论保留原值，只是标成待重测。
+    """
+    from app.services import model_catalog
+
+    row = model_catalog.BUILTIN_ROWS.get(model.model_key)
+    if row is None:
+        return None
+    value = row.get(name)
+    if value is None:
+        return None
+    if item is not None and item.get("value") is True and not value:
+        # 旧实测证明过能用，能力表说不能：不采信能力表这条否定。
+        kept = dict(item)
+        kept["source"] = "stale"
+        kept["detail"] = (
+            f"先前实测可用，但依据不足需复核（能力表未声明该能力）；当前按可用处理。"
+            f"如需确认请重新实测"
+        )
+        kept["replaced_probe"] = False
+        kept["kept_by_probe"] = True
+        return kept
+    entry = model_catalog._from_row(row, matched=f"builtin:{model.model_key}")
+    return {
+        "value": bool(value),
+        "source": "catalog",
+        "detail": model_catalog.describe(entry),
+        "catalog_model": entry.matched,
+        "catalog_kind": entry.kind,
+        "catalog_temperature": entry.temperature,
+        "capability": name,
+        # 供页面区分：这条能力是从作废的实测退回来的，不是用户主动选择的。
+        "replaced_probe": True,
+    }
+
+
 def capabilities_of(model: AiModel, provider: AiProvider | None = None) -> dict:
     """按 config_revision、生效协议与探针版本判定能力是否有效；stale/缺版本一律视为不可用。
 
@@ -220,23 +270,37 @@ def capabilities_of(model: AiModel, provider: AiProvider | None = None) -> dict:
         # 旧记录可能没写 protocol：缺省视为与当前协议一致，避免升级即全量失效。
         same_protocol = str(item.get("protocol") or protocol) == protocol
         if source == "probe":
-            # 探测记录一直带 probe_version（v1 起就写），缺省只在老库/合成数据里出现，
-            # 按「与本版一致」处理，避免升级即全量失效；写了但不同，才算旧结论。
-            same_probe = str(item.get("probe_version") or _PROBE_VERSION) == _PROBE_VERSION
+            # 缺 probe_version 的老记录：能力表里有这个型号的依据时才判过期——
+            # 有依据才谈得上「用能力表接管」。能力表里没有的型号保持原有宽松判定，
+            # 否则升级会把一批只能靠实测的私有型号一起打成不可用。
+            written = str(item.get("probe_version") or "")
+            same_probe = written == _PROBE_VERSION or (
+                not written and _catalog_fallback(model, name) is None
+            )
         else:
             same_probe = True
         if source not in trusted_sources or not (same_revision and same_protocol and same_probe):
-            item["value"] = False
-            item["source"] = "stale" if source in trusted_sources else source
-            if source in trusted_sources:
-                if not same_probe:
-                    item["detail"] = "检测方法已升级，需重新检测"
-                else:
-                    item["detail"] = (
-                        "模型协议已变更，需重新检测"
-                        if same_revision and not same_protocol
-                        else "供应商连接配置已变更，需重新检测"
-                    )
+            # 过期的实测结论：能力表有依据就用它顶上，别把「探针自己判错了」显示成
+            # 「这个模型不能用」。人工标记不受版本影响，走不到这里。
+            fallback = (
+                _catalog_fallback(model, name, item)
+                if source in ("probe", "legacy")
+                else None
+            )
+            if fallback is not None:
+                item = fallback
+            else:
+                item["value"] = False
+                item["source"] = "stale" if source in trusted_sources else source
+                if source in trusted_sources:
+                    if not same_probe:
+                        item["detail"] = "检测方法已升级，需重新检测"
+                    else:
+                        item["detail"] = (
+                            "模型协议已变更，需重新检测"
+                            if same_revision and not same_protocol
+                            else "供应商连接配置已变更，需重新检测"
+                        )
         out[name] = item
     return out
 

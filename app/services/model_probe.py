@@ -33,11 +33,17 @@ from app.services import model_catalog
 
 logger = logging.getLogger("platform.model_probe")
 
-# v2：视频探针从「2 秒纯色块」升级为「三帧彩色 + 画面文字序列」。
-# v1 只能证明「模型返回了红蓝」，纯图片模型、只读首帧的模型、甚至不看视频
-# 只猜颜色的模型都能蒙混过关；而拆解真正需要的是「按时间顺序读到画面里的
-# 内容」。存量的 v1 结论因此不再可信，见 `capabilities_of` 的版本判定。
-_PROBE_VERSION = "v2"
+# v3：请求构造与错误归因都换了，v2 的结论不再可信。
+#
+# v2 的探针有两个硬伤，在 NAS 上实测过：视频用 `{"type": "video_url"}` 发送，
+# 而这个内容类型在 OpenAI chat 协议里根本不存在，网关会静默丢弃——模型收到
+# 的是「没有视频」，于是 44 个模型的视频项全被判 false；同时无条件塞
+# `temperature: 0`，让不接受自定义 temperature 的型号直接回 400，被记成
+# 「模型不能用」。这两条都是探针自己的错，却写成了模型的结论。
+#
+# v2 只证明「模型返回了红蓝」；v1 连画面文字都不要求。存量的 v1/v2 结论因此
+# 一律不再可信，见 `capabilities_of` 的版本判定。
+_PROBE_VERSION = "v3"
 
 # 探针视频的三种颜色，顺序即时间顺序。
 _VIDEO_SEQUENCE = (

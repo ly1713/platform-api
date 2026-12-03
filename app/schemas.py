@@ -963,6 +963,9 @@ class ModelCapabilityOut(BaseModel):
     protocol: str = ""
     detail: str = ""
     transport: str | None = None
+    # 这条能力是从一条作废的实测结论退回来的（能力表接管）。页面据此说明
+    # 「为什么之前显示失败、现在又能用」，否则用户会以为结论在乱跳。
+    replaced_probe: bool = False
 
 
 class ModelOut(BaseModel):

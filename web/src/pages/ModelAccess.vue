@@ -791,7 +791,11 @@ function capabilityTags(row: any) {
       key,
       label: `${label}${suffix}${value.value ? '' : '（不支持）'}`,
       className: stale ? 'warn' : value.value ? 'ok' : 'bad',
-      title: value.detail || '',
+      // 作废的实测被能力表接管时，说清「之前那次为什么不算数」，否则用户会
+      // 以为结论自己在变。
+      title: value.replaced_probe
+        ? `旧版实测结论已作废（探针本身判错了），当前依据：${value.detail || '能力表'}`
+        : value.detail || '',
     })
   }
   add('text', '文字')
@@ -1342,6 +1346,7 @@ function modelCatalogEntry(row: any) {
   // 内置表是 models.dev 的离线快照，命中内置表时不要谎称「来自 models.dev 远端」。
   // detail 由后端 model_catalog.describe() 生成，以来源名开头（「内置能力表：」/「models.dev：」）。
   if (text.source === 'catalog') {
+    if (text.replaced_probe) return '能力表（旧实测已作废）'
     return String(text.detail || '').startsWith('内置能力表')
       ? '内置能力表（models.dev 快照）'
       : '开源能力表（models.dev）'
