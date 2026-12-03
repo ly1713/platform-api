@@ -185,6 +185,29 @@ class Settings(BaseSettings):
     model_catalog_url: str = "https://models.dev/api.json"
     model_catalog_ttl_seconds: int = 12 * 3600
 
+    # --- 远程 MCP 端点（局域网 / 反向代理）--------------------------------------
+    # 是否在本服务上挂 `/mcp` 端点，让 Claude Code / Codex / 其他 MCP 客户端
+    # **直接填 URL** 接入，不必在客户端机器上装 platform-api 源码。
+    #
+    # 默认关闭，理由：这个端点和 `/api/skills/*` 暴露同一批工具（含扫码登录、
+    # 建采集任务、改 Cookie），一旦对外就多一个攻击面。默认开等于替所有既有部署
+    # 改了安全姿态。要用的人显式打开，并清楚它在哪个网络里。
+    mcp_remote_enabled: bool = False
+    # 端点路径。默认 `/mcp`；反代已经占了同名路径时改这里。
+    mcp_remote_path: str = "/mcp"
+    # 允许的 Host 头（DNS rebinding 防护）。留空表示**只放行本机**，这在不改配置
+    # 就打开时是最安全的默认；要局域网用必须显式写进来，例如
+    # `192.168.2.4:9100,nas.local:9100`。支持 `host:*` 匹配任意端口。
+    #
+    # 为什么不默认放行全部：MCP 客户端的 Origin/Host 校验是这个端点唯一自带的
+    # 反 DNS-rebinding 手段，放成 `*` 等于关掉它。用 `PLATFORM_MCP_ALLOWED_HOSTS=*`
+    # 也支持，但从公网暴露时必须配 HTTPS 反代，见 docs/mcp-integration.md。
+    mcp_allowed_hosts: str = ""
+    # 是否允许远程调用 `operate` 类工具（扫码登录 / 建任务 / 改 Cookie）。
+    # 默认关闭：远程端点只读，写操作仍要回本机 stdio 通道做。
+    # 局域网内可信环境可以打开。
+    mcp_remote_allow_operate: bool = False
+
     model_config = {"env_prefix": "PLATFORM_", "env_file": ".env"}
 
     @field_validator("credential_key_file", mode="before")

@@ -133,6 +133,93 @@ claude mcp add xsai-platform \
 
 ---
 
+## 另一种接法：只填 URL（不用装源码，局域网 / Docker 用这个）
+
+上面第 2~4 步都要求机器上有 `platform-api` 源码目录。**Docker / NAS 部署的用户
+机器上通常没有源码**，所以平台另外把同一批工具挂成了一条 HTTP 端点 `/mcp`。
+用这条通道时，客户端配置里只有**一个 URL + 一个 Key**，不需要目录、不需要 `uv`、
+不需要装任何东西。
+
+两条通道的工具**完全是同一份定义**（`mcp_server/server.py`），能力一模一样，
+区别只是「谁来跑那个小进程」：
+
+| | stdio（第 2~4 步） | 远程 URL（本节） |
+|---|---|---|
+| 谁跑 MCP 进程 | 你的电脑 | 平台后端自己 |
+| 客户端要什么 | 源码目录 + `uv` + Key | URL + Key |
+| 适合 | 本机开发 | Docker / NAS / 局域网 / 手机 |
+| 默认能否写操作 | 能 | **只能读**（见下） |
+
+### 第 1 步：在服务端打开这个开关
+
+**默认是关的**，不开的话 `/mcp` 根本不存在（访问会落到前端页面）。
+
+关键在 `docker-compose.yml` 或 `.env` 里加三行，然后重启服务：
+
+```dotenv
+PLATFORM_MCP_REMOTE_ENABLED=true
+# 填这台机器在局域网里的地址；不写端口 = 任意端口
+PLATFORM_MCP_ALLOWED_HOSTS=192.168.2.4
+# 想让远程也能建任务/扫码登录，再打开这个（默认 false）
+PLATFORM_MCP_REMOTE_ALLOW_OPERATE=false
+```
+
+### 第 2 步：填客户端配置
+
+Codex（`~/.codex/config.toml`）：
+
+```toml
+[mcp_servers.xsai-platform]
+url = "http://192.168.2.4:9100/mcp"
+
+[mcp_servers.xsai-platform.http_headers]
+Authorization = "Bearer sk-你复制的key"
+```
+
+Claude Code：
+
+```bash
+claude mcp add --transport http xsai-platform \
+  http://192.168.2.4:9100/mcp \
+  --header "Authorization: Bearer sk-你复制的key"
+```
+
+### 三件必须知道的事
+
+**1. `PLATFORM_MCP_ALLOWED_HOSTS` 写错 = 一直 421。**
+
+MCP 协议要求服务端校验 `Host` 头（防 DNS rebinding 攻击），而且 SDK 是**精确
+匹配**，不支持 `192.168.*` 这种通配。所以：
+
+- 留空 → 只允许 `127.0.0.1` / `localhost`，**从局域网访问一律 421**；
+- 写 `192.168.2.4` → 自动补成 `192.168.2.4:*`，该机器任意端口都行；
+- 写 `192.168.2.4:9100` → 只认这一个端口；
+- 写 `*` → 不校验，安全性交给反代/防火墙（明确知情才这么写）。
+
+报错长这样：`421 Invalid Host header`。看到它就回来改这一行，不是 Key 的问题。
+
+**2. 远程默认只能读。**
+
+写操作（建采集任务、扫码登录、改 Cookie、删素材）在远程通道下默认被拒，报错里
+会写 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE`。这么设计是因为写权限里包含「替你登录
+账号」，而开放到局域网等于开放到「任何能连到这台机器的人」。
+
+在局域网内自己用，把它设成 `true` 即可。
+
+**3. 用哪把 Key 决定能做什么。**
+
+远程通道不另立一套权限：调 `read` Key 就只能查询，调 `operate` Key 才可能写。
+规则和直接调 HTTP API 完全一致，限流（每分钟次数）和审计日志也共用同一份——
+这条通路不会成为绕过限流的旁路。
+
+### 想从公网访问？（Gemini / 云端 Agent 那种）
+
+需要 HTTPS 域名 + 反向代理或内网穿透。这属于「暴露到公网」的部署动作，步骤、
+风险、以及当前**不支持 OAuth 客户端**这一限制，单独写在
+[`mcp-public-deployment.md`](mcp-public-deployment.md) 里，照着那份做。
+
+---
+
 ## 第 5 步：开始用（直接跟 AI 说人话）
 
 接入后，**不用记任何工具名**，直接说需求即可，例如：
@@ -150,6 +237,9 @@ claude mcp add xsai-platform \
 
 > 完整清单以平台实时接口 `GET /api/agent/manifest` 或 `--self-check` 输出为准（前端「AI 接入」页也直接读取同一清单）。
 > `--self-check` 同时验工具通道与 resource 通道：只数工具数会漏掉「resource 全废」这种情况。
+>
+> 下表的「权限」列是工具**最低需要**的 Key scope。走远程 `/mcp` 通道时，`operate`
+> 那批工具还额外要求服务端打开 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE`，否则会被拒。
 
 ### 平台能力（38 个）
 

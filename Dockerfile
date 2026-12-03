@@ -25,6 +25,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -r
 COPY --from=ghcr.io/astral-sh/uv:0.13.4 /uv /usr/local/bin/uv
 COPY pyproject.toml uv.lock ./
 COPY app/ app/
+# MCP 工具定义（stdio 与远程 /mcp 端点共用这一份）。镜像里必须有：远程 MCP
+# 端点启用时 app 会 import 它，缺了就是启动即崩，而缺的报错只有 ImportError。
+COPY mcp_server/ mcp_server/
 # 运维/迁移脚本（如 import_douyin_archive.py：把抖小云历史素材就地导入平台库）
 COPY scripts/ scripts/
 # Install from the committed lockfile.  A plain `uv pip install .[extra]` resolved
@@ -32,7 +35,7 @@ COPY scripts/ scripts/
 # which crashes on ``av.open(metadata_errors=...)``).  The lock keeps the tested
 # wheel set, including av 17.1.0, instead of changing production by build date.
 RUN uv export --frozen --no-dev --no-emit-project \
-      --extra postgres --extra transcribe --extra browser \
+      --extra postgres --extra transcribe --extra browser --extra mcp \
       --format requirements-txt --output-file /tmp/requirements.lock \
     && uv pip install --system --no-deps -r /tmp/requirements.lock \
     && uv pip install --system --no-deps . \

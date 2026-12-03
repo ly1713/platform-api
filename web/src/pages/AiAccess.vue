@@ -102,10 +102,30 @@
       <section class="ui-panel">
         <div class="ui-panel-head">
           <h2>接入向导</h2>
-          <span class="hint">三项填好后，下面的提示词就是完整可执行指令</span>
+          <span class="hint">{{ missingProjectDir && mcpMode === 'stdio' ? '填写代码目录后，下面的提示词就是完整可执行指令' : '下面的提示词就是完整可执行指令' }}</span>
+          <div class="grow" />
+          <div class="ui-seg" role="group" aria-label="接入方式">
+            <button :class="{ on: mcpMode === 'stdio' }" @click="pickMode('stdio')">本机进程</button>
+            <button :class="{ on: mcpMode === 'remote' }" @click="pickMode('remote')">远程 URL</button>
+          </div>
         </div>
         <div class="ui-panel-body guide-form">
-          <label class="gfield">
+          <label v-if="mcpMode === 'remote'" class="gfield">
+            <span>MCP 端点地址</span>
+            <!-- 绑生效值而不是原始 ref：框里必须显示真正会写进配置的地址，
+                 显示空框会让用户以为没配好，而生成的配置里其实已有地址。 -->
+            <el-input
+              :model-value="effectiveRemoteUrl"
+              placeholder="http://10.0.0.23:9100/mcp"
+              @update:model-value="(v: string) => (mcpRemoteUrl = v)"
+            >
+              <template #append>
+                <button class="ui-btn sm" @click="mcpRemoteUrl = ''">用当前地址</button>
+              </template>
+            </el-input>
+            <small>客户端只填这个地址和 Key，不用装源码。Agent 在别的机器时填局域网地址。</small>
+          </label>
+          <label v-else class="gfield">
             <span>平台地址</span>
             <el-input v-model="mcpBase" placeholder="http://10.0.0.23:9100">
               <template #append>
@@ -119,11 +139,17 @@
             <el-input v-model="mcpKey" type="password" show-password placeholder="sk-...（创建后只显示一次）" />
             <small>在「API Key」页创建后复制到此处。平台只存哈希，丢了只能重建。</small>
           </label>
-          <label class="gfield">
+          <label v-if="mcpMode === 'stdio'" class="gfield">
             <span>platform-api 目录</span>
             <el-input v-model="mcpProjectDir" placeholder="填写部署 platform-api 代码的绝对路径" />
             <small>Agent 会在这个目录执行 <code>uv sync --extra mcp</code> 并启动 MCP。</small>
           </label>
+          <p v-else-if="!remoteEnabled" class="gfield-note">
+            <span class="ui-badge warn">端点未启用</span>
+            服务端开关没开，这个地址现在访问不到。填好
+            <code>PLATFORM_MCP_REMOTE_ENABLED=true</code> 与
+            <code>PLATFORM_MCP_ALLOWED_HOSTS</code> 后重启服务，再复制提示词。
+          </p>
         </div>
       </section>
 
@@ -137,7 +163,12 @@
         <div class="ui-panel-body">
           <pre class="code prompt-code">{{ agentPrompt }}</pre>
           <p class="hint" style="display:block;margin-top:10px">
-            Agent 会完成：安装 MCP → 自检 → 写客户端配置 → 调一个查询工具验证连通。
+            <template v-if="mcpMode === 'remote'">
+              Agent 会完成：写客户端 URL 配置 → 调一个查询工具验证连通。不需要装依赖、不需要源码目录。
+            </template>
+            <template v-else>
+              Agent 会完成：安装 MCP → 自检 → 写客户端配置 → 调一个查询工具验证连通。
+            </template>
             提示词含完整 Key，只在本地 / 私人 Agent 会话里粘贴，不要发到公开群聊或网页。
           </p>
         </div>
@@ -151,19 +182,37 @@
           <button class="ui-btn sm" @click="copyMcp">复制 Codex 配置</button>
         </div>
         <div class="ui-panel-body">
-          <ol class="steps">
-            <li>装依赖：<code>cd {{ mcpProjectDir }} &amp;&amp; uv sync --extra mcp</code></li>
-            <li>自检：<code>PLATFORM_API_BASE={{ apiBase }} PLATFORM_API_KEY={{ mcpKeyPreview }} uv run python -m mcp_server.server --self-check</code></li>
-            <li>把下面配置贴进客户端，重启后用 <code>/mcp</code> 确认能看到 <code>xsai-platform</code>。</li>
-          </ol>
-          <p class="hint" style="display:block;margin:10px 0 6px">Codex · 追加到 <code>~/.codex/config.toml</code></p>
-          <pre class="code">{{ mcpConfig }}</pre>
-          <p class="hint" style="display:block;margin:14px 0 6px">Claude Code · 命令行执行一条</p>
-          <pre class="code">{{ claudeCmd }}</pre>
-          <p class="hint" style="display:block;margin:14px 0 0">
-            完整步骤见 <code>docs/mcp-integration.md</code>；排错先跑
-            <code>uv run python -m mcp_server.server --self-check</code>。
-          </p>
+          <template v-if="mcpMode === 'remote'">
+            <ol class="steps">
+              <li>不用装任何东西：MCP 由平台自己跑，客户端只填 URL 和 Key。</li>
+              <li>把下面配置贴进客户端，重启后用 <code>/mcp</code> 确认能看到 <code>xsai-platform</code>。</li>
+              <li>连不上先看返回码：<code>421</code> = Host 白名单没写这个地址，<code>404</code> = 服务端开关没开。</li>
+            </ol>
+            <p class="hint" style="display:block;margin:10px 0 6px">Codex · 追加到 <code>~/.codex/config.toml</code></p>
+            <pre class="code">{{ mcpRemoteConfig }}</pre>
+            <p class="hint" style="display:block;margin:14px 0 6px">Claude Code · 命令行执行一条</p>
+            <pre class="code">{{ claudeRemoteCmd }}</pre>
+            <p class="hint" style="display:block;margin:14px 0 0">
+              远程通道默认<b>只能查询</b>：建任务、扫码登录这类写操作要在服务端打开
+              <code>PLATFORM_MCP_REMOTE_ALLOW_OPERATE</code>。想从公网访问（域名 / 内网穿透）见
+              <code>docs/mcp-public-deployment.md</code>。
+            </p>
+          </template>
+          <template v-else>
+            <ol class="steps">
+              <li>装依赖：<code>cd {{ mcpProjectDir }} &amp;&amp; uv sync --extra mcp</code></li>
+              <li>自检：<code>PLATFORM_API_BASE={{ apiBase }} PLATFORM_API_KEY={{ mcpKeyPreview }} uv run python -m mcp_server.server --self-check</code></li>
+              <li>把下面配置贴进客户端，重启后用 <code>/mcp</code> 确认能看到 <code>xsai-platform</code>。</li>
+            </ol>
+            <p class="hint" style="display:block;margin:10px 0 6px">Codex · 追加到 <code>~/.codex/config.toml</code></p>
+            <pre class="code">{{ mcpConfig }}</pre>
+            <p class="hint" style="display:block;margin:14px 0 6px">Claude Code · 命令行执行一条</p>
+            <pre class="code">{{ claudeCmd }}</pre>
+            <p class="hint" style="display:block;margin:14px 0 0">
+              完整步骤见 <code>docs/mcp-integration.md</code>；排错先跑
+              <code>uv run python -m mcp_server.server --self-check</code>。
+            </p>
+          </template>
         </div>
       </section>
       <section class="ui-panel">
@@ -331,6 +380,36 @@ const mcpBase = ref(backendOrigin())
 const mcpKey = ref('')
 const mcpProjectDir = ref('')
 
+/**
+ * 接入方式。远程模式是给 Docker / NAS 用户的：机器上没有源码，装不了 stdio 进程。
+ * 两种模式生成的配置完全不同，共用一套表单会把两种用户都误导。
+ */
+const mcpMode = ref<'stdio' | 'remote'>('stdio')
+/** 用户手动切过就不再替他自动选。 */
+const modeTouched = ref(false)
+
+function pickMode(mode: 'stdio' | 'remote') {
+  mcpMode.value = mode
+  modeTouched.value = true
+}
+
+/** 后端是否真的挂载了 /mcp。读自 manifest，不在前端猜。 */
+const remoteEnabled = computed(() => manifest.value.remote?.enabled === true)
+const remotePath = computed(() => String(manifest.value.remote?.path || '/mcp'))
+
+/** 远程端点地址：主机取自「平台地址」，路径取自后端实际挂载点。 */
+const defaultRemoteUrl = computed(() => {
+  try {
+    return new URL(remotePath.value, apiBase.value).toString()
+  } catch {
+    return `${apiBase.value}${remotePath.value}`
+  }
+})
+const mcpRemoteUrl = ref('')
+
+/** 用户没手改过就跟着「用当前地址」走，改过就尊重用户。 */
+const effectiveRemoteUrl = computed(() => mcpRemoteUrl.value.trim() || defaultRemoteUrl.value)
+
 function maskKey(value: string) {
   const key = (value || '').trim()
   if (!key) return 'sk-你的key'
@@ -365,34 +444,80 @@ const claudeCmd = computed(
   -- uv run --project ${projectDir.value} python -m mcp_server.server`,
 )
 
-const agentPrompt = computed(() => [
-  '你是我的自动化接入助手。请把「星采 Stargather」通过 MCP 接入当前 AI 客户端，全程自己执行命令，不要让我手动改文件。',
-  '',
-  '平台信息：',
-  `- 平台 API 地址：${apiBase.value}`,
-  `- 平台 API Key：${mcpKey.value.trim() || '（请先提醒我在「AI 接入」页创建并粘贴 API Key）'}`,
-  `- platform-api 项目目录：${projectDir.value || '（请先在页面上填写）'}`,
-  '',
-  '你要执行的步骤：',
-  missingProjectDir.value
-    ? '1. 先向我要 platform-api 的部署目录，再执行该目录下的 uv sync --extra mcp。'
-    : `1. 进入项目目录并安装 MCP 依赖：cd ${projectDir.value} && uv sync --extra mcp`,
-  `2. 运行自检，确认后端连通、Key 有效、可见工具数 = ${manifest.value.tool_count}：PLATFORM_API_BASE=${apiBase.value} PLATFORM_API_KEY=<上面的Key> uv run python -m mcp_server.server --self-check`,
-  '3. 自检通过后，把 MCP 配置写入当前客户端：Codex 写 ~/.codex/config.toml；Claude Code 执行下面这条 claude mcp add 命令。',
-  mcpConfig.value,
-  claudeCmd.value,
-  '4. 重启或刷新 MCP 连接，执行 /mcp，确认出现 xsai-platform。',
-  `5. 用 ${smokeTool.value} 工具试调一次，并把结果告诉我。`,
-  '',
-  breakdownFlow.value
-    ? `拆解任务（可选）：这个 Key 若带 breakdown 权限，按 ${breakdownFlow.value} 的顺序认领、取料、回传；报告格式查 breakdown://contract，料包自带规则，不要凭记忆编格式。`
-    : '',
-  '',
-  '规则：',
-  '- 不要修改平台业务代码，只写 MCP 配置。',
-  `- 不要在聊天里输出完整 Key，需要展示时用 ${mcpKeyPreview.value} 代替。`,
-  '- 如果任何一步失败，先运行自检命令，把完整报错贴给我再停止。',
-].join('\n'))
+/** 远程模式的客户端配置：只有 URL + 头，没有任何本地命令。 */
+const mcpRemoteConfig = computed(
+  () => `[mcp_servers.xsai-platform]
+url = "${effectiveRemoteUrl.value}"
+
+[mcp_servers.xsai-platform.http_headers]
+Authorization = "Bearer ${mcpKey.value.trim() || 'sk-你的key'}"`,
+)
+const claudeRemoteCmd = computed(
+  () => `claude mcp add --transport http xsai-platform \\
+  ${effectiveRemoteUrl.value} \\
+  --header "Authorization: Bearer ${mcpKey.value.trim() || 'sk-你的key'}"`,
+)
+
+const agentPrompt = computed(() => {
+  if (mcpMode.value === 'remote') {
+    return [
+      '你是我的自动化接入助手。请把「星采 Stargather」通过远程 MCP 端点接入当前 AI 客户端，全程自己执行，不要让我手动改文件。',
+      '',
+      '平台信息：',
+      `- MCP 端点地址：${effectiveRemoteUrl.value}`,
+      `- 平台 API Key：${mcpKey.value.trim() || '（请先提醒我在「AI 接入」页创建并粘贴 API Key）'}`,
+      '- 这条通道不需要安装 MCP 依赖，也不需要平台源码目录：MCP 由平台服务端自己跑。',
+      '',
+      '你要执行的步骤：',
+      '1. 先用 curl 确认端点活着（未带 Key 应返回 401，不是 404）：POST 到上面的地址，带 Content-Type: application/json。',
+      '   若是 421，说明服务端的 PLATFORM_MCP_ALLOWED_HOSTS 没包含这个地址，把这条原因告诉我再停止。',
+      '   若是 404，说明服务端没开 PLATFORM_MCP_REMOTE_ENABLED。',
+      '2. 把下面配置写入当前客户端：Codex 写 ~/.codex/config.toml；Claude Code 执行下面的 claude mcp add 命令。',
+      mcpRemoteConfig.value,
+      claudeRemoteCmd.value,
+      '3. 重启或刷新 MCP 连接，执行 /mcp，确认出现 xsai-platform。',
+      `4. 用 ${smokeTool.value} 工具试调一次，并把结果告诉我。返回 count: 0 也是成功，说明通了只是还没数据。`,
+      '5. 如果调用写操作报 403 并提到 PLATFORM_MCP_REMOTE_ALLOW_OPERATE，告诉我这是服务端只读策略，不要反复重试。',
+      '',
+      breakdownFlow.value
+        ? `拆解任务（可选）：这个 Key 若带 breakdown 权限，按 ${breakdownFlow.value} 的顺序认领、取料、回传；报告格式查 breakdown://contract。`
+        : '',
+      '',
+      '规则：',
+      '- 不要修改平台业务代码，只写 MCP 配置。',
+      `- 不要在聊天里输出完整 Key，需要展示时用 ${mcpKeyPreview.value} 代替。`,
+      '- 如果任何一步失败，把完整的 HTTP 状态码和响应体贴给我再停止。',
+    ].join('\n')
+  }
+  return [
+    '你是我的自动化接入助手。请把「星采 Stargather」通过 MCP 接入当前 AI 客户端，全程自己执行命令，不要让我手动改文件。',
+    '',
+    '平台信息：',
+    `- 平台 API 地址：${apiBase.value}`,
+    `- 平台 API Key：${mcpKey.value.trim() || '（请先提醒我在「AI 接入」页创建并粘贴 API Key）'}`,
+    `- platform-api 项目目录：${projectDir.value || '（请先在页面上填写）'}`,
+    '',
+    '你要执行的步骤：',
+    missingProjectDir.value
+      ? '1. 先向我要 platform-api 的部署目录，再执行该目录下的 uv sync --extra mcp。'
+      : `1. 进入项目目录并安装 MCP 依赖：cd ${projectDir.value} && uv sync --extra mcp`,
+    `2. 运行自检，确认后端连通、Key 有效、可见工具数 = ${manifest.value.tool_count}：PLATFORM_API_BASE=${apiBase.value} PLATFORM_API_KEY=<上面的Key> uv run python -m mcp_server.server --self-check`,
+    '3. 自检通过后，把 MCP 配置写入当前客户端：Codex 写 ~/.codex/config.toml；Claude Code 执行下面这条 claude mcp add 命令。',
+    mcpConfig.value,
+    claudeCmd.value,
+    '4. 重启或刷新 MCP 连接，执行 /mcp，确认出现 xsai-platform。',
+    `5. 用 ${smokeTool.value} 工具试调一次，并把结果告诉我。`,
+    '',
+    breakdownFlow.value
+      ? `拆解任务（可选）：这个 Key 若带 breakdown 权限，按 ${breakdownFlow.value} 的顺序认领、取料、回传；报告格式查 breakdown://contract，料包自带规则，不要凭记忆编格式。`
+      : '',
+    '',
+    '规则：',
+    '- 不要修改平台业务代码，只写 MCP 配置。',
+    `- 不要在聊天里输出完整 Key，需要展示时用 ${mcpKeyPreview.value} 代替。`,
+    '- 如果任何一步失败，先运行自检命令，把完整报错贴给我再停止。',
+  ].join('\n')
+})
 
 function fmt(v: string | null) {
   return formatDateTime(v)
@@ -445,6 +570,7 @@ const manifest = ref<AgentManifestOut>({
   groups: {},
   resources: [],
   settings: {},
+  remote: {},
 })
 
 const manifestTools = computed(() => manifest.value.tools)
@@ -483,7 +609,19 @@ async function loadManifest() {
     // 清单读不到不能让整页瘫掉：Key 管理和接入向导仍然可用，
     // 只是工具区退化成「以 self-check 输出为准」的提示。
     ElMessage.warning('工具清单读取失败，请刷新重试')
+    return
   }
+  // 端点开着、页面又在 Docker/NAS 上（拿不到源码目录）时，默认给远程模式：
+  // 默认停在「本机进程」只会让用户先看到一句「请填写代码目录」的墙。
+  if (!modeTouched.value && remoteEnabled.value && !isLocalhostOrigin()) {
+    mcpMode.value = 'remote'
+  }
+}
+
+/** 浏览器就在平台这台机器上 → 大概率有源码，本机进程可用。 */
+function isLocalhostOrigin() {
+  const h = location.hostname
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]'
 }
 
 function switchLogs() {
@@ -504,12 +642,14 @@ async function doRevoke() {
 }
 
 async function copyMcp() {
-  if (!mcpProjectDir.value.trim()) {
+  if (mcpMode.value === 'stdio' && !mcpProjectDir.value.trim()) {
     ElMessage.warning('请先填写 platform-api 代码目录')
     return
   }
   try {
-    await navigator.clipboard.writeText(mcpConfig.value)
+    await navigator.clipboard.writeText(
+      mcpMode.value === 'remote' ? mcpRemoteConfig.value : mcpConfig.value,
+    )
     ElMessage.success('已复制 MCP 配置')
   } catch {
     ElMessage.warning('浏览器不允许自动复制，请手动选择')
@@ -521,9 +661,13 @@ async function copyAgentPrompt() {
     ElMessage.warning('请先填写 API Key（在「API Key」页创建后复制过来）')
     return
   }
-  if (!mcpProjectDir.value.trim()) {
+  if (mcpMode.value === 'stdio' && !mcpProjectDir.value.trim()) {
     ElMessage.warning('请先填写 platform-api 代码目录')
     return
+  }
+  if (mcpMode.value === 'remote' && !remoteEnabled.value) {
+    // 只警告不拦：用户可能正准备去服务端开开关，提示词本身没问题。
+    ElMessage.warning('服务端远程端点未启用，Agent 连上去会拿到 404')
   }
   try {
     await navigator.clipboard.writeText(agentPrompt.value)
@@ -625,6 +769,22 @@ onMounted(() => {
 .gfield > span { font-size: var(--fs-sm); font-weight: 700; }
 .gfield small { color: var(--muted); font-size: var(--fs-xs); line-height: 1.55; }
 .gfield code { font-family: var(--font-mono); }
+/* 端点未启用时的提示：占满整行，不与输入框并排——它不是表单字段。
+ * 用 block + 行内徽标而不是 flex：flex 的每个文本段与 <code> 都是独立 flex item，
+ * 默认 min-width:auto 不肯收缩，里面的长变量名（PLATFORM_MCP_REMOTE_ENABLED）
+ * 会把整页撑到 691px，窄屏直接横向溢出。普通行内流会自然换行。 */
+.gfield-note {
+  grid-column: 1 / -1; margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--warn-soft); border: 1px solid color-mix(in oklab, var(--warn) 40%, var(--line));
+  font-size: var(--fs-sm); line-height: 1.7; color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.gfield-note > .ui-badge { margin-right: var(--sp-2); }
+.gfield-note code {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
 .prompt-code { max-height: 360px; border-color: var(--accent); }
 @media (max-width: 820px) {
   .tool { grid-template-columns: 1fr; gap: 4px; }
