@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import agent_manifest as catalog
+from app.core.mcp_oauth import issuer_url as _oauth_issuer
 from app.core.mcp_remote import build_allowed_hosts
 from app.core import api_auth, breakdown_contract as contract
 from app.core.breakdown_settings import get_breakdown_settings
@@ -421,5 +422,30 @@ def manifest(
             "path": _settings.mcp_remote_path or "/mcp",
             "allow_operate": bool(_settings.mcp_remote_allow_operate),
             "allowed_hosts": build_allowed_hosts(_settings.mcp_allowed_hosts),
+            # OAuth 授权服务器的真实状态。同理：Gemini 这类「表单里没有请求头格子」
+            # 的客户端**只能**走 OAuth，开关没开时页面若照样给一条接入指引，用户会
+            # 在 Gemini 里对着「连接失败」反复重试，而真正的原因在服务端。
+            "oauth": {
+                "enabled": bool(_settings.mcp_oauth_enabled),
+                "public_base": (_settings.mcp_oauth_public_base or "").strip().rstrip("/"),
+                # issuer 是客户端会做**精确字符串**比对的那个值，单独给出：
+                # 页面显示它，用户才能一眼对上错误里的 "invalid issuer"。
+                # 没配 public_base 时 issuer_url() 会抛（那是配置错误，启动时就该
+                # 暴露），所以这里先判空，不让一个只读的清单接口 500。
+                "issuer": (
+                    _oauth_issuer(_settings)
+                    if _settings.mcp_oauth_enabled and (_settings.mcp_oauth_public_base or "").strip()
+                    else ""
+                ),
+                "default_scopes": [
+                    s.strip()
+                    for s in (_settings.mcp_oauth_default_scopes or "").split(",")
+                    if s.strip()
+                ]
+                or ["read"],
+                # 同意页路径：Gemini 会自己走完，但自测和排障要知道它存在。
+                "consent_path": "/oauth/consent",
+                "authorize_path": "/authorize",
+            },
         },
     }
