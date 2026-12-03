@@ -61,6 +61,7 @@ export interface AgentManifestOut {
   "groups": Record<string, AgentGroupOut>
   "resources": AgentResourceOut[]
   "settings": Record<string, unknown>
+  "remote"?: Record<string, unknown>
 }
 
 /** AgentResourceOut */

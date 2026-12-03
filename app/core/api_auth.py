@@ -94,6 +94,32 @@ def authenticate(request: Request, db: Session) -> ApiKey:
     return key
 
 
+def authenticate_scope(raw: str, db: Session, needed: tuple[str, ...] = ()) -> ApiKey:
+    """按**明文 Key** 校验并检查 scope，不依赖 FastAPI ``Request``。
+
+    存在的理由：远程 MCP 端点的鉴权发生在 ASGI 中间件里，那里拿到的是裸
+    ``Authorization`` 头而不是 ``Request`` 对象。抽这一层是为了让两条通道
+    （``/api/skills/*`` 与 ``/mcp``）走**逐字相同**的校验——同一张表、同一份
+    限流窗口、同样的错误语义。复制一份很容易在后续改动里漂移，而漂移的后果
+    是远程端点变成一个不落限流的旁路。
+    """
+    token = (raw or "").strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="缺少 API Key")
+    key = db.query(ApiKey).filter(ApiKey.key_hash == _hash(token), ApiKey.enabled.is_(True)).first()
+    if key is None:
+        raise HTTPException(status_code=401, detail="API Key 无效或已禁用")
+    if not _check_rate(key, db):
+        raise HTTPException(status_code=429, detail="超出调用频率限制")
+    if needed and not any(scope in (key.scopes or []) for scope in needed):
+        raise HTTPException(status_code=403, detail=f"权限不足，需要 scope: {', '.join(needed)}")
+    from datetime import datetime
+
+    key.last_used_at = datetime.utcnow()
+    db.commit()
+    return key
+
+
 def require_scope(*needed: str):
     """依赖工厂：要求 key 具备指定 scope 之一。"""
 

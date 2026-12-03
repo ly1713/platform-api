@@ -41,12 +41,59 @@ _KEY = os.environ.get("PLATFORM_API_KEY", "")
 mcp = _Server("xsai-platform")
 
 
+def _base() -> str:
+    """转发目标地址。
+
+    远程模式下打**自己这个进程**：MCP 端点和 ``/api/skills/*`` 同在一个服务里，
+    直连省一次往返。更重要的是不能用 ``PLATFORM_API_BASE`` 的默认值——那个
+    ``127.0.0.1:9100`` 在远程部署里可能是另一台机、另一个实例。实测踩过：本机
+    另一个开发实例占着 9100，远程工具把带本服务 Key 的请求全发给了它，回来
+    只是「API Key 无效」，错误信息完全指向不了真实原因。
+
+    刻意**不用** ``settings.port``：那是配置项（默认 9100），并不等于进程实际
+    监听端口——``uvicorn --port 9331`` 时 ``settings.port`` 仍是 9100，拿它拼
+    地址会又转回上面的错误。远程模式下问自己，用回环地址最稳。
+    """
+    try:
+        from app.core.mcp_remote import current_api_key, current_self_port
+    except ImportError:  # 单独跑 stdio 时没有 app 包，正常
+        return _BASE
+    if current_api_key() is None:
+        return _BASE
+    # 端口取自中间件从 Host 头读到的实际值；拿不到就退回配置默认，但那种情况
+    # 已经不该出现（能走到这里说明请求正打在远程端点上）。
+    port = current_self_port()
+    return f"http://127.0.0.1:{port}" if port else _BASE
+
+
+def _effective_key() -> str:
+    """当前通道该用的 API Key。
+
+    两种部署方式共用这份工具定义：
+
+    - **stdio**（本机小进程）：Key 来自 ``PLATFORM_API_KEY`` 环境变量，全程一个
+      使用者，天然可信。
+    - **远程 HTTP**（挂在 platform-api 的 ``/mcp``）：Key 由**每个请求**携带，
+      已由 ``app.core.mcp_remote.BearerGuard`` 用和 ``/api/skills/*`` 同一套逻辑
+      校验过，放在 ContextVar 里。
+
+    远程优先：进程级环境变量在整个服务里是共享的，若它先命中，所有远程调用者都会
+    以同一个身份落审计日志，等于把「谁调了什么」抹平。请求里的 Key 才是真身份。
+    """
+    try:
+        from app.core.mcp_remote import current_api_key
+    except ImportError:  # 单独跑 stdio 时没有 app 包，正常
+        return _KEY
+    return current_api_key() or _KEY
+
+
 def _client() -> httpx.Client:
-    if not _KEY:
+    key = _effective_key()
+    if not key:
         raise RuntimeError("未配置 PLATFORM_API_KEY，请在前端「AI 接入」页创建 API Key")
     return httpx.Client(
-        base_url=_BASE,
-        headers={"Authorization": f"Bearer {_KEY}"},
+        base_url=_base(),
+        headers={"Authorization": f"Bearer {key}"},
         timeout=float(os.environ.get("PLATFORM_API_TIMEOUT", "60")),
     )
 
@@ -82,7 +129,7 @@ def _as_tool(fn):
         except BackendError as exc:
             raise _tool_error_cls()(str(exc)) from exc
         except httpx.HTTPError as exc:
-            raise _tool_error_cls()(f"连不上后端 {_BASE}：{exc}") from exc
+            raise _tool_error_cls()(f"连不上后端 {_base()}：{exc}") from exc
 
     return wrapper
 
@@ -99,7 +146,7 @@ def _as_resource(fn):
         except ValueError as exc:
             raise _resource_error_cls()(str(exc)) from exc
         except httpx.HTTPError as exc:
-            raise _resource_error_cls()(f"连不上后端 {_BASE}：{exc}") from exc
+            raise _resource_error_cls()(f"连不上后端 {_base()}：{exc}") from exc
 
     return wrapper
 
@@ -173,6 +220,16 @@ def _get_text(path: str, **params) -> str:
 
 
 def _post(path: str, body: dict | None = None, params: dict | None = None):
+    # 写操作唯一的出口就在这里（43 个工具里所有写都走 _post）。把远程写开关
+    # 做在这一层，新增工具不可能漏——放到工具定义里就会漏。
+    try:
+        from app.core.mcp_remote import operate_blocked_reason
+    except ImportError:  # 单独跑 stdio 时没有 app 包
+        pass
+    else:
+        blocked = operate_blocked_reason()
+        if blocked:
+            raise BackendError(blocked, 403)
     with _client() as c:
         resp = c.post(path, json=body, params={k: v for k, v in (params or {}).items() if v is not None})
         _raise_for_status(resp)
@@ -737,11 +794,12 @@ def _self_check() -> None:
        带模板的 resource（``breakdown://packet/{id}``）需要真实 asset_id，跳过。
     """
     print("MCP server : xsai-platform")
-    print(f"API base   : {_BASE}")
-    print(f"API key    : {'已配置 ' + _KEY[:10] + '…' if _KEY else '❌ 未配置 PLATFORM_API_KEY'}")
+    print(f"API base   : {_base()}")
+    key = _effective_key()
+    print(f"API key    : {'已配置 ' + key[:10] + '…' if key else '❌ 未配置 PLATFORM_API_KEY'}")
     tools = sorted(t.name for t in mcp._tool_manager.list_tools())
     print(f"工具数      : {len(tools)}")
-    if not _KEY:
+    if not key:
         raise SystemExit("先在前端「AI 接入」页创建 API Key，再设 PLATFORM_API_KEY")
 
     try:
@@ -749,7 +807,7 @@ def _self_check() -> None:
     except BackendError as exc:
         raise SystemExit(f"❌ 工具通道不通：{exc}") from exc
     except httpx.HTTPError as exc:
-        raise SystemExit(f"❌ 连不上后端 {_BASE}：{exc}") from exc
+        raise SystemExit(f"❌ 连不上后端 {_base()}：{exc}") from exc
     print(f"✅ 工具通道连通，当前账号数：{len(accounts)}")
 
     # 直接调 resource 函数，等于验证「客户端读 resource 时走的那条路」。

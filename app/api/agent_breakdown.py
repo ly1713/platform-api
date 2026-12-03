@@ -35,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import agent_manifest as catalog
+from app.core.mcp_remote import build_allowed_hosts
 from app.core import api_auth, breakdown_contract as contract
 from app.core.breakdown_settings import get_breakdown_settings
 from app.db import get_db
@@ -141,6 +142,7 @@ class AgentManifestOut(BaseModel):
     groups: dict[str, AgentGroupOut]
     resources: list[AgentResourceOut]
     settings: dict[str, Any]
+    remote: dict[str, Any] = {}
 
 
 # ============================================================
@@ -396,6 +398,8 @@ def manifest(
     """
     settings_map = get_breakdown_settings(db)
     tools = catalog.all_tools()
+    from app.config import settings as _settings
+
     return {
         "contract_version": contract.BREAKDOWN_CONTRACT_VERSION,
         "tool_count": len(tools),
@@ -409,5 +413,13 @@ def manifest(
             "claim_lease_min": settings_map.get("claim_lease_min"),
             "max_attempts": settings_map.get("max_attempts"),
             "max_chars_hard_cap": MAX_CHARS_HARD_CAP,
+        },
+        # 远程 MCP 端点的真实状态。前端必须据此决定要不要显示「只填 URL」这条路：
+        # 开关关着时那条 URL 是不存在的，页面照样生成出来就是让人去撞 404。
+        "remote": {
+            "enabled": bool(_settings.mcp_remote_enabled),
+            "path": _settings.mcp_remote_path or "/mcp",
+            "allow_operate": bool(_settings.mcp_remote_allow_operate),
+            "allowed_hosts": build_allowed_hosts(_settings.mcp_allowed_hosts),
         },
     }

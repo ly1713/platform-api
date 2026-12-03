@@ -40,6 +40,15 @@ _STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 @asynccontextmanager
+async def _mcp_lifespan(_: FastAPI):
+    """转接远程 MCP 子应用的 lifespan；未启用时是空壳。"""
+    from app.core.mcp_remote import mcp_lifespan
+
+    async with mcp_lifespan():
+        yield
+
+
+@asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
     # 契约 I3：版本门禁在对外服务前执行；不通过则拒绝启动（fail fast）。
@@ -61,7 +70,11 @@ async def lifespan(_: FastAPI):
         logging.getLogger("platform.startup").info("旧模型配置：%s", claim.message)
     start_scheduler()
     _prewarm_storage_index()
-    yield
+    # 远程 MCP 子应用自己的生命周期必须由这里转接：SDK 的 streamable-http 传输
+    # 要跑一次 session manager 的 run()，漏了就是每个请求 500
+    # 「Task group is not initialized」（实测）。
+    async with _mcp_lifespan(_):
+        yield
     stop_scheduler()
 
 
@@ -161,6 +174,13 @@ app.include_router(agent_breakdown.router)
 app.include_router(model_access.router)
 app.include_router(system.router)
 app.include_router(system.public_router)
+
+# 远程 MCP 端点（默认关闭，见 PLATFORM_MCP_REMOTE_ENABLED）。
+# 必须在前端 SPA 兜底路由（`/{full_path:path}`）之前挂载：那条兜底会把任何未
+# 匹配的 GET 吞成 index.html，MCP 的 GET（SSE 流）排到它后面就永远拿不到。
+from app.core.mcp_remote import mount_remote_mcp  # noqa: E402  (需在路由注册后)
+
+mcp_remote_path = mount_remote_mcp(app)
 
 
 @app.get("/api/events/stream", include_in_schema=False, dependencies=[Depends(security.require_admin)])
