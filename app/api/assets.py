@@ -52,9 +52,18 @@ def _ai_schedule_hold(db: Session) -> dict:
     }
 
 
+# 导出格式全集。**加新格式只改这一处**：``ExportRequest`` 校验它，
+# ``mcp_server`` 的工具描述也照它写。
+EXPORT_FORMATS = ("md", "json", "breakdown")
+
+
 class ExportRequest(BaseModel):
     asset_ids: list[int]
-    format: str = "md"  # md / json
+    # md / json：原有的「转录+摘要」导出。
+    # breakdown：新增——「互动数据 + 爆款拆解结论 + 评论依据」的完整报告。
+    # 用**新增枚举值**而不是改 md 的内容：md 是既有契约（前端导出按钮、外部脚本
+    # 都在用），往里面塞内容会让下游的解析和 diff 全部变样。
+    format: str = "md"  # md / json / breakdown
 
     @field_validator("asset_ids")
     @classmethod
@@ -66,8 +75,11 @@ class ExportRequest(BaseModel):
     @field_validator("format")
     @classmethod
     def _known_format(cls, value: str) -> str:
-        if value not in ("md", "json"):
-            raise ValueError("format 必须是 md 或 json")
+        # 这是**唯一**一份导出格式白名单。别处（如 ``api/skills.py``）应当直接
+        # 复用本模型，而不是各写一份同构模型——那份重复曾把 breakdown 挡在
+        # MCP 通道之外，且错误在转发链上看不见。
+        if value not in EXPORT_FORMATS:
+            raise ValueError(f"format 必须是 {' / '.join(EXPORT_FORMATS)}")
         return value
 
 
@@ -1111,6 +1123,11 @@ def enqueue_reclassify(
 
 @router.post("/assets/export", response_model=schemas.ExportOut | list[schemas.ExportDoc], response_model_exclude_none=True)
 def export_assets(body: ExportRequest, db: Session = Depends(get_db)):
+    # 拆解导出走独立分支：它的内容形态与下面的「转录+摘要」完全不同（一份是作品
+    # 档案，一份是分析报告），硬塞进同一个 docs 列表只会让两边都变糊。
+    if body.format == "breakdown":
+        return _export_breakdown_docs(body, db)
+
     docs = []
     for asset_id in body.asset_ids:
         asset = db.get(MediaAsset, asset_id)
@@ -1146,6 +1163,74 @@ def export_assets(body: ExportRequest, db: Session = Depends(get_db)):
         )
     md = "\n\n---\n\n".join(parts)
     return JSONResponse(content={"format": "md", "content": md})
+
+
+def _export_breakdown_docs(body: ExportRequest, db: Session) -> JSONResponse:
+    """导出「互动数据 + 爆款拆解结论」文档。
+
+    这是「文档落入」这条链的最后一公里：外部 agent（Gemini 等）拿到视频数据、
+    做完拆解之后，需要一份能直接带走的结果。原 ``md`` 导出只有转录与摘要，
+    不包含任何拆解结论——分析做完了却带不走，等于没做。
+
+    只导出**已完成**的拆解：``pending`` / ``error`` 的素材不会出现在文档里，
+    由 ``skipped`` 如实列出。悄悄导出一份空报告比少导几条更糟，读者会以为
+    那条视频没有爆点。
+    """
+    from app.services.breakdown_doc import render_breakdown_markdown
+
+    parts: list[str] = []
+    skipped: list[dict] = []
+    exported: list[int] = []
+
+    for asset_id in body.asset_ids:
+        asset = db.get(MediaAsset, asset_id)
+        if asset is None or asset.deleted_at is not None:
+            skipped.append({"asset_id": asset_id, "reason": "素材不存在或已删除"})
+            continue
+        row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
+        if row is None or row.status != "done":
+            skipped.append(
+                {
+                    "asset_id": asset_id,
+                    "reason": f"拆解未完成（status={(row.status if row else 'pending')}）",
+                }
+            )
+            continue
+
+        content = db.get(ContentItem, asset.content_id)
+        payload = _breakdown_payload(db, row)
+        base = select(Comment).where(Comment.content_id == asset.content_id)
+        total = db.scalar(select(func.count()).select_from(base.subquery()))
+        top = db.scalars(
+            base.order_by(Comment.like_count.desc(), Comment.id).limit(10)
+        ).all()
+        comments = [
+            {"nickname": c.nickname, "like_count": c.like_count, "content": c.content}
+            for c in top
+        ]
+        parts.append(
+            render_breakdown_markdown(
+                title=(content.title if content else "") or f"素材 #{asset_id}",
+                breakdown=payload,
+                comments=comments,
+                comment_total=int(total or 0),
+                source={
+                    "platform": content.platform if content else "",
+                    "author": content.author_name if content else "",
+                    "url": content.url if content else "",
+                },
+            )
+        )
+        exported.append(asset_id)
+
+    return JSONResponse(
+        content={
+            "format": "breakdown",
+            "content": "\n\n---\n\n".join(parts),
+            "exported": exported,
+            "skipped": skipped,
+        }
+    )
 
 
 # ---------- 归档博主头像（本地缓存，来自抖小云 .actors） ----------

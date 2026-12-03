@@ -744,12 +744,6 @@ export interface DiagnosticsOut {
   "optional_failures"?: string[]
 }
 
-/** ExportBody */
-export interface ExportBody {
-  "asset_ids": number[]
-  "format"?: string
-}
-
 /** ExportDoc */
 export interface ExportDoc {
   "title": string
@@ -2557,7 +2551,7 @@ export type patch_provider_api_model_access_providers_provider_id_patchBody = Pr
 export type xingsuan_login_api_model_access_xingsuan_login_postBody = XingsuanLoginIn
 export type skill_update_cookie_api_skills_accounts_cookie_postBody = CookieUpdateBody
 export type skill_update_sync_switch_api_skills_accounts_account_id_sync_switches_postBody = SkillSyncSwitchBody
-export type skill_export_assets_api_skills_assets_export_postBody = ExportBody
+export type skill_export_assets_api_skills_assets_export_postBody = ExportRequest
 export type skill_delete_asset_api_skills_assets_asset_id_delete_postBody = Record<string, unknown>
 export type skill_process_asset_api_skills_assets_asset_id_process_postBody = SkillProcessBody
 export type skill_create_crawl_task_api_skills_crawl_tasks_postBody = CrawlTaskCommand
