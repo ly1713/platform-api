@@ -23,7 +23,7 @@
 | Claude Code（CLI） | 能（`--header`） | ✅ 能 |
 | Codex（`config.toml`） | 能（`http_headers`） | ✅ 能 |
 | Cursor / 其他支持 `headers` 的客户端 | 能 | ✅ 能 |
-| **Gemini「设置自定义的关联应用」→ Cloud MCP** | **不能**，只给 Server URL + 可选 OAuth 客户端 ID/密钥 | ⚠️ **不能直接接**，见 0.1 |
+| **Gemini「设置自定义的关联应用」→ Cloud MCP** | **不能**，只给 Server URL + 可选 OAuth 客户端 ID/密钥 | ⚠️ 需前置 OAuth 转接头，见 0.1 |
 
 ### 0.1 Gemini 那种表单怎么办
 
@@ -35,11 +35,16 @@ Gemini 的 Cloud MCP 表单里只有两个字段：**Server URL**，以及「高
 **路 A（推荐，先做）：先按本清单把公网 HTTPS 打通，接 Claude Code / Codex。**
 这一步做完，公网接入就成立了，Gemini 只是「换一个客户端」的问题，不影响基础设施。
 
-**路 B（想接 Gemini 才需要）：补一个 OAuth 授权服务器。**
-这是**开发工作**，不是配置工作。要新写 `/authorize` + `/token` + 发现端点，
-并让 `BearerGuard` 接受 OAuth 签发的 token。预计一到两天，且要处理 token 存储、过期、吊销。
-**在它完成之前，Gemini 的 OAuth 两个字段无论填什么都不会成功**——填了只会得到一个
-「授权失败」的笼统报错。不要在这上面浪费时间。
+**路 B（想接 Gemini 才需要）：在前面挂一个 OAuth 转接头，别改平台源码。**
+OAuth 是「Gemini 这种客户端的接入形状」，不是平台能力——只有不能填请求头的客户端需要它，
+做进平台本体等于让所有部署都背一张迁移和四张表。仓库里已有现成的外挂实现
+`mcp-oauth-gateway/`（在 `xsai-workbench` 根目录下）：它对外演一个标准 OAuth 2.1
+授权服务器，对内拿**一把普通 `sk-` Key** 转发到本平台的 `/mcp`。**本平台一行都不用改**，
+它能做的严格等于那把 Key 能做的。部署见该目录的 `deploy/README.md`。
+
+> 反代注意：OAuth 需要 `/.well-known/*`、`/register`、`/authorize`、`/token` 与
+> `/mcp` **在同一个源下都可达**。若沿用只转发 `/mcp` 的规则，客户端会拿不到元数据，
+> 表现为「连接失败」——而错误信息完全指不到反代配置。
 
 **路 C（不推荐，仅明确知情时）：在反代上塞一个固定 Key。**
 让 nginx 把外部请求统一加上 `Authorization: Bearer <平台Key>` 再转发。这样 Gemini 只填 URL
