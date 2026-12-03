@@ -9,7 +9,7 @@
 
     <section ref="xsPanelRef" class="xs-connect">
       <header class="xs-connect-head">
-        <span class="xs-mark" aria-hidden="true"><el-icon><StarFilled /></el-icon></span>
+        <img class="xs-mark" :src="XINGSUAN_LOGO" alt="" aria-hidden="true" width="40" height="40" />
         <div class="xs-connect-copy">
           <h2>用星算AI 账号登录，模型自动接进来</h2>
           <p>
@@ -123,7 +123,6 @@
           <button v-if="xingsuanProvider && xsFormOpen" class="ui-btn sm ghost" @click="xsFormOpen = false">
             收起
           </button>
-          <button class="ui-btn sm ghost" @click="openManualKeyEntry">已有密钥？改用粘贴 API Key</button>
         </div>
       </footer>
     </section>
@@ -420,22 +419,17 @@
           <el-option v-for="p in presets" :key="p.key" :label="p.label" :value="p.key" />
         </el-select>
 
-        <section v-if="providerPreset === 'xingsuan' && !xsManual" class="xs-redirect">
+        <section v-if="providerPreset === 'xingsuan'" class="xs-redirect">
           <p>
-            星算AI 不需要在这里填请求地址和密钥。页面上方的「一键启用」用它自己的账号登录，
-            模型和密钥由平台自动接进来，检测通过后自动分配。
+            星算AI 不需要填请求地址和密钥，它在页顶用账号登录：模型和密钥由平台自动接进来，
+            检测通过后自动分配。这里只用于接入其他供应商。
           </p>
           <div class="ui-bar">
             <button class="ui-btn primary" @click="backToAccountLogin">去上面用账号登录</button>
-            <button class="ui-btn" @click="useManualEntry">已有密钥？改用粘贴 API Key</button>
           </div>
         </section>
 
         <template v-else>
-          <a v-if="providerPreset === 'xingsuan'" class="xingsuan-link" :href="XINGSUAN_HOME" target="_blank" rel="noopener noreferrer">
-            还没有星算AI密钥？前往官网获取 <el-icon><TopRight /></el-icon>
-          </a>
-
           <div class="dialog-grid">
             <div>
               <label>请求地址</label>
@@ -497,7 +491,7 @@
       <template #footer>
         <button class="ui-btn" @click="addDialog = false">关闭</button>
         <button
-          v-if="!(providerPreset === 'xingsuan' && !xsManual)"
+          v-if="providerPreset !== 'xingsuan'"
           class="ui-btn primary"
           :disabled="!selectedModels.length || importing"
           @click="submitImport"
@@ -530,6 +524,17 @@
       <div v-else v-loading="providerLoading" class="provider-list">
         <div v-if="!providerLoading && !providers.length" class="ui-empty">还没有供应商，接入模型时会自动创建。</div>
         <div v-for="p in providers" :key="p.id" class="provider-row">
+          <!-- 星算卡片带官方标志：供应商列表里可能有不止一家，靠文字名扫读太慢，
+               一个标志就能让人立刻认出「这行是星算」。别家供应商没有官方资产就不放。 -->
+          <img
+            v-if="p.preset_key === 'xingsuan'"
+            class="provider-logo"
+            :src="XINGSUAN_LOGO"
+            alt=""
+            aria-hidden="true"
+            width="28"
+            height="28"
+          />
           <div class="provider-main">
             <div><b>{{ p.name }}</b><span class="ui-badge" :class="p.enabled ? 'ok' : 'warn'">{{ p.enabled ? '已启用' : '已停用' }}</span></div>
             <div class="mono dim">{{ p.base_url }}</div>
@@ -609,7 +614,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
-import { StarFilled, TopRight, View, WarningFilled } from '@element-plus/icons-vue'
+import { TopRight, View, WarningFilled } from '@element-plus/icons-vue'
 import { apiCall, apiCallWithMeta } from '../api'
 import type { ModelOut, AssignmentOut, SetupStateOut, LegacyMigrationOut } from '../api.generated'
 import { formatDateTime } from '../utils/time'
@@ -620,6 +625,9 @@ const XINGSUAN_HOME = 'https://xsai5.xyz'
 // 不深链到弹窗（它没有 URL 参数入口），直接落到钱包页，用户一眼能看到余额和「充值」。
 const XINGSUAN_WALLET = 'https://xsai5.xyz/wallet.html'
 const XINGSUAN_REGISTER = 'https://xsai5.xyz/register.html'
+// 星算官方标志（深色底版）。页面是米白纸面，深底版才看得清；浅色底版在
+// public/brand/xingsuan-logo-light.png，留给将来的深色主题用。
+const XINGSUAN_LOGO = '/brand/xingsuan-logo-dark.png'
 
 const tab = ref<'models' | 'assignments' | 'calls'>('models')
 const loading = ref(false)
@@ -647,8 +655,6 @@ const callFilters = reactive<{ work_type: string; status: string; model_id: numb
 
 const addDialog = ref(false)
 const providerPreset = ref('xingsuan')
-// 星算默认走账号登录；只有账号走不通（验证码、账号本身没开通）才回退到粘贴密钥。
-const xsManual = ref(false)
 const xsAccount = reactive({ email: '', password: '', captcha_code: '' })
 const xsCaptcha = ref<{ id: string; image_data_url: string } | null>(null)
 const xsLoggingIn = ref(false)
@@ -1040,7 +1046,6 @@ async function removeProvider(row: any) {
 function openAdd() {
   addDialog.value = true
   providerPreset.value = 'xingsuan'
-  xsManual.value = false
   Object.assign(provider, { name: '星算AI', protocol: 'openai', base_url: 'https://api.xsai5.xyz/v1', api_key: '' })
   selectedModels.value = []
   availableModels.value = []
@@ -1049,24 +1054,9 @@ function openAdd() {
   discoverMessage.value = ''
 }
 
-/**
- * 从页顶的一键启用跳到「粘贴 API Key」的老路。
- *
- * 这是一条回退路径：星算账号被限流、开了二次验证、或者手上只有别人给的密钥时，
- * 账号登录走不通，得留一条能自己填密钥的门。入口要显眼但语气是「退路」，
- * 不能和主路径抢主次。
- */
-function openManualKeyEntry() {
-  openAdd()
-  xsManual.value = true
-  // 打开弹窗时请求地址已经预填成星算的，这里保留：用户在回退路径里
-  // 唯一要做的是粘密钥，不该再让他去记一遍中转地址。
-}
-
 /** 关掉可能开着的弹窗，把视线和焦点送回页顶的主入口。 */
 function focusAccountLogin() {
   addDialog.value = false
-  xsManual.value = false
   xsLoginMessage.value = ''
   xsLoginFailed.value = false
   tab.value = 'models'
@@ -1085,18 +1075,9 @@ function backToAccountLogin() {
 function applyPreset(key: string) {
   const preset = presets.find((p) => p.key === key)
   if (!preset) return
-  // 换回星算时回到账号登录入口：回退只对「这次改用别的供应商」生效，不是永久设置。
-  xsManual.value = key !== 'xingsuan'
   provider.protocol = preset.protocol
   provider.base_url = preset.base_url
   provider.name = preset.key === 'xingsuan' ? '星算AI' : preset.label
-}
-
-function useManualEntry() {
-  xsManual.value = true
-  xsCaptcha.value = null
-  xsLoginMessage.value = ''
-  xsLoginFailed.value = false
 }
 
 /**
@@ -1487,15 +1468,14 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   align-items: start;
   gap: 14px 16px;
 }
+/* 星算官方标志：它自带深蓝方形底，所以不再套一层强调色方块，只留一条硬边把
+   它和页面米白纸面隔开。尺寸跟原来那个 32px 图块对齐，版面节奏不变。 */
 .xs-mark {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 17px;
+  width: 40px;
+  height: 40px;
+  display: block;
   border: 1px solid var(--ink);
+  object-fit: contain;
 }
 .xs-connect-copy { min-width: 0; }
 .xs-connect-copy h2 {
@@ -1674,16 +1654,6 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   line-height: 1.5;
 }
 .vision-empty { color: var(--warn, #b7791f); font-size: var(--fs-sm); line-height: 1.5; margin: 0; }
-.xingsuan-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  align-self: flex-start;
-  color: var(--accent);
-  font-size: var(--fs-sm);
-  text-decoration: none;
-}
-.xingsuan-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
 .dim { color: var(--muted); margin-top: 2px; }
 .detail-row td { background: var(--surface-2); }
@@ -1729,6 +1699,7 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   display: flex; align-items: center; gap: 16px; padding: 12px 14px;
   border: 1px solid var(--line); background: var(--surface-2);
 }
+.provider-logo { flex: none; width: 28px; height: 28px; display: block; border: 1px solid var(--line); object-fit: contain; }
 .provider-main { min-width: 0; flex: 1; }
 .provider-main > div:first-child { display: flex; align-items: center; gap: 8px; }
 .provider-main .hint { margin-top: 3px; }

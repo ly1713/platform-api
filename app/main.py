@@ -224,7 +224,14 @@ def mount_frontend(target_app: FastAPI, static_dir: Path) -> None:
         resp.headers["Cache-Control"] = "no-cache"
         return resp
 
-    def _spa_fallback(request: Request, full_path: str = ""):
+    def _spa_fallback(request: Request):
+        # 路径参数必须从 ``request.path_params`` 取，不能写成 ``full_path: str = ""``
+        # 这样的形参：Starlette 1.x 的 ``request_response`` 只把 ``request`` 传给
+        # endpoint（见 starlette/routing.py），并不会把路径参数当关键字实参展开。
+        # 早先按形参取的时候 ``full_path`` 恒为空串，于是 `public/` 下的原样文件
+        # （/brand/*、favicon、site.webmanifest）全被回退成 index.html——状态码仍是
+        # 200，页面也不报错，只有 content-type 会露馅。
+        full_path = request.path_params.get("full_path", "")
         # ``full_path`` is URL-decoded by Starlette.  A request like
         # ``/%2e%2e/secret`` therefore arrives as ``../secret`` and a plain
         # ``static_dir / full_path`` would serve files outside the build.
