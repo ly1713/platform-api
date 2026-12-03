@@ -199,3 +199,36 @@ def test_legacy_status_does_not_report_probed_model_as_pending(session):
     }
     session.commit()
     assert "text_analysis" not in legacy_migration_status(session)["pending_validation"]
+
+
+def test_legacy_repair_never_overwrites_catalog_capabilities(session):
+    """真实事故：每次重启都把能力表结论退化成 legacy 占位符。
+
+    能力表（source=catalog）有可追溯依据，legacy 补丁只是「旧配置认领、尚未检测」
+    的占位。后者绝不允许覆盖前者，否则用户看到的状态会在重启后反复横跳。
+    """
+    from app.services.model_probe import apply_catalog_capabilities_sync
+
+    provider = AiProvider(
+        name="xsai", preset_key="xingsuan", protocol="openai",
+        base_url="https://relay.example/v1", api_key_encrypted="cipher", config_revision=1,
+    )
+    session.add(provider)
+    session.flush()
+    model = AiModel(provider_id=provider.id, model_key="claude-fable-5-2", capabilities={})
+    session.add(model)
+    session.commit()
+
+    # 先由能力表写结论，再模拟分配完成后的启动期修复。
+    apply_catalog_capabilities_sync(session, model.id)
+    session.refresh(model)
+    session.add(ModelAssignment(work_type="text_analysis", primary_model_id=model.id))
+    session.commit()
+
+    claim_legacy_llm_settings(session)
+    session.refresh(model)
+    caps = capabilities_of(model, provider)
+
+    assert caps["text"]["source"] == "catalog"
+    assert caps["image"]["source"] == "catalog"
+    assert caps["image"]["value"] is True

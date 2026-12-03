@@ -174,6 +174,17 @@ class Settings(BaseSettings):
     # 关键词采集（P5）：单次抓取超时（各平台均为仓库内实现）
     crawl_timeout_seconds: int = 600
 
+    # --- 模型能力：能力表优先，自动探测默认关闭 ---------------------------------
+    # 导入/登录后是否**自动**逐条打上游探测能力。默认关闭：能力来自开源目录
+    # （models.dev，见 app/services/model_catalog.py），探测既贵又慢，还会因为探测
+    # 请求不合规（给不接受自定义 temperature 的模型塞 temperature=0、视频用不存在
+    # 的 video_url 字段）把可用模型误判成不可用。用户在页面上点「重新检测」时
+    # 始终会真的探测，不受这个开关影响。
+    model_auto_probe: bool = False
+    # 能力表远端地址与缓存时长（秒）。内置表覆盖本实例在用的型号，远端只做兜底。
+    model_catalog_url: str = "https://models.dev/api.json"
+    model_catalog_ttl_seconds: int = 12 * 3600
+
     model_config = {"env_prefix": "PLATFORM_", "env_file": ".env"}
 
     @field_validator("credential_key_file", mode="before")

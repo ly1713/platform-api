@@ -1,4 +1,13 @@
-"""模型能力探测：文本 JSON、图片真看、视频真看与手工覆盖。"""
+"""模型能力：能力表照抄 + 手动实测覆盖。
+
+**默认不再自动探测。** 能力首先来自开源目录（``app.services.model_catalog``，
+models.dev）：型号是不是对话模型、能不能看图/看视频、支不支持 JSON 输出，目录里
+本来就有，逐条打上游既贵又慢，还会因为探测请求本身不合规（例如给不接受自定义
+temperature 的模型强塞 ``temperature=0``）把可用模型误判成不可用。
+
+自动探测保留成**手动触发**的动作：用户在页面上点「重新检测」时才真的打一次上游，
+结果来源记为 ``probe``，优先级高于能力表。手工标记（``manual_override``）最高。
+"""
 
 from __future__ import annotations
 
@@ -13,12 +22,14 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.crypto import decrypt_credential, redact_text
 from app.models import AiModel, AiProvider, ModelAssignment
 from app.modules import model_protocols
+from app.services import model_catalog
 
 logger = logging.getLogger("platform.model_probe")
 
@@ -168,12 +179,50 @@ def _parse_json_text(text: str) -> object:
         raise
 
 
+def _failure_detail(exc: BaseException, api_key: str, *, limit: int = 512) -> str:
+    """把异常变成**一定能读懂**的失败原因。
+
+    ``str(httpx.ReadTimeout(''))`` 在 httpx 里就是空字符串——超时这种最常见、
+    最需要提示的失败，写进库里的 ``detail`` 过去是一个空串，页面上什么都没显示。
+    这里兜底成「类型 + 秒数」这类可执行的信息。
+    """
+    raw = redact_text(str(exc or ""), extra_secrets=(api_key,)).strip()
+    if raw:
+        return raw[:limit]
+    name = type(exc).__name__
+    if isinstance(exc, httpx.TimeoutException):
+        return f"上游超时（{name}）：模型在等待时间内没有返回，可放宽超时或稍后重试"[:limit]
+    if isinstance(exc, httpx.TransportError):
+        return f"网络失败（{name}）：连不上上游，检查出口代理与供应商地址"[:limit]
+    return f"探测失败（{name}），上游没有给出更多信息"[:limit]
+
+
+async def _temperature_supported(model_key: str) -> bool | None:
+    """能力表说这个型号支不支持自定义 temperature；没收录返回 None（照原样发）。"""
+    entry = await model_catalog.lookup(model_key)
+    return None if entry is None else entry.temperature
+
+
 async def _chat(
-    provider, model: str, *, request: dict, api_key: str, timeout: float, protocol: str | None = None
+    provider,
+    model: str,
+    *,
+    request: dict,
+    api_key: str,
+    timeout: float,
+    protocol: str | None = None,
+    supports_temperature: bool | None = None,
 ) -> dict:
     effective = protocol or model_protocols.resolve_protocol(None, provider)
+    if supports_temperature is None:
+        supports_temperature = await _temperature_supported(model)
     built = model_protocols.chat_request(
-        provider, model, request, api_key=api_key, protocol=effective
+        provider,
+        model,
+        request,
+        api_key=api_key,
+        protocol=effective,
+        supports_temperature=supports_temperature,
     )
     data = await model_protocols.send_request(built, timeout=timeout)
     return model_protocols.parse_chat_response(effective, data)
@@ -227,6 +276,126 @@ def _capability(
     if extra:
         out.update(extra)
     return out
+
+
+def _catalog_capability(
+    *, value: bool | None, entry, revision: int, protocol: str, name: str
+) -> dict:
+    """把能力表结论包成与探测记录同构的一条。``None`` 表示没有依据。"""
+    from app.services.model_catalog import describe
+
+    return {
+        "value": None if value is None else bool(value),
+        "source": "catalog",
+        "config_revision": revision,
+        "protocol": protocol,
+        "probe_version": _PROBE_VERSION,
+        "checked_at": datetime.utcnow().isoformat() + "Z",
+        "detail": describe(entry),
+        "catalog_model": getattr(entry, "matched", ""),
+        "catalog_kind": getattr(entry, "kind", ""),
+        "catalog_temperature": getattr(entry, "temperature", None),
+        "capability": name,
+    }
+
+
+async def apply_catalog_capabilities(
+    db: Session, model_id: int, *, entry=None
+) -> AiModel:
+    """按能力表写一版结论；不覆盖任何 ``probe`` / ``manual_override`` 记录。
+
+    导入后调用它，页面立刻就有能力结论，用户不必等后台探测跑完 44 个模型。
+    """
+    model = db.get(AiModel, model_id)
+    if model is None:
+        raise ValueError(f"模型不存在: {model_id}")
+    if entry is None:
+        entry = await model_catalog.lookup(model.model_key)
+    return _write_catalog_capabilities(db, model, entry)
+
+
+async def apply_catalog_capabilities_for_provider(db: Session, provider_id: int) -> list[AiModel]:
+    """一次导入多个模型时批量写，只拉一次目录。"""
+    rows = db.scalars(select(AiModel).where(AiModel.provider_id == provider_id)).all()
+    index = await model_catalog.load_catalog()
+    out = []
+    for row in rows:
+        entry = await model_catalog.lookup(row.model_key, index=index)
+        out.append(await apply_catalog_capabilities(db, row.id, entry=entry))
+    return out
+
+
+def apply_catalog_capabilities_sync(db: Session, model_id: int, *, entry=None) -> AiModel:
+    """同步版：只查内置表，不联网、不 await。
+
+    同步 API 端点（如 ``POST /models/import``）里不能用 ``await``，而拉远端目录是
+    异步的。这里只认内置表——它覆盖本实例在用的型号；没收录就写「未收录」，等
+    用户在页面上点重新检测或后台任务再补，绝不在请求线程里阻塞 30 秒去拉 6.7MB。
+    """
+    model = db.get(AiModel, model_id)
+    if model is None:
+        raise ValueError(f"模型不存在: {model_id}")
+    if entry is None:
+        row = model_catalog.BUILTIN_ROWS.get(model.model_key)
+        entry = (
+            model_catalog._from_row(row, matched=f"builtin:{model.model_key}")
+            if row is not None
+            else None
+        )
+    return _write_catalog_capabilities(db, model, entry)
+
+
+def _write_catalog_capabilities(db: Session, model: AiModel, entry) -> AiModel:
+    """真正写库的部分；同步/异步两条路径共用，避免两份判定逻辑走偏。"""
+    provider = db.get(AiProvider, model.provider_id)
+    if provider is None:
+        raise ValueError(f"模型所属供应商不存在: {model.provider_id}")
+
+    if entry is None:
+        model.probe_status = "untested"
+        model.probe_error = ""
+        db.commit()
+        db.refresh(model)
+        return model
+
+    revision = int(provider.config_revision or 1)
+    protocol = model_protocols.resolve_protocol(model, provider)
+    caps = dict(model.capabilities or {})
+    for name in model_catalog.CAPABILITY_KEYS:
+        current = caps.get(name) if isinstance(caps.get(name), dict) else {}
+        # 实测与手工结论是用户/上游的事实，能力表不许覆盖。
+        if current.get("source") in ("probe", "manual_override"):
+            continue
+        caps[name] = _catalog_capability(
+            value=entry.as_capabilities().get(name),
+            entry=entry,
+            revision=revision,
+            protocol=protocol,
+            name=name,
+        )
+    model.capabilities = caps
+
+    if entry.kind not in ("chat", "unknown"):
+        # 向量/生成类模型根本不吃对话请求：标成「不适用」而不是「检测失败」，
+        # 用户一眼就能看懂，也不会再被派活。
+        model.probe_status = "not_applicable"
+        model.probe_error = ""
+    elif entry.kind == "unknown":
+        # 目录没说清是什么型号（如聚合站的 omni）。这不是「检测失败」——那是把
+        # 能力表的空白说成故障。标成未收录，等人工实测或标记。
+        model.probe_status = "untested"
+        model.probe_error = ""
+    elif caps.get("text") and caps["text"].get("value") is False:
+        model.probe_status = "failed"
+        model.probe_error = caps["text"].get("detail", "")
+    else:
+        model.probe_status = "catalogued"
+        model.probe_error = ""
+    model.probe_started_at = None
+    model.probed_at = datetime.utcnow()
+    db.commit()
+    db.refresh(model)
+    return model
 
 
 async def _probe_json_mode_with(
@@ -325,7 +494,7 @@ async def _detect_protocol(
                 provider, model, api_key, prompt, timeout, protocol=candidate
             )
         except Exception as exc:  # noqa: BLE001 试错协议：一个失败就换下一个
-            last_error = redact_text(str(exc), extra_secrets=(api_key,))[:200]
+            last_error = _failure_detail(exc, api_key, limit=200)
             continue
         if parsed.get("ok") is True and parsed.get("echo") == "workbench":
             if candidate == inherited:
@@ -419,7 +588,7 @@ async def probe_model(
                 )
                 statuses.append("ok" if ok else "failed")
             except Exception as exc:  # noqa: BLE001 单项失败不能中断其他探测
-                detail = redact_text(str(exc), extra_secrets=(api_key,))[:512]
+                detail = _failure_detail(exc, api_key)
                 caps["text"] = _capability(
                     value=False, source="probe", revision=revision,
                     protocol=effective_protocol, detail=detail,
@@ -474,7 +643,7 @@ async def probe_model(
                 source="probe",
                 revision=revision,
                 protocol=effective_protocol,
-                detail=redact_text(str(exc), extra_secrets=(api_key,))[:512],
+                detail=_failure_detail(exc, api_key),
             )
             statuses.append("failed")
 
@@ -553,7 +722,7 @@ async def probe_model(
                     source="probe",
                     revision=revision,
                     protocol=effective_protocol,
-                    detail=redact_text(str(exc), extra_secrets=(api_key,))[:512],
+                    detail=_failure_detail(exc, api_key),
                     extra=video_extra,
                 )
                 statuses.append("failed")

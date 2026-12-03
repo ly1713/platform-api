@@ -175,7 +175,7 @@
       <section class="ui-panel" v-loading="loading">
         <div v-if="!loading && !models.length" class="ui-empty">
           <div class="big">还没有接入模型</div>
-          <p>用邮箱和密码登录星算AI，模型会自动导入并检测能力，不用填请求地址或 API Key。</p>
+          <p>用邮箱和密码登录星算AI，模型会自动导入并按开源能力表标注能力，不用填请求地址或 API Key。</p>
           <div class="empty-actions">
             <button class="ui-btn primary" @click="focusAccountLogin">用星算AI 账号一键启用</button>
             <button class="ui-btn" @click="openAdd">改用其他供应商</button>
@@ -206,7 +206,14 @@
                     <span class="ui-badge warn">供应商停用，能力暂不可用</span>
                   </template>
                   <template v-else>
-                    <span v-for="cap in capabilityTags(row)" :key="cap.key" class="ui-badge" :class="cap.className" style="margin: 2px 4px 2px 0">
+                    <span
+                      v-for="cap in capabilityTags(row)"
+                      :key="cap.key"
+                      class="ui-badge"
+                      :class="cap.className"
+                      :title="cap.title"
+                      style="margin: 2px 4px 2px 0"
+                    >
                       {{ cap.label }}
                     </span>
                   </template>
@@ -218,7 +225,7 @@
                 </td>
                 <td style="text-align: right">
                   <button class="ui-btn sm ghost" @click.stop="toggleExpand(row.id)">{{ expanded.has(row.id) ? '收起' : '详情' }}</button>
-                  <button class="ui-btn sm" :disabled="row.probe_status === 'testing'" @click.stop="probe(row)">检测</button>
+                  <button class="ui-btn sm" :disabled="row.probe_status === 'testing'" @click.stop="probe(row)">实测</button>
                   <button class="ui-btn sm" @click.stop="toggleEnabled(row)">{{ row.enabled ? '停用' : '启用' }}</button>
                   <button class="ui-btn sm danger" @click.stop="removeModel(row)">删除</button>
                 </td>
@@ -768,16 +775,23 @@ function capabilityTags(row: any) {
     const value = caps[key]
     if (!value) return
     const stale = value.source === 'stale'
+    // 能力来源决定后缀措辞：措辞本身就是信息，用户据此知道该不该再测一次。
+    // catalog = 照抄开源能力表（未实测）；probe = 真的打过上游；
+    // manual_override = 人工确认。三者可信度不同，不能都写成一样的绿标。
+    const suffix = stale
+      ? '（需重新检测）'
+      : value.source === 'legacy'
+        ? '（待检测）'
+        : value.source === 'manual_override'
+          ? '（手工）'
+          : value.source === 'catalog'
+            ? '（能力表）'
+            : ''
     out.push({
       key,
-      label: stale
-        ? `${label}（需重新检测）`
-        : value.source === 'legacy'
-          ? `${label}（待检测）`
-        : value.source === 'manual_override'
-          ? `${label}（手工）`
-          : `${label}${value.value ? '' : '（不支持）'}`,
+      label: `${label}${suffix}${value.value ? '' : '（不支持）'}`,
       className: stale ? 'warn' : value.value ? 'ok' : 'bad',
+      title: value.detail || '',
     })
   }
   add('text', '文字')
@@ -818,12 +832,25 @@ function canManuallyMarkVideo(row: any) {
 }
 
 function probeLabel(status: string) {
-  return ({ untested: '未检测', testing: '检测中', passed: '已通过', partial: '部分通过', failed: '检测失败', skipped: '已跳过' } as any)[status] || status
+  // catalogued / not_applicable 是「能力表优先」带来的两个新状态：都不是失败，
+  // 所以措辞要落在中性档，不能让用户误以为要处理什么东西。
+  return ({
+    untested: '未检测',
+    testing: '检测中',
+    passed: '已通过',
+    partial: '部分通过',
+    failed: '检测失败',
+    skipped: '已跳过',
+    catalogued: '已对照能力表',
+    not_applicable: '非对话模型',
+  } as any)[status] || status
 }
 
 function probeClass(status: string) {
-  if (status === 'passed') return 'ok'
+  if (status === 'passed' || status === 'catalogued') return 'ok'
   if (status === 'failed') return 'bad'
+  // not_applicable 是「这个模型本来就不干这活」，不是错误，用中性徽标。
+  if (status === 'not_applicable') return ''
   return 'warn'
 }
 
@@ -1308,12 +1335,30 @@ function fmtLatency(row: any) {
   return `${row.latency_ms}ms`
 }
 
+// 当前结论的来源，用在实测确认框里，让用户知道「再测一次」是覆盖什么。
+function modelCatalogEntry(row: any) {
+  const caps = row.capabilities || {}
+  const text = caps.text || {}
+  // 内置表是 models.dev 的离线快照，命中内置表时不要谎称「来自 models.dev 远端」。
+  // detail 由后端 model_catalog.describe() 生成，以来源名开头（「内置能力表：」/「models.dev：」）。
+  if (text.source === 'catalog') {
+    return String(text.detail || '').startsWith('内置能力表')
+      ? '内置能力表（models.dev 快照）'
+      : '开源能力表（models.dev）'
+  }
+  if (text.source === 'probe') return '上次实测'
+  if (text.source === 'manual_override') return '人工标记'
+  return '未知来源'
+}
+
 async function probe(row: any) {
   let wantsVideo = false
   try {
+    const entry = modelCatalogEntry(row)
     await ElMessageBox.confirm(
-      '同时检测视频能力会产生极少量调用费用；不含视频时只检测文字和图片。',
-      '选择检测范围',
+      `会真的调用一次上游确认这个模型能否干活，产生极少量费用。当前能力来自${entry}。`
+      + '文字与看图必测；含视频会多一次视频调用。',
+      '真机实测这个模型',
       {
         confirmButtonText: '包含视频',
         cancelButtonText: '不含视频',
