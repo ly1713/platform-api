@@ -1,0 +1,17 @@
+{
+  "phase": "preflight",
+  "base": "http://192.168.2.4:9100",
+  "passed": true,
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "version_before": {
+    "应用版本": "v1.0.19",
+    "版本来源": "发行镜像",
+    "内置迁移 head": "0036",
+    "构建时间": "2026-12-03T07:32:29Z"
+  },
+  "updater_enabled": true,
+  "check_update_text": "词采集\n★\n关注列表\n▤\n素材库\n≡\n处理队列\n◈\n模型接入\n⌘\nAI 接入\n⚙\n系统设置\nadmin · 本机\n退出登录\n系统设置\n素材库\n系统设置\n系统设置\n存储目录 · AI 时段 · 加工分档 · 类型提示词 · 依赖诊断\n存储目录\n模型接入\n评论抓取\nAI 时段\n视频理解\n爆款拆解\n同步频率\n依赖诊断\n版本与升级\n管理员\n应用版本\tv1.0.19\t提交\t4bf11d7d7d6a06058975f5890509aaab88f124be\n版本来源\t发行镜像\t数据库版本\t0036\n内置迁移 head\t0036\t数据库同步\t\n已同步\n\n构建时间\t2026-12-03T07:32:29Z\n发现新版本\n\n最新 v1.0.20，当前 v1.0.19。查看发布说明：https://github.com/ly1713/platform-api/releases/tag/v1.0.20\n\n网页升级会自动备份，失败自动回滚\n\n升级流程：备份 → 拉取镜像 → 重建服务 → 健康校验；任一步失败会自动回滚到当前版本。过程中服务会短暂不可用。\n\n升级到 v1.0.20\n有新版本 v1.0.20\n提交已核验\n当前 v1.0.19\n升级成功\nv1.0.18 → v1.0.19\n1\n备份\n开始备份数据库与 data 卷\n备份\n/backups/backup-v1.0.19-20261203T081649Z.tar.gz\n3\n拉取镜像\n拉取 v1.0.19\n拉取镜像\n5\n重建服务\n重建 platform-api / platform-worker\n重建服务\n7\n健康校验\n健康校验新版本\n健康校验\n9\n记录版本\n记录当前版本到 .env\n记录版本\n备份：/backups/backup-v1.0.19-20261203T081649Z.tar.gz\n\n升级成功，服务已更新\n\n发现新版本 v1.0.20",
+  "expected_commit_visible": true
+}

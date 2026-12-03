@@ -1,0 +1,12 @@
+模型数: 44
+probe_status: {'catalogued': 44}
+text source: {'catalog': 44}
+probe_error 非空数: 0
+replaced_probe 条数: 125
+
+claude-fable-5-2           status=catalogued   text=True src=catalog img=True vid=None
+claude-sonnet-5-5          status=catalogued   text=True src=catalog img=True vid=None
+kimi-k3                    status=catalogued   text=True src=catalog img=True vid=True
+qwen3.8-27b-uncensored     status=catalogued   text=True src=catalog img=True vid=None
+glm-5.3                    status=catalogued   text=True src=catalog img=None vid=None
+omni                       status=catalogued   text=False src=catalog img=None vid=None
