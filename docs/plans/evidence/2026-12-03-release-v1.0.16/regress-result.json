@@ -1,0 +1,86 @@
+{
+  "steps": [
+    {
+      "step": "未带会话访问 /api/assets 返回 401",
+      "ok": true,
+      "detail": "status=401"
+    },
+    {
+      "step": "登录进入工作台",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "路由 overview 渲染",
+      "ok": true,
+      "detail": "#/overview len=2352 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 accounts 渲染",
+      "ok": true,
+      "detail": "#/accounts len=452 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 crawl 渲染",
+      "ok": true,
+      "detail": "#/crawl len=272 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 assets 渲染",
+      "ok": true,
+      "detail": "#/assets len=22594 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 followed-creators 渲染",
+      "ok": true,
+      "detail": "#/followed-creators len=32674 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 pipeline 渲染",
+      "ok": true,
+      "detail": "#/pipeline len=22017 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 models 渲染",
+      "ok": true,
+      "detail": "#/models len=845 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 ai 渲染",
+      "ok": true,
+      "detail": "#/ai len=221 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "路由 system 渲染",
+      "ok": true,
+      "detail": "#/system len=337 星采 / STARGATHER / ◧ / 总览"
+    },
+    {
+      "step": "素材库读到存量",
+      "ok": true,
+      "detail": "\"9266\""
+    },
+    {
+      "step": "诊断接口可读",
+      "ok": true,
+      "detail": "{\"status\":200,\"heartbeatKeys\":[],\"queuedKeys\":[]}"
+    },
+    {
+      "step": "能力探测接口可读（本次新增）",
+      "ok": true,
+      "detail": "{\"status\":200,\"n\":1,\"keys\":[\"transcription\"]}"
+    },
+    {
+      "step": "无 5xx",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "fiveHundreds": []
+}

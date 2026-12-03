@@ -562,20 +562,23 @@
                 <span class="metric-label">延迟</span>
                 <span class="metric-value" :class="{ err: p.latency_error }">{{ fmtLatency(p) }}</span>
               </button>
+              <!-- 充值放在余额旁边，不放进右下那排操作按钮：一是语义上它本来就属于
+                   「钱」这块，二是那排已经有 5 个按钮，第 6 个会被挤到单独一行，
+                   看起来像没对齐的意外。只有星算有充值页，别家不给。 -->
+              <a
+                v-if="p.preset_key === 'xingsuan'"
+                class="metric metric-link"
+                :href="XINGSUAN_WALLET"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="在新标签页打开星算AI 的余额与充值页"
+              >
+                <span class="metric-label">充值</span>
+                <span class="metric-value">去官网 <el-icon><TopRight /></el-icon></span>
+              </a>
             </div>
           </div>
           <div class="provider-actions">
-            <!-- 供应商卡片上也放一个充值入口：用户是在「余额不够」的时候来这里的，
-                 让他再回页顶找按钮是多余的一步。只有星算有充值页，别家不给。 -->
-            <a
-              v-if="p.preset_key === 'xingsuan'"
-              class="ui-btn sm"
-              :href="XINGSUAN_WALLET"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              充值
-            </a>
             <button class="ui-btn sm" :disabled="testingProvider === p.id" @click="testProvider(p)">
               {{ testingProvider === p.id ? '测试中…' : '测试连接' }}
             </button>
@@ -1761,6 +1764,10 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   background: none; cursor: pointer; font: inherit; color: inherit;
 }
 .metric:hover .metric-value { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+/* 充值是个链接，但外观必须和旁边两个指标按钮同一套（不带默认下划线、不断字）。 */
+.metric.metric-link { text-decoration: none; cursor: pointer; }
+.metric.metric-link .metric-value { display: inline-flex; align-items: center; gap: 2px; }
+.metric.metric-link .el-icon { font-size: 0.9em; }
 .metric-label { color: var(--muted); font-size: var(--fs-xs); }
 .metric-value { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--ink-2); }
 .metric-value.err { color: var(--danger, #c0392b); }
