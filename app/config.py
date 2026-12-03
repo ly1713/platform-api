@@ -208,28 +208,6 @@ class Settings(BaseSettings):
     # 局域网内可信环境可以打开。
     mcp_remote_allow_operate: bool = False
 
-    # --- 远程 MCP 的 OAuth 授权服务器 ------------------------------------------
-    # 开启后 `/mcp` 除了认 `sk-` API Key，还接受标准 OAuth 令牌，并对外提供
-    # `/authorize`、`/token`、`/register`、`/.well-known/*`。这样「只填 Server URL
-    # + OAuth 客户端」的接入方式（Gemini Cloud MCP 就是这种）才能连上。
-    #
-    # 默认关闭：多开一套授权服务器就是多一个可被探测的入口，没这个需求的部署
-    # 不该被动获得它。
-    mcp_oauth_enabled: bool = False
-    # 本服务的**对外**地址，如 `https://mcp.example.com`。
-    #
-    # 这是 OAuth 最容易配错、也最难自查的一项：issuer（RFC 8414）、授权回调、
-    # 同意页 URL、受保护资源元数据里的 resource，全部由它拼出来，而且客户端会
-    # 拿 issuer 做**精确字符串**比对。写在反代后面的内网地址（`http://127.0.0.1:9100`）
-    # 会让客户端校验 issuer 时失败，报错只说「invalid issuer」，指不到配置。
-    #
-    # 必须与客户端访问 `/mcp` 用的地址同源（协议+主机+端口一致）。
-    mcp_oauth_public_base: str = ""
-    # 授权时默认授予的 scope，逗号分隔。留空则只给 `read`。
-    # 这里只是**默认值**：管理员在同意页上看到并确认的才是最终结果，且还会与
-    # 所选 API Key 自身的 scope 取交集（Key 没有的权限不会被令牌放大）。
-    mcp_oauth_default_scopes: str = ""
-
     model_config = {"env_prefix": "PLATFORM_", "env_file": ".env"}
 
     @field_validator("credential_key_file", mode="before")

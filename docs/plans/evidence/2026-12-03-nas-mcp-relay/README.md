@@ -170,9 +170,10 @@ isError: False
 
 1. **公网入口是单点。** 香港那台机器挂了，远程通道就断；NAS → 香港这一段
    SSH 隧道是唯一链路。没有做双节点或备用通道。
-2. **平台没有 OAuth 授权服务器**，所以 Gemini「Cloud MCP」那种只填
-   Server URL + OAuth 客户端的接法仍然连不上。见
-   `docs/mcp-public-deployment.md` §0.1。
+2. **平台只认 API Key**，所以 Gemini「Cloud MCP」那种只填 Server URL 的接法
+   不能直连。解法是在前面挂一个外挂 OAuth 转接头（`mcp-oauth-gateway/`，独立进程，
+   平台源码不改），见 `docs/mcp-public-deployment.md` §0.1。本记录里的公网链路
+   （域名 / 反代 / 隧道）可以复用它，但反代需从「只转发 `/mcp`」改成全量转发。
 3. **远程通道默认只读**，NAS 上保持关闭。需要写操作的场景目前得走局域网。
 4. **没有做公网压测 / 长时间稳定性观察。** 验收是功能性的，不是容量性的。
 5. 本目录的 `facts.md` 是采集时刻快照，容器 `Up` 时间等会随时间变化。

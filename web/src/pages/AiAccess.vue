@@ -107,7 +107,6 @@
           <div class="ui-seg" role="group" aria-label="接入方式">
             <button :class="{ on: mcpMode === 'stdio' }" @click="pickMode('stdio')">本机进程</button>
             <button :class="{ on: mcpMode === 'remote' }" @click="pickMode('remote')">远程 URL</button>
-            <button :class="{ on: mcpMode === 'oauth' }" @click="pickMode('oauth')">Gemini / 云端</button>
           </div>
         </div>
         <div class="ui-panel-body guide-form">
@@ -126,24 +125,6 @@
             </el-input>
             <small>客户端只填这个地址和 Key，不用装源码。Agent 在别的机器时填局域网地址。</small>
           </label>
-          <!-- Gemini 这类客户端要的是**公网 HTTPS 的 Server URL**，不是表单里的地址，
-               所以单独一项，默认值取后端算出的 OAuth 对外地址。 -->
-          <label v-else-if="mcpMode === 'oauth'" class="gfield">
-            <span>Server URL（填给 Gemini）</span>
-            <el-input
-              :model-value="effectiveRemoteUrl"
-              placeholder="https://mcp.example.com/mcp"
-              @update:model-value="(v: string) => (mcpRemoteUrl = v)"
-            >
-              <template #append>
-                <button class="ui-btn sm" @click="mcpRemoteUrl = ''">用当前地址</button>
-              </template>
-            </el-input>
-            <small>
-              必须是 <code>https://</code> 开头的公网地址：Gemini 连不上内网和
-              <code>localhost</code>。反代只放行 <code>/mcp</code> 与 OAuth 那几条路径。
-            </small>
-          </label>
           <label v-else class="gfield">
             <span>平台地址</span>
             <el-input v-model="mcpBase" placeholder="http://10.0.0.23:9100">
@@ -153,17 +134,7 @@
             </el-input>
             <small>Agent 与平台不在同一台机器时，填局域网 / Tailscale 地址，不要填 localhost。</small>
           </label>
-          <!-- OAuth 模式不填 Key：令牌由授权服务器签发，背后绑哪把 Key 是**在同意页上选**的。
-               在这里再要一个 Key 会让用户以为要贴到 Gemini 表单里，而那个表单没有这格。 -->
-          <div v-if="mcpMode === 'oauth'" class="gfield">
-            <span>授权方式</span>
-            <p class="oauth-facts">
-              Gemini 表单里的「OAuth 客户端 ID / 客户端密钥」<b>两格都留空</b>。
-              本服务的 <code>/register</code> 会替它动态注册，点连接后浏览器会弹一个授权页，
-              用管理员密码登录一次、选一把 API Key、点同意即可。
-            </p>
-          </div>
-          <label v-else class="gfield">
+          <label class="gfield">
             <span>API Key</span>
             <el-input v-model="mcpKey" type="password" show-password placeholder="sk-...（创建后只显示一次）" />
             <small>在「API Key」页创建后复制到此处。平台只存哈希，丢了只能重建。</small>
@@ -179,26 +150,10 @@
             <code>PLATFORM_MCP_REMOTE_ENABLED=true</code> 与
             <code>PLATFORM_MCP_ALLOWED_HOSTS</code> 后重启服务，再复制提示词。
           </p>
-          <!-- OAuth 专用的第二种未就绪状态：端点开着但授权服务器没开。
-               这两件事是**两个独立开关**，只报「端点未启用」会让用户以为已经配好了。 -->
-          <p v-else-if="mcpMode === 'oauth' && !oauthEnabled" class="gfield-note">
-            <span class="ui-badge warn">OAuth 未启用</span>
-            Gemini 这类客户端<b>只能</b>走 OAuth，它没有填请求头的地方。现在这条路径是关的：
-            设 <code>PLATFORM_MCP_OAUTH_ENABLED=true</code> 与
-            <code>PLATFORM_MCP_OAUTH_PUBLIC_BASE</code>（本服务的对外地址）后重启服务。
-          </p>
-          <p v-else-if="mcpMode === 'oauth'" class="gfield-note ok">
-            <span class="ui-badge ok">OAuth 已就绪</span>
-            issuer <code>{{ oauthIssuer }}</code>，默认授予 <code>{{ oauthScopes }}</code>
-            权限。客户端会拿这个 issuer 做精确比对，报 <code>invalid issuer</code>
-            就是它与访问用的域名不一致。
-          </p>
         </div>
       </section>
 
-      <!-- OAuth 这条路是「在别人的网页里点几下」，没有可复制给 Agent 的配置，
-           所以整块提示词面板按模式隐藏——给它生成一份提示词只会是幻觉内容。 -->
-      <section v-if="mcpMode !== 'oauth'" class="ui-panel prompt-panel">
+      <section class="ui-panel prompt-panel">
         <div class="ui-panel-head">
           <h2>一键接入提示词</h2>
           <span class="hint">复制整段，粘贴给 Codex / Claude Code / Cursor 里的 Agent</span>
@@ -221,37 +176,13 @@
 
       <section class="ui-panel">
         <div class="ui-panel-head">
-          <h2>{{ mcpMode === 'oauth' ? '在 Gemini 里怎么填' : '或者：手动配置' }}</h2>
-          <span class="hint">
-            {{ mcpMode === 'oauth' ? '照着点，不需要改任何文件' : 'Agent 不方便执行终端命令时，用下面的配置自己贴' }}
-          </span>
+          <h2>或者：手动配置</h2>
+          <span class="hint">Agent 不方便执行终端命令时，用下面的配置自己贴</span>
           <div class="grow" />
-          <button v-if="mcpMode !== 'oauth'" class="ui-btn sm" @click="copyMcp">复制 Codex 配置</button>
+          <button class="ui-btn sm" @click="copyMcp">复制 Codex 配置</button>
         </div>
         <div class="ui-panel-body">
-          <template v-if="mcpMode === 'oauth'">
-            <ol class="steps">
-              <li>在 Gemini 里选「设置自定义的关联应用 → Cloud MCP」。</li>
-              <li><b>Server URL</b> 填 <code>{{ effectiveRemoteUrl }}</code>。</li>
-              <li>高级设置里的「OAuth 客户端 ID」「OAuth 客户端密钥」<b>都留空</b>：本服务支持动态注册，Gemini 会自己去注册。</li>
-              <li>点连接 → 浏览器打开授权页 → 用管理员密码登录 → 选一把 API Key → 点「同意并授权」。</li>
-            </ol>
-            <div v-if="oauthEnabled" class="oauth-verify">
-              <p class="hint" style="display:block;margin:14px 0 6px">
-                连不上先自己验一下授权服务器（元数据缺了客户端就一直转圈）：
-              </p>
-              <pre class="code">curl -s {{ oauthIssuer }}/.well-known/oauth-authorization-server | jq '{issuer, authorization_endpoint, token_endpoint, registration_endpoint}'</pre>
-              <p class="hint" style="display:block;margin:10px 0 0">
-                返回的 <code>issuer</code> 必须等于 <code>{{ oauthIssuer }}</code>，不一致就是
-                <code>PLATFORM_MCP_OAUTH_PUBLIC_BASE</code> 配错了。
-              </p>
-            </div>
-            <p class="hint" style="display:block;margin:14px 0 0">
-              完整公网部署（域名 / 证书 / 内网穿透 / 反代规则）见
-              <code>docs/mcp-public-deployment.md</code>。
-            </p>
-          </template>
-          <template v-else-if="mcpMode === 'remote'">
+          <template v-if="mcpMode === 'remote'">
             <ol class="steps">
               <li>不用装任何东西：MCP 由平台自己跑，客户端只填 URL 和 Key。</li>
               <li>把下面配置贴进客户端，重启后用 <code>/mcp</code> 确认能看到 <code>xsai-platform</code>。</li>
@@ -450,19 +381,14 @@ const mcpKey = ref('')
 const mcpProjectDir = ref('')
 
 /**
- * 接入方式。三种，对应三类真实客户端，生成的指引差别很大，不能混在一套表单里：
- *
- * - ``stdio``：本机有源码，跑子进程（开发者）。
- * - ``remote``：Docker / NAS 用户，只填 URL + 请求头（Claude Code / Codex）。
- * - ``oauth``：**表单里没有请求头格子**的云端客户端（Gemini Cloud MCP）。
- *   这一类的指引是「OAuth 两格留空 + 点连接」，跟前两种逐字不同——给远程模式
- *   那份 ``Authorization`` 配置，用户在 Gemini 里根本没有地方贴。
+ * 接入方式。远程模式是给 Docker / NAS 用户的：机器上没有源码，装不了 stdio 进程。
+ * 两种模式生成的配置完全不同，共用一套表单会把两种用户都误导。
  */
-const mcpMode = ref<'stdio' | 'remote' | 'oauth'>('stdio')
+const mcpMode = ref<'stdio' | 'remote'>('stdio')
 /** 用户手动切过就不再替他自动选。 */
 const modeTouched = ref(false)
 
-function pickMode(mode: 'stdio' | 'remote' | 'oauth') {
+function pickMode(mode: 'stdio' | 'remote') {
   mcpMode.value = mode
   modeTouched.value = true
 }
@@ -470,27 +396,6 @@ function pickMode(mode: 'stdio' | 'remote' | 'oauth') {
 /** 后端是否真的挂载了 /mcp。读自 manifest，不在前端猜。 */
 const remoteEnabled = computed(() => manifest.value.remote?.enabled === true)
 const remotePath = computed(() => String(manifest.value.remote?.path || '/mcp'))
-
-/**
- * OAuth 授权服务器状态，同样读自 manifest。
- *
- * 为什么不前端拼：``issuer`` 必须与配置**逐字一致**，客户端拿它做精确比对，
- * 拼错一个末尾斜杠就是 ``invalid issuer``。让它由后端算出来、页面照抄，
- * 用户才能把屏幕上那串字面和报错对上。
- */
-const oauthEnabled = computed(() => {
-  const oauth = manifest.value.remote?.oauth as Record<string, unknown> | undefined
-  return oauth?.enabled === true
-})
-const oauthIssuer = computed(() => {
-  const oauth = manifest.value.remote?.oauth as Record<string, unknown> | undefined
-  return String(oauth?.issuer || '')
-})
-const oauthScopes = computed(() => {
-  const oauth = manifest.value.remote?.oauth as Record<string, unknown> | undefined
-  const list = oauth?.default_scopes
-  return Array.isArray(list) && list.length ? list.join('、') : 'read'
-})
 
 /** 远程端点地址：主机取自「平台地址」，路径取自后端实际挂载点。 */
 const defaultRemoteUrl = computed(() => {
@@ -500,32 +405,10 @@ const defaultRemoteUrl = computed(() => {
     return `${apiBase.value}${remotePath.value}`
   }
 })
-
-/**
- * OAuth 模式的默认地址取后端算出的 issuer，而不是浏览器当前地址。
- *
- * 理由：管理员常在内网打开这个页面（`http://127.0.0.1:9100`），而 Gemini 要求
- * 公网 `https://`。把内网地址当默认值填给用户，他复制过去只会在 Gemini 里得到
- * 一句「连接失败」——地址本身就不可能通。issuer 是服务端用
- * `PLATFORM_MCP_OAUTH_PUBLIC_BASE` 配出来的对外地址，那才是唯一可能连通的候选。
- */
-const defaultOauthUrl = computed(() => {
-  const base = oauthIssuer.value
-  if (!base) return defaultRemoteUrl.value
-  try {
-    return new URL(remotePath.value, base).toString()
-  } catch {
-    return `${base}${remotePath.value}`
-  }
-})
-
 const mcpRemoteUrl = ref('')
 
-/** 用户没手改过就跟着默认值走，改过就尊重用户。 */
-const effectiveRemoteUrl = computed(() => {
-  if (mcpRemoteUrl.value.trim()) return mcpRemoteUrl.value.trim()
-  return mcpMode.value === 'oauth' ? defaultOauthUrl.value : defaultRemoteUrl.value
-})
+/** 用户没手改过就跟着「用当前地址」走，改过就尊重用户。 */
+const effectiveRemoteUrl = computed(() => mcpRemoteUrl.value.trim() || defaultRemoteUrl.value)
 
 function maskKey(value: string) {
   const key = (value || '').trim()
@@ -902,23 +785,6 @@ onMounted(() => {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
-/* 就绪态的提示：同一套 gfield-note 版式，换成成功色。
- * 与未启用那条**成对出现**，用户能一眼分辨「已配好」和「还没配」。 */
-.gfield-note.ok {
-  background: var(--ok-soft);
-  border-color: color-mix(in oklab, var(--ok) 40%, var(--line));
-}
-/* OAuth 模式没有输入框只有说明，用普通段落承接；不套卡片（面板里已是卡片）。 */
-.oauth-facts {
-  margin: 0;
-  color: var(--ink-2);
-  font-size: var(--fs-sm);
-  line-height: 1.75;
-  max-width: 72ch;
-}
-.oauth-facts b { font-weight: 700; }
-.oauth-facts code { font-family: var(--font-mono); }
-.oauth-verify { margin-top: var(--sp-4); }
 .prompt-code { max-height: 360px; border-color: var(--accent); }
 @media (max-width: 820px) {
   .tool { grid-template-columns: 1fr; gap: 4px; }

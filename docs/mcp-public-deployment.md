@@ -13,21 +13,19 @@
 
 ## 0. 先读这一段：能力边界（决定你能走哪条路）
 
-平台的远程 MCP 端点支持**两种**鉴权方式，同一个 URL、同一个端口：
+**本平台的远程 MCP 端点只支持一种鉴权方式：API Key**（`Authorization: Bearer sk-...`）。
+能自己填请求头的客户端（Claude Code / Codex / Cursor）直接可用。
 
-1. **API Key**（`Authorization: Bearer sk-...`）——给能自己填请求头的客户端；
-2. **OAuth 2.1**（标准授权码 + PKCE）——给只能填 Server URL 的客户端。
-
-第二种是为了 Gemini 那类「表单里没有请求头格子」的客户端而做的：服务端内置了完整的
-授权服务器（`/authorize`、`/token`、`/register`、`/revoke`、`/.well-known/*`），
-客户端发现元数据后自助注册、走授权、拿 access_token，再用它访问 `/mcp`。
+只能填 Server URL 的客户端（Gemini 的 Cloud MCP）需要一个**外挂的 OAuth 转接头**：
+单独跑一个进程（`mcp-oauth-gateway/`），对外演标准 OAuth 2.1 授权服务器，对内用一把
+普通 `sk-` Key 访问本平台的 `/mcp`。平台源码不参与、也不需要。
 
 | 客户端 | 能不能填自定义请求头 | 接法 |
 |---|---|---|
-| Claude Code（CLI） | 能（`--header`） | API Key |
-| Codex（`config.toml`） | 能（`http_headers`） | API Key |
-| Cursor / 其他支持 `headers` 的客户端 | 能 | API Key |
-| **Gemini「设置自定义的关联应用」→ Cloud MCP** | **不能**，只给 Server URL + OAuth 客户端 ID/密钥 | **OAuth**，见 0.1 |
+| Claude Code（CLI） | 能（`--header`） | ✅ 能 |
+| Codex（`config.toml`） | 能（`http_headers`） | ✅ 能 |
+| Cursor / 其他支持 `headers` 的客户端 | 能 | ✅ 能 |
+| **Gemini「设置自定义的关联应用」→ Cloud MCP** | **不能**，只给 Server URL + 可选 OAuth 客户端 ID/密钥 | 需前置 OAuth 转接头，见 0.1 |
 
 > 两条通道共用一套权限：OAuth 令牌背后指定一把现成的 API Key，限流窗口、审计日志、
 > scope 判断、远程写开关全部原样复用。禁用那把 Key，令牌立即失效——这是唯一需要记住的撤销方式。
@@ -37,24 +35,27 @@
 Gemini 的 Cloud MCP 表单里只有两个字段：**Server URL**，以及「高级设置」里的
 **OAuth 客户端 ID / 客户端密钥**。它**没有**让你填 `Authorization` 头的地方。
 
-**好消息：那两个 OAuth 格子可以留空。** 本服务的 `/register` 开了动态客户端注册，
-Gemini 会自己去注册一个 `client_id` 与 secret。你只需要：
+**本平台只认 API Key。** Gemini 那种表单要靠一个 OAuth 转接头：仓库里已有现成的
+`mcp-oauth-gateway/`（`xsai-workbench` 根目录下），单独跑一个进程，对外演标准 OAuth 2.1
+授权服务器，对内拿**一把普通 `sk-` Key** 转发到本平台的 `/mcp`。
 
-1. 把 **Server URL** 填成 `https://mcp.example.com/mcp`（按第 2/3 节把公网 HTTPS 打通之后）；
-2. 点连接，Gemini 会打开一个**授权页**（本服务自己渲染的，不依赖前端产物）；
-3. 在授权页上：**用管理员密码登录一次** → 确认应用名 → 选一把 API Key → 点「同意并授权」；
-4. 页面自动跳回 Gemini，连接完成。
+为什么不内置：OAuth 是「Gemini 这种客户端的接入形状」，不是平台能力。做进本体意味着
+所有部署（包括不接 Gemini 的）都背一张迁移和四张表；做成独立进程则删掉即回滚，
+平台保持单一身份路径。它能做的严格等于那把 Key 能做的，不放大权限。
 
-授权页上写的权限就是那把 Key 的真实权限。想看/撤回授权，去「AI 接入」页禁用对应 Key。
+部署见 `mcp-oauth-gateway/deploy/README.md`。要点只有三条：
 
-> **为什么需要你手动点一下同意。** 动态注册是公开接口，`client_id` 不是秘密；
-> 如果拿到 client_id 就能换令牌，OAuth 只是个更麻烦的匿名访问。所以 `/authorize`
-> 不直接发码，而是把你导到同意页——**必须由人确认一次**。这也意味着：
-> 令牌换出来之前，任何自动化脚本都拿不到访问权。
+1. 网关的 `GATEWAY_PUBLIC_BASE` 必须等于 Gemini 实际访问的那个公网地址（逐字符一致）；
+2. `GATEWAY_UPSTREAM_KEY` 填在「AI 接入」页建的那把 Key（scope 就是整条链的权限上限）；
+3. Gemini 里的两个 OAuth 格子**留空**——网关支持动态注册，它会自己去注册。
+
+> 反代注意：OAuth 需要 `/.well-known/*`、`/register`、`/authorize`、`/token` 与
+> `/mcp` **在同一个源下都可达**。若沿用只转发 `/mcp` 的规则，客户端会拿不到元数据，
+> 表现为「连接失败」——而错误信息完全指不到反代配置。
 
 > **不要用「反代塞固定 Key」那条路。** 让 nginx 给所有请求统一加
 > `Authorization: Bearer <平台Key>`，等于把一把凭证公开给任何知道 URL 的人。
-> 现在已经不需要它了。
+> Gemini 请走上文的外挂网关，它是真正做鉴权的。
 
 ---
 

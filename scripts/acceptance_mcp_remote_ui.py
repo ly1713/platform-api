@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""AI 接入页接入方式验收：真登录、真点击、真断言。
+"""AI 接入页「远程 URL」接入方式验收：真登录、真点击、真断言。
 
-守这几件事：
-1. 三种模式都能切，切换后生成的配置**互斥**（远程模式不出现 uv / 源码目录）；
+守四件事：
+1. 两种模式都能切，切换后生成的配置**互斥**（远程模式不出现 uv / 源码目录）；
 2. 服务端开关关着时页面明确告警，而不是生成一个假 URL；
 3. 端点地址随「平台地址」变化，路径取自后端 manifest 而不是前端写死；
-4. **OAuth 模式（Gemini 那种）不要求填 Key、不给请求头配置**——它的表单里
-   没有那一格，给了就是让用户去撞墙；未启用时要单独告警（是两个独立开关）；
-5. 全程无 console / page / API 5xx 错误。
+4. 全程无 console / page / API 5xx 错误。
 
 用法：
     PLATFORM_BASE=http://127.0.0.1:9331 PLATFORM_PASSWORD=test1234 \
@@ -82,7 +80,7 @@ async def main() -> int:
         await page.wait_for_timeout(600)
 
         seg = page.locator(".ui-seg button")
-        check("三种接入方式都渲染", await seg.count() == 3, f"count={await seg.count()}")
+        check("两种接入方式都渲染", await seg.count() == 2, f"count={await seg.count()}")
 
         # --- 本机进程模式 ---
         await page.click(".ui-seg button:has-text('本机进程')")
@@ -127,75 +125,6 @@ async def main() -> int:
             after == "http://10.0.0.23:9100/mcp",
             f"before={before} after={after}",
         )
-
-        # --- OAuth 模式（Gemini / 云端客户端）---
-        await page.click(".ui-seg button:has-text('Gemini')")
-        await page.wait_for_timeout(300)
-        oauth_panel = await page.locator(".ui-panel:has-text('在 Gemini 里怎么填')").inner_text()
-        check("OAuth 模式给出 Server URL 指引", "Server URL" in oauth_panel, oauth_panel[:200])
-        check(
-            "OAuth 模式说明两个 OAuth 格子留空",
-            "留空" in oauth_panel,
-            "",
-        )
-        # 这是本模式存在的理由：Gemini 表单里没有请求头格子。
-        check(
-            "OAuth 模式不出现请求头配置",
-            "Authorization" not in oauth_panel and "http_headers" not in oauth_panel,
-            oauth_panel[-300:],
-        )
-        # 先把后端 manifest 里 OAuth 的真实状态取下来，后面的断言全部以它为准
-        # （页面显示什么、默认填什么，都必须能对上服务端配置）。
-        oauth_state = await page.evaluate(
-            "async () => { const r = await fetch('/api/agent/manifest',"
-            " {headers: {Authorization: 'Bearer ' + localStorage.getItem('token')}});"
-            " const d = await r.json(); const o = (d.remote && d.remote.oauth) || {}; return {"
-            "   remote: !!(d.remote && d.remote.enabled === true),"
-            "   oauth: !!(o.enabled === true),"
-            "   issuer: String(o.issuer || '') }; }"
-        )
-
-        # Server URL 默认值必须取后端配的对外地址，而不是浏览器当前地址。
-        # 管理员通常在内网打开本页（127.0.0.1 / 局域网 IP），而 Gemini 要求公网
-        # https；把内网地址当默认值，用户复制过去只会在 Gemini 里得到「连接失败」。
-        server_url = await page.locator(
-            ".gfield:has-text('Server URL') input"
-        ).first.input_value()
-        issuer = oauth_state["issuer"]
-        check(
-            "OAuth 模式默认用后端对外地址而非页面地址",
-            bool(issuer) and server_url.startswith(issuer),
-            f"Server URL={server_url} issuer={issuer}（默认值应来自 PLATFORM_MCP_OAUTH_PUBLIC_BASE）",
-        )
-        # 断言「没有 Key 输入框」，不是「页面上没出现 API Key 这几个字」：
-        # 「授权方式」那段说明里本来就要提「选一把 API Key」，按文本断言会误红。
-        check(
-            "OAuth 模式不再要求填 Key",
-            await page.locator("input[type=password]").count() == 0,
-            f"password inputs={await page.locator('input[type=password]').count()}",
-        )
-        # Agent 提示词面板在 OAuth 模式下隐藏：这条路没有可交给 Agent 的配置。
-        check(
-            "OAuth 模式不显示一键提示词面板",
-            await page.locator(".prompt-code").count() == 0,
-            "",
-        )
-
-        # 告警同样必须反映后端**真实**状态，且 OAuth 与端点开关是两件事。
-        ready = await page.locator("text=OAuth 已就绪").count()
-        blocked = await page.locator("text=OAuth 未启用").count()
-        check(
-            "OAuth 告警与后端真实状态一致",
-            (ready > 0) == oauth_state["oauth"] and (blocked > 0) == (
-                oauth_state["remote"] and not oauth_state["oauth"]
-            ),
-            f"后端={json.dumps(oauth_state)} 就绪={ready} 未启用={blocked}",
-        )
-        await page.screenshot(path=str(out / "03b-oauth.png"), full_page=True)
-
-        # 回到远程模式，后续断言依赖它
-        await page.click(".ui-seg button:has-text('远程 URL')")
-        await page.wait_for_timeout(300)
 
         # 告警必须反映服务端**真实**状态：开了就不该有，关了就必须有。
         # 写成固定「不该出现」只能在一个实例上成立，换个实例就成了假断言。

@@ -55,13 +55,10 @@ def _base() -> str:
     地址会又转回上面的错误。远程模式下问自己，用回环地址最稳。
     """
     try:
-        from app.core.mcp_remote import current_api_key, current_identity, current_self_port
+        from app.core.mcp_remote import current_api_key, current_self_port
     except ImportError:  # 单独跑 stdio 时没有 app 包，正常
         return _BASE
-    # OAuth 通道下 ``current_api_key()`` 是空串（令牌不是 Key），但请求**确实**
-    # 是远程的，同样必须打自己。只看 Key 是否为 None 会漏掉这一支，退回
-    # ``PLATFORM_API_BASE`` 之后工具请求就跑去了别的实例。
-    if current_api_key() is None and current_identity() is None:
+    if current_api_key() is None:
         return _BASE
     # 端口取自中间件从 Host 头读到的实际值；拿不到就退回配置默认，但那种情况
     # 已经不该出现（能走到这里说明请求正打在远程端点上）。
@@ -84,54 +81,19 @@ def _effective_key() -> str:
     以同一个身份落审计日志，等于把「谁调了什么」抹平。请求里的 Key 才是真身份。
     """
     try:
-        from app.core.mcp_remote import current_api_key, in_remote_request
+        from app.core.mcp_remote import current_api_key
     except ImportError:  # 单独跑 stdio 时没有 app 包，正常
         return _KEY
-    key = current_api_key()
-    if key is not None:
-        # 远程请求内**绝不**回落到进程级环境变量：那会让所有远程调用者共用同一个
-        # 身份（OAuth 通道更该是空串，因为令牌不是 Key）。空串也必须原样返回，
-        # 它和 None 的区别就是「OAuth 请求」与「stdio 没配 Key」。
-        return key
-    if in_remote_request():
-        return ""
-    return _KEY
+    return current_api_key() or _KEY
 
 
 def _client() -> httpx.Client:
     key = _effective_key()
     if not key:
-        # OAuth 通道下这是**正常状态**：身份由 current_identity() 承载，转发时
-        # 由服务端在进程内认出，不需要 Key 明文。只有「既没有 Key 也没有身份」
-        # 才是真错误（stdio 没配环境变量）。
-        try:
-            from app.core.mcp_remote import current_identity
-        except ImportError:
-            current_identity = lambda: None  # noqa: E731 - 单独跑 stdio 的兜底
-        if current_identity() is None:
-            raise RuntimeError("未配置 PLATFORM_API_KEY，请在前端「AI 接入」页创建 API Key")
-    headers = {"Authorization": f"Bearer {key}"} if key else {}
-
-    # OAuth 通道：Key 明文刻意是空串（令牌不是 Key），所以身份只能另走一条路。
-    #
-    # 为什么不能只靠 ContextVar：转发 ``/api/skills/*`` 是一次**真的 HTTP 请求**
-    # （httpx → 本进程回环端口），后端在另一次 ASGI 调用里看不到调用方的
-    # ContextVar。实测症状极具迷惑性——OAuth 握手成功、``/mcp`` 放行，但每个
-    # 工具调用都返回「401 缺少 API Key」，看起来像令牌没生效。
-    # 所以这里带一个**本进程签名**的身份头，服务端验签后认人。
-    if not key:
-        try:
-            from app.core.mcp_remote import IDENTITY_HEADER, current_identity, sign_identity
-        except ImportError:  # 单独跑 stdio 时没有 app 包
-            pass
-        else:
-            identity = current_identity()
-            if identity is not None:
-                headers[IDENTITY_HEADER] = sign_identity(*identity)
-
+        raise RuntimeError("未配置 PLATFORM_API_KEY，请在前端「AI 接入」页创建 API Key")
     return httpx.Client(
         base_url=_base(),
-        headers=headers,
+        headers={"Authorization": f"Bearer {key}"},
         timeout=float(os.environ.get("PLATFORM_API_TIMEOUT", "60")),
     )
 

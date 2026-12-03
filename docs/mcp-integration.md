@@ -229,14 +229,13 @@ MCP 协议要求服务端校验 `Host` 头（防 DNS rebinding 攻击），而�
 需要 HTTPS 域名 + 反向代理或内网穿透。这属于「暴露到公网」的部署动作，
 步骤与风险单独写在 [`mcp-public-deployment.md`](mcp-public-deployment.md) 里，照着那份做。
 
-端点同时支持两种鉴权，同一个 URL：
+端点的鉴权方式只有一种：**API Key**（`Authorization: Bearer sk-...`）。能填自定义
+请求头的客户端（Claude Code / Codex / Cursor）直接可用。
 
-- **API Key**（`Authorization: Bearer sk-...`）——能填自定义请求头的客户端；
-- **OAuth 2.1**（授权码 + PKCE）——只能填 Server URL 的客户端，Gemini Cloud MCP
-  就是这种。服务端内置授权服务器，开 `PLATFORM_MCP_OAUTH_ENABLED=true` 后生效。
-
-两条通道共用同一套权限：OAuth 令牌背后绑定一把现成的 API Key，限流、审计、scope、
-远程写开关全部复用。禁用那把 Key，令牌立即失效。
+Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在外面前置一个
+**OAuth 转接头**：`mcp-oauth-gateway/`（`xsai-workbench` 根目录下）单独跑一个进程，
+对外演标准 OAuth 2.1 授权服务器，对内拿一把普通 `sk-` Key 访问本平台的 `/mcp`。
+**本平台源码不参与**，它能做的严格等于那把 Key 能做的。部署见该目录的 `deploy/README.md`。
 
 ---
 

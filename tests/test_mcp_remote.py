@@ -234,15 +234,12 @@ def test_remote_write_blocked_by_default(monkeypatch):
     import mcp_server.server as srv
 
     monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", False)
+    # 「是不是远程请求」由「请求里有没有 Key」表示：stdio 场景下它始终是 None。
     token = mcp_remote._REQUEST_API_KEY.set("sk-someone-elses-key")
-    # 「是不是远程请求」现在由独立的 ContextVar 表示，不再从「有没有 Key」推断：
-    # OAuth 通道下 Key 明文刻意留空，若还按 Key 判断，远程写开关会被静默绕过。
-    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
     try:
         with pytest.raises(srv.BackendError) as exc:
             srv._post("/api/skills/accounts/qr-login", None)
     finally:
-        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
         mcp_remote._REQUEST_API_KEY.reset(token)
     assert exc.value.status == 403
     # 报错要说清是哪个开关，否则用户照着「权限不足」永远找不着
@@ -255,11 +252,9 @@ def test_remote_write_allowed_when_enabled(monkeypatch):
 
     monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", True)
     token = mcp_remote._REQUEST_API_KEY.set("sk-key")
-    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
     try:
         assert mcp_remote.operate_blocked_reason() is None
     finally:
-        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
         mcp_remote._REQUEST_API_KEY.reset(token)
 
 
@@ -315,8 +310,8 @@ def test_remote_breakdown_write_reaches_backend(monkeypatch, tool, path):
 
     monkeypatch.setattr(srv, "_client", lambda: _Ctx())
 
-    token = mcp_remote._REQUEST_API_KEY.set("")  # OAuth 通道：Key 明文是空串
-    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
+    # 模拟「远程请求」：有 Key（stdio 场景下恒为 None）。
+    token = mcp_remote._REQUEST_API_KEY.set("sk-remote-caller")
     try:
         if tool == "claim_breakdown":
             srv.claim_breakdown(7)
@@ -327,7 +322,6 @@ def test_remote_breakdown_write_reaches_backend(monkeypatch, tool, path):
         else:
             srv.release_breakdown(7, "lease-abc")
     finally:
-        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
         mcp_remote._REQUEST_API_KEY.reset(token)
 
     assert sent, f"{tool} 在远程通道下被拦住了，请求根本没发出去"
@@ -346,8 +340,7 @@ def test_remote_account_write_still_blocked(monkeypatch):
     called: list[str] = []
     monkeypatch.setattr(srv, "_client", lambda: called.append("should-not-happen"))
 
-    token = mcp_remote._REQUEST_API_KEY.set("")
-    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
+    token = mcp_remote._REQUEST_API_KEY.set("sk-remote-caller")
     try:
         # 工具已经被 ``@tool()`` 包过，业务错误会翻成 SDK 的 ToolError（只有它能
         # 原样送到 agent 眼前）。这里只断言「说的是那个开关」+「请求没发出去」。
@@ -356,7 +349,6 @@ def test_remote_account_write_still_blocked(monkeypatch):
                 call()
             assert "PLATFORM_MCP_REMOTE_ALLOW_OPERATE" in str(exc.value)
     finally:
-        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
         mcp_remote._REQUEST_API_KEY.reset(token)
 
     assert not called, "账号类写操作在远程通道下不该发到后端"
