@@ -37,14 +37,38 @@ def test_allowed_hosts_defaults_to_loopback_only():
     assert "*" not in hosts, "默认放行全部等于关掉 DNS rebinding 防护"
 
 
-def test_allowed_hosts_adds_port_suffix():
-    # 用户写裸 IP 时补 `:*`：SDK 是精确匹配，实际 Host 带 `:9100` 会被拒，
-    # 而那是最难查的「配置看着对但一直 421」。
-    assert mcp_remote.build_allowed_hosts("192.168.2.4") == ["192.168.2.4:*"]
+def test_allowed_hosts_without_port_accepts_bare_and_port_host():
+    """裸主机名必须同时放行「不带端口的 Host」——HTTPS 走 443 时就是这种。
+
+    这条是踩出来的：只给裸名补 ``:*`` 时，``Host: mcp.xsai5.xyz`` 被 SDK 判无效，
+    反代后面稳定 421，而配置看着完全正确。反方向也不能只顾着修它：``:9100``
+    直连还得能用，所以两条都要留。
+    """
+    from mcp.server.transport_security import (
+        TransportSecurityMiddleware,
+        TransportSecuritySettings,
+    )
+
+    for configured, accepted, rejected in [
+        ("mcp.xsai5.xyz", ["mcp.xsai5.xyz", "mcp.xsai5.xyz:443", "mcp.xsai5.xyz:9100"], ["mcp.evil.com"]),
+        ("192.168.2.4", ["192.168.2.4", "192.168.2.4:9100"], ["192.168.2.40:9100"]),
+    ]:
+        mw = TransportSecurityMiddleware(
+            TransportSecuritySettings(allowed_hosts=mcp_remote.build_allowed_hosts(configured))
+        )
+        for host in accepted:
+            assert mw._validate_host(host) is True, f"{configured} 应放行 {host}"
+        for host in rejected:
+            assert mw._validate_host(host) is False, f"{configured} 不该放行 {host}"
+
+    # 写了端口的只放行那一个端口，不做通配
     assert mcp_remote.build_allowed_hosts("nas.local:9100") == ["nas.local:9100"]
     assert mcp_remote.build_allowed_hosts("*") == ["*"]
     # 逗号/分号混用都要能拆
-    assert mcp_remote.build_allowed_hosts("a, b; c:9") == ["a:*", "b:*", "c:9"]
+    assert mcp_remote.build_allowed_hosts("a, b; c:9") == ["a", "a:*", "b", "b:*", "c:9"]
+    # IPv6 按方括号判端口：`[::1]` 是没有端口的
+    assert mcp_remote.build_allowed_hosts("[::1]") == ["[::1]", "[::1]:*"]
+    assert mcp_remote.build_allowed_hosts("[::1]:9100") == ["[::1]:9100"]
 
 
 def test_disabled_does_not_mount(monkeypatch):

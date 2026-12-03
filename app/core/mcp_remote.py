@@ -243,11 +243,27 @@ def build_allowed_hosts(configured: str) -> list[str]:
         item = part.strip()
         if not item:
             continue
-        # 没写端口的补 `:*`：用户写 `192.168.2.4` 时意图显然是「这台机器的任意
-        # 端口」，而 SDK 是精确匹配，实际 Host 带 `:9100` 会被拒——那正是最难
-        # 查的「配置看着对但一直 400」。
-        hosts.append(item if (":" in item or item == "*") else f"{item}:*")
-    return hosts or ["127.0.0.1:*", "localhost:*"]
+        hosts.extend(_expand_host(item))
+    return hosts or ["127.0.0.1:*", "localhost:*", "127.0.0.1", "localhost"]
+
+
+def _expand_host(item: str) -> list[str]:
+    """一条用户写的 host → SDK 需要的那几条精确/端口通配项。
+
+    没写端口的要展开成**两条**：``host`` 本身和 ``host:*``。
+
+    只补 ``host:*`` 是错的，而且错得很隐蔽：HTTPS 走 443 时客户端发的 Host 头是
+    ``mcp.example.com``（默认端口不写进 Host），SDK 只认精确匹配，于是配置
+    「看着完全对，却一直 421 Invalid Host header」。实测：
+    ``PLATFORM_MCP_ALLOWED_HOSTS=mcp.xsai5.xyz`` 时 ``_validate_host('mcp.xsai5.xyz')
+    is False``，只有带端口的才通过。反过来只放裸名又会挡掉 ``:9100`` 的直连。
+
+    IPv6 要按方括号判端口，不能看有没有冒号：``[::1]`` 里全是冒号但没有端口。
+    """
+    if item == "*":
+        return ["*"]
+    has_port = item.rsplit("]", 1)[-1].count(":") > 0 if item.startswith("[") else ":" in item
+    return [item] if has_port else [item, f"{item}:*"]
 
 
 _BUILT: dict[str, object] = {}
