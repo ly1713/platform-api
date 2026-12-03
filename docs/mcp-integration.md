@@ -206,6 +206,18 @@ MCP 协议要求服务端校验 `Host` 头（防 DNS rebinding 攻击），而�
 
 在局域网内自己用，把它设成 `true` 即可。
 
+**例外（不需要开这个开关，默认就能用）**：爆款拆解这条协议本体，以及导出文档。
+它们是「外部 agent 替你干活」，不碰账号登录态、也不建采集任务：
+
+| 工具 | 为什么放行 |
+|------|-----------|
+| `claim_breakdown` / `submit_breakdown_report` / `release_breakdown` | breakdown scope 的协议本体，由该 scope 单独控权 |
+| `export_assets` | 纯读取，只是借 POST 传 id 列表，不改任何状态 |
+
+这条例外的理由是实际部署：Docker/NAS 用户**只有远程这一条通道**，按 HTTP 动词
+一刀切会让「远程 + 外部拆解」对他们整体失效。新增工具默认仍然被拦，要放行必须
+在代码里显式写出理由（`_post(..., remote_ok="...")`），逼下一个人先想清楚爆炸半径。
+
 **3. 用哪把 Key 决定能做什么。**
 
 远程通道不另立一套权限：调 `read` Key 就只能查询，调 `operate` Key 才可能写。
@@ -214,9 +226,17 @@ MCP 协议要求服务端校验 `Host` 头（防 DNS rebinding 攻击），而�
 
 ### 想从公网访问？（Gemini / 云端 Agent 那种）
 
-需要 HTTPS 域名 + 反向代理或内网穿透。这属于「暴露到公网」的部署动作，步骤、
-风险、以及当前**不支持 OAuth 客户端**这一限制，单独写在
-[`mcp-public-deployment.md`](mcp-public-deployment.md) 里，照着那份做。
+需要 HTTPS 域名 + 反向代理或内网穿透。这属于「暴露到公网」的部署动作，
+步骤与风险单独写在 [`mcp-public-deployment.md`](mcp-public-deployment.md) 里，照着那份做。
+
+端点同时支持两种鉴权，同一个 URL：
+
+- **API Key**（`Authorization: Bearer sk-...`）——能填自定义请求头的客户端；
+- **OAuth 2.1**（授权码 + PKCE）——只能填 Server URL 的客户端，Gemini Cloud MCP
+  就是这种。服务端内置授权服务器，开 `PLATFORM_MCP_OAUTH_ENABLED=true` 后生效。
+
+两条通道共用同一套权限：OAuth 令牌背后绑定一把现成的 API Key，限流、审计、scope、
+远程写开关全部复用。禁用那把 Key，令牌立即失效。
 
 ---
 
@@ -278,7 +298,7 @@ MCP 协议要求服务端校验 `Host` 头（防 DNS rebinding 攻击），而�
 | `get_keyword_analytics` | read | 查看关键词采集任务产出排行 |
 | `get_content_trend` | read | 查看单条内容的历史互动指标趋势 |
 | `get_creator_report` | read | 获取单个对标博主的内容策略深度报告 |
-| `export_assets` | read | 导出素材转录+分析（md/json） |
+| `export_assets` | read | 导出文档：`md`（转录+摘要）/ `json` / **`breakdown`**（互动数据+拆解结论+评论依据，做完拆解后要「落成文档」用这个） |
 | `import_article` | operate | 导入单篇公众号文章 |
 | `list_jobs` | read | 查看处理队列任务列表 |
 | `get_job` | read | 查看单条队列任务进度、错误与执行日志 |

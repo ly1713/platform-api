@@ -1,0 +1,79 @@
+{
+  "asset_id": 1,
+  "status": "done",
+  "score": 91.0,
+  "verdict": "反常识开场 + 三段可抄话术，把抽象议题变成可执行清单，评论区直接求模板",
+  "sections": {
+    "hook": {
+      "hook_type": "反常识否定",
+      "why": "开场用「干得最多反而最不敢提」制造身份认同"
+    },
+    "structure": [
+      {
+        "segment": "0-4s",
+        "role": "钩子",
+        "summary": "反常识提问建立共鸣"
+      },
+      {
+        "segment": "4-17s",
+        "role": "干货一",
+        "summary": "量化成果，把苦劳换成数字"
+      },
+      {
+        "segment": "17-30s",
+        "role": "干货二",
+        "summary": "算共赢账，讲收入增量"
+      },
+      {
+        "segment": "30-42s",
+        "role": "干货三+CTA",
+        "summary": "给台阶并约定复查点"
+      }
+    ],
+    "pacing": null,
+    "script": null,
+    "psych_triggers": null,
+    "cta": null,
+    "blueprint": null,
+    "replication_tips": null,
+    "hook_matches": [
+      {
+        "criterion": "hook",
+        "evidence": "开场即反常识提问"
+      }
+    ]
+  },
+  "comment_insights": {
+    "top_themes": [
+      "求可抄模板",
+      "验证有效",
+      "质疑公司不看数据"
+    ],
+    "questions": [
+      "有没有现成的话术模板"
+    ]
+  },
+  "data_context": {
+    "play": 1284000,
+    "like": 96400,
+    "comment": 8120,
+    "favorite": 21300,
+    "share": 15700,
+    "median_play": 1284000.0,
+    "median_like": 96400.0,
+    "play_vs_median": 1.0,
+    "like_vs_median": 1.0,
+    "engagement_rate": 0.11021806853582554,
+    "percentile": 0.5
+  },
+  "understanding_available": true,
+  "model": "gemini-2.5-pro",
+  "prompt_version": "",
+  "usage": {},
+  "error": "",
+  "created_at": "2026-12-03T15:52:59.968126",
+  "produced_by": "external:gemini-acceptance",
+  "contract_version": "ext-v1",
+  "claim": null,
+  "pipeline": null
+}

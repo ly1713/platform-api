@@ -235,10 +235,14 @@ def test_remote_write_blocked_by_default(monkeypatch):
 
     monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", False)
     token = mcp_remote._REQUEST_API_KEY.set("sk-someone-elses-key")
+    # 「是不是远程请求」现在由独立的 ContextVar 表示，不再从「有没有 Key」推断：
+    # OAuth 通道下 Key 明文刻意留空，若还按 Key 判断，远程写开关会被静默绕过。
+    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
     try:
         with pytest.raises(srv.BackendError) as exc:
             srv._post("/api/skills/accounts/qr-login", None)
     finally:
+        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
         mcp_remote._REQUEST_API_KEY.reset(token)
     assert exc.value.status == 403
     # 报错要说清是哪个开关，否则用户照着「权限不足」永远找不着
@@ -251,9 +255,11 @@ def test_remote_write_allowed_when_enabled(monkeypatch):
 
     monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", True)
     token = mcp_remote._REQUEST_API_KEY.set("sk-key")
+    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
     try:
         assert mcp_remote.operate_blocked_reason() is None
     finally:
+        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
         mcp_remote._REQUEST_API_KEY.reset(token)
 
 
@@ -261,6 +267,99 @@ def test_stdio_write_never_blocked(monkeypatch):
     """stdio（本机小进程）不受远程开关限制，否则本机用法直接残废。"""
     monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", False)
     assert mcp_remote.operate_blocked_reason() is None
+
+
+@pytest.mark.parametrize(
+    "tool,path",
+    [
+        ("claim_breakdown", "/claim"),
+        ("submit_breakdown_report", "/report"),
+        ("release_breakdown", "/release"),
+        ("export_assets", "/api/skills/assets/export"),
+    ],
+)
+def test_remote_breakdown_write_reaches_backend(monkeypatch, tool, path):
+    """认领/回传/放弃在**远程**通道下必须真的发出去。
+
+    这一条是本轮的核心：远程 + 外置拆解是设计好的组合，而被测代码按「是不是
+    _post」一刀切拦写，把这组全挡在了发请求之前——报错还是那句「让管理员打开
+    PLATFORM_MCP_REMOTE_ALLOW_OPERATE」，指向完全无关的开关。
+
+    判据取「有没有真的走到 httpx」，而不是「异常类型对不对」：拦在 _post 里和
+    拦在工具里，异常类型可能一样，只有请求有没有发出能区分。
+    """
+    import mcp_server.server as srv
+
+    monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", False)
+    sent: list[tuple[str, dict | None, dict | None]] = []
+
+    class _Resp:
+        status_code = 200
+        is_success = True
+        text = "{}"
+
+        @staticmethod
+        def json():
+            return {"ok": True}
+
+    class _Ctx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, json=None, params=None):
+            sent.append((url, json, params))
+            return _Resp()
+
+    monkeypatch.setattr(srv, "_client", lambda: _Ctx())
+
+    token = mcp_remote._REQUEST_API_KEY.set("")  # OAuth 通道：Key 明文是空串
+    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
+    try:
+        if tool == "claim_breakdown":
+            srv.claim_breakdown(7)
+        elif tool == "submit_breakdown_report":
+            srv.submit_breakdown_report(7, "lease-abc", {"verdict": "x", "score": 1})
+        elif tool == "export_assets":
+            srv.export_assets([7], "md")
+        else:
+            srv.release_breakdown(7, "lease-abc")
+    finally:
+        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
+        mcp_remote._REQUEST_API_KEY.reset(token)
+
+    assert sent, f"{tool} 在远程通道下被拦住了，请求根本没发出去"
+    assert sent[0][0].endswith(path), sent[0][0]
+
+
+def test_remote_account_write_still_blocked(monkeypatch):
+    """放宽拆解不能顺手放宽账号类写：扫码登录/改 Cookie 仍必须拦。
+
+    这是上一条的对照组。没有它，将来有人为了让某个工具「能用」而把
+    ``remote_ok`` 加错地方，测试也照样绿。
+    """
+    import mcp_server.server as srv
+
+    monkeypatch.setattr("app.config.settings.mcp_remote_allow_operate", False)
+    called: list[str] = []
+    monkeypatch.setattr(srv, "_client", lambda: called.append("should-not-happen"))
+
+    token = mcp_remote._REQUEST_API_KEY.set("")
+    remote_token = mcp_remote._IN_REMOTE_REQUEST.set(True)
+    try:
+        # 工具已经被 ``@tool()`` 包过，业务错误会翻成 SDK 的 ToolError（只有它能
+        # 原样送到 agent 眼前）。这里只断言「说的是那个开关」+「请求没发出去」。
+        for call in (lambda: srv.start_qr_login("douyin"), lambda: srv.update_cookie("douyin", "x=1")):
+            with pytest.raises(Exception) as exc:
+                call()
+            assert "PLATFORM_MCP_REMOTE_ALLOW_OPERATE" in str(exc.value)
+    finally:
+        mcp_remote._IN_REMOTE_REQUEST.reset(remote_token)
+        mcp_remote._REQUEST_API_KEY.reset(token)
+
+    assert not called, "账号类写操作在远程通道下不该发到后端"
 
 
 def test_scope_port_parses_host_header():

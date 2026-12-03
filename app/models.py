@@ -1008,3 +1008,132 @@ class FetchCache(Base):
     value: Mapped[dict] = mapped_column(JSON, default=dict)
     expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ============================================================
+# 远程 MCP 的 OAuth 授权服务器
+# ============================================================
+# 为什么需要这一整套：``/mcp`` 原本只认 ``sk-`` 开头的 API Key，但 Gemini 的
+# 「Cloud MCP」表单只有 Server URL + OAuth Client ID/Secret 三格，**没有自定义
+# 请求头的位置**。填不进 ``Authorization: Bearer sk-...``，就等于那类客户端永远
+# 连不上。要让它连上，服务端必须真的实现 OAuth 2.1 授权码流程。
+#
+# 四项约定（和 API Key 体系保持一致的安全姿态）：
+# 1. **令牌与密钥只存哈希**。access_token / refresh_token / authorization_code
+#    全部 sha256 落库，明文只在签发那一刻返回。拿到数据库也伪造不出令牌。
+# 2. **令牌最终映射到一把 ApiKey**。OAuth 不另立一套权限模型：它只是「另一种
+#    拿到那把 Key 的方式」，落到同一个 ``api_key.id`` 上，于是限流、审计、
+#    scope 判断、远程写开关全部原样复用，不存在第二条权限路径。
+# 3. **授权码一次性**。换取令牌时立刻置 ``used_at``，重放直接拒。
+# 4. **刷新令牌轮换**。每次刷新作废旧的那条，缩小泄漏窗口。
+
+
+class OAuthClient(Base):
+    """动态注册（RFC 7591）来的 OAuth 客户端。
+
+    MCP 客户端（含 Gemini）都会先打 ``/register`` 自助注册，所以这张表由服务端
+    写入，不需要管理员预先录入。``redirect_uris`` 存 JSON 数组，授权时按
+    RFC 6749 §3.1.2.3 做**精确匹配**——这是防开放重定向的唯一一道闸。
+    """
+
+    __tablename__ = "oauth_client"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # 公开客户端（token_endpoint_auth_method=none）没有 secret。
+    #
+    # 这里**存的是加密值而不是哈希**，与 api_key / oauth_token 的做法不同，原因是
+    # 一条硬约束：MCP SDK 的 ``ClientAuthenticator`` 在 /token 上要拿服务端保存的
+    # secret 与请求里的做 ``hmac.compare_digest``。只有哈希就没法比，SDK 会判
+    # 「注册了 secret 却没有 secret」并拒绝每一次换取令牌。
+    #
+    # 加密用的是与平台凭证同一把 AES-256-GCM 密钥（``crypto``），密钥在环境变量或
+    # 独立文件里，不随库走。代价是「拿到库 + 拿到密钥」可还原客户端 secret；收益是
+    # 标准 OAuth 客户端能正常工作。授权码与令牌没有这条约束，仍然是纯哈希。
+    client_secret_enc: Mapped[str] = mapped_column(String(512), default="")
+    client_name: Mapped[str] = mapped_column(String(120), default="")
+    redirect_uris: Mapped[list] = mapped_column(JSON, default=list)
+    grant_types: Mapped[list] = mapped_column(JSON, default=list)
+    # scope 是**这个客户端最多能申请到的**，不是「已授权」。真正的授权在
+    # /authorize 时由管理员在同意页上确认，结果落在 oauth_token.scopes。
+    scope: Mapped[str] = mapped_column(String(512), default="")
+    token_endpoint_auth_method: Mapped[str] = mapped_column(String(32), default="client_secret_post")
+    # 授权服务器站点上的展示信息（RFC 7591 §2 的可选元数据），同意页拿来告诉
+    # 管理员「这是哪个应用在申请」，不然页面只能显示一串 UUID。
+    client_uri: Mapped[str] = mapped_column(String(512), default="")
+    logo_uri: Mapped[str] = mapped_column(String(512), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class OAuthAuthorizationCode(Base):
+    """授权码。一次性、短命（5 分钟），只存哈希。"""
+
+    __tablename__ = "oauth_authorization_code"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    client_id: Mapped[str] = mapped_column(String(64), index=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    redirect_uri: Mapped[str] = mapped_column(String(512), default="")
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(String(128), default="")
+    resource: Mapped[str] = mapped_column(String(512), default="")
+    # 管理员在同意页上选了哪把 ApiKey——令牌换出来之后就是这把身份的代理。
+    api_key_id: Mapped[int] = mapped_column(
+        ForeignKey("api_key.id", ondelete="CASCADE"), index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class OAuthToken(Base):
+    """访问令牌 + 刷新令牌，同一张表用 ``kind`` 区分。
+
+    合成一张表而不是两张：两者除有效期与「刷新时会被作废」之外字段完全一样，
+    拆开只会让 ``revoke_token`` 要同时改两处（漏一处就是「撤销了还能用」）。
+    """
+
+    __tablename__ = "oauth_token"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    kind: Mapped[str] = mapped_column(String(16), default="access")  # access / refresh
+    client_id: Mapped[str] = mapped_column(String(64), index=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    resource: Mapped[str] = mapped_column(String(512), default="")
+    api_key_id: Mapped[int] = mapped_column(
+        ForeignKey("api_key.id", ondelete="CASCADE"), index=True
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class OAuthConsentRequest(Base):
+    """等待管理员点「同意」的那一次授权请求。
+
+    为什么不直接把授权码发给客户端、让管理员事后确认：RK/授权码必须由**管理员
+    点过同意**才能签发，否则任何知道 ``client_id`` 的人都能拿到令牌——动态注册
+    是公开的，client_id 不是秘密。
+
+    所以 ``/authorize`` 先把请求参数暂存在这里，给管理员一个 ``/oauth/consent?t=``
+    页面；管理员登录并确认后，才真正生成授权码并 302 回客户端。
+    """
+
+    __tablename__ = "oauth_consent_request"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    client_id: Mapped[str] = mapped_column(String(64), index=True)
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    redirect_uri: Mapped[str] = mapped_column(String(512), default="")
+    redirect_uri_provided_explicitly: Mapped[bool] = mapped_column(Boolean, default=True)
+    code_challenge: Mapped[str] = mapped_column(String(128), default="")
+    state: Mapped[str] = mapped_column(String(512), default="")
+    resource: Mapped[str] = mapped_column(String(512), default="")
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

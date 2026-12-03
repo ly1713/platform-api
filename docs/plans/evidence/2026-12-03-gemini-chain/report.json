@@ -1,0 +1,157 @@
+{
+  "passed": true,
+  "base": "http://127.0.0.1:49307",
+  "steps": [
+    {
+      "step": "MCP 握手（OAuth）",
+      "ok": true,
+      "detail": "xsai-platform, 43 tools"
+    },
+    {
+      "step": "拿到素材列表",
+      "ok": true,
+      "detail": "count=1"
+    },
+    {
+      "step": "拿到视频数据（互动指标）",
+      "ok": true,
+      "detail": "keys=['comment', 'favorite', 'like', 'play', 'share']"
+    },
+    {
+      "step": "拿到评论",
+      "ok": true,
+      "detail": "5 条，首条=这个第三条真的救命，我上次就是没给台阶谈崩了"
+    },
+    {
+      "step": "拿到转录",
+      "ok": true,
+      "detail": "你有没有发现，干得最多的人反而最不敢提加薪。第一..."
+    },
+    {
+      "step": "看到待拆解任务",
+      "ok": true,
+      "detail": "count=1"
+    },
+    {
+      "step": "取到料包（规则+料）",
+      "ok": true,
+      "detail": "contract=ext-v1, keys=['asset_id', 'claim', 'comments', 'content', 'contract_version', 'existing_report', 'metrics', 'rules']"
+    },
+    {
+      "step": "认领成功（远程通道写操作必须可用）",
+      "ok": true,
+      "detail": "lease=有"
+    },
+    {
+      "step": "回传拆解报告",
+      "ok": true,
+      "detail": "isError=False {\n  \"asset_id\": 1,\n  \"status\": \"done\",\n  \"score\": 91.0,\n  \"produced_by\": \"external:gemini-acceptance\",\n  \"contract_version\": \"ext-v1\",\n  \"dropped_entries\": []\n}"
+    },
+    {
+      "step": "报告可读回（含 produced_by）",
+      "ok": true,
+      "detail": "status=done produced_by=external:gemini-acceptance score=91.0"
+    },
+    {
+      "step": "落成文档（breakdown：数据+结论+评论）",
+      "ok": true,
+      "detail": "920 字符 exported=1 数据=True 结论=True 评论=True isError=False 原文='{\\n  \"format\": \"breakdown\",\\n  \"content\": \"# 3 个让老板主动加薪的沟通话术\\\\n\\\\n- 平台：douyin\\\\n- 作者：职场老张\\\\n- 链接：https://www.douyin.com/video/accept-chain-001\\\\n- 拆解产出方：external:gemini-acceptance\\\\n- 契约版本：ext-v1\\\\n\\\\n## 一句话结论\\\\n\\\\n反常识开场 + 三段可抄话术，把抽象议题变成可执行清单，评论区直接求模板\\\\n\\\\n**爆款潜力评分：91 / 100**\\\\n\\\\n## 数据表现\\\\n\\\\n| 指标 | 数值 |\\\\n| --- | --'"
+    }
+  ],
+  "errors": [],
+  "seed": {
+    "content_id": 1,
+    "transcript_chars": 145
+  },
+  "executor": "external",
+  "_key_id": 1,
+  "key_scopes": [
+    "read",
+    "breakdown"
+  ],
+  "document": {
+    "format": "breakdown",
+    "content": "# 3 个让老板主动加薪的沟通话术\n\n- 平台：douyin\n- 作者：职场老张\n- 链接：https://www.douyin.com/video/accept-chain-001\n- 拆解产出方：external:gemini-acceptance\n- 契约版本：ext-v1\n\n## 一句话结论\n\n反常识开场 + 三段可抄话术，把抽象议题变成可执行清单，评论区直接求模板\n\n**爆款潜力评分：91 / 100**\n\n## 数据表现\n\n| 指标 | 数值 |\n| --- | --- |\n| 播放 | 1,284,000 |\n| 点赞 | 96,400 |\n| 评论 | 8,120 |\n| 收藏 | 21,300 |\n| 分享 | 15,700 |\n| 播放 / 该账号中位数 | 1.0× |\n| 点赞 / 该账号中位数 | 1.0× |\n| 互动率 | 11.0% |\n| 播放分位 | 50% |\n\n## 爆点判据命中\n\n- **hook**：开场即反常识提问\n\n## 开头钩子\n\n- 钩子类型：反常识否定\n- 为什么抓人：开场用「干得最多反而最不敢提」制造身份认同\n\n## 内容结构\n\n| 段落 | 角色 | 概要 |\n| --- | --- | --- |\n| 0-4s | 钩子 | 反常识提问建立共鸣 |\n| 4-17s | 干货一 | 量化成果，把苦劳换成数字 |\n| 17-30s | 干货二 | 算共赢账，讲收入增量 |\n| 30-42s | 干货三+CTA | 给台阶并约定复查点 |\n\n## 评论洞察\n\n- 热门话题：求可抄模板；验证有效；质疑公司不看数据\n- 可回复的问题：有没有现成的话术模板\n\n## 热门评论（共 5 条，以下为热门 5 条）\n\n- **用户0**（12,800 赞）：这个第三条真的救命，我上次就是没给台阶谈崩了\n- **用户1**（9,400 赞）：求一份可以直接抄的话术模板\n- **用户2**（6,100 赞）：我按第一条说了，老板说下周聊，有用\n- **用户3**（3,800 赞）：说得好，但我们公司根本不看数据\n- **用户4**（2,950 赞）：打工人收藏了，明天就用\n",
+    "skipped": [],
+    "breakdown": {
+      "asset_id": 1,
+      "status": "done",
+      "score": 91.0,
+      "verdict": "反常识开场 + 三段可抄话术，把抽象议题变成可执行清单，评论区直接求模板",
+      "sections": {
+        "hook": {
+          "hook_type": "反常识否定",
+          "why": "开场用「干得最多反而最不敢提」制造身份认同"
+        },
+        "structure": [
+          {
+            "segment": "0-4s",
+            "role": "钩子",
+            "summary": "反常识提问建立共鸣"
+          },
+          {
+            "segment": "4-17s",
+            "role": "干货一",
+            "summary": "量化成果，把苦劳换成数字"
+          },
+          {
+            "segment": "17-30s",
+            "role": "干货二",
+            "summary": "算共赢账，讲收入增量"
+          },
+          {
+            "segment": "30-42s",
+            "role": "干货三+CTA",
+            "summary": "给台阶并约定复查点"
+          }
+        ],
+        "pacing": null,
+        "script": null,
+        "psych_triggers": null,
+        "cta": null,
+        "blueprint": null,
+        "replication_tips": null,
+        "hook_matches": [
+          {
+            "criterion": "hook",
+            "evidence": "开场即反常识提问"
+          }
+        ]
+      },
+      "comment_insights": {
+        "top_themes": [
+          "求可抄模板",
+          "验证有效",
+          "质疑公司不看数据"
+        ],
+        "questions": [
+          "有没有现成的话术模板"
+        ]
+      },
+      "data_context": {
+        "play": 1284000,
+        "like": 96400,
+        "comment": 8120,
+        "favorite": 21300,
+        "share": 15700,
+        "median_play": 1284000.0,
+        "median_like": 96400.0,
+        "play_vs_median": 1.0,
+        "like_vs_median": 1.0,
+        "engagement_rate": 0.11021806853582554,
+        "percentile": 0.5
+      },
+      "understanding_available": true,
+      "model": "gemini-2.5-pro",
+      "prompt_version": "",
+      "usage": {},
+      "error": "",
+      "created_at": "2026-12-03T15:52:59.968126",
+      "produced_by": "external:gemini-acceptance",
+      "contract_version": "ext-v1",
+      "claim": null,
+      "pipeline": null
+    },
+    "packet_contract": "ext-v1"
+  }
+}

@@ -13,42 +13,48 @@
 
 ## 0. 先读这一段：能力边界（决定你能走哪条路）
 
-平台目前的远程 MCP 端点 **只支持 API Key 鉴权**（`Authorization: Bearer sk-...`）。
-平台内部**没有 OAuth 授权服务器**，也没有 `/authorize`、`/token`、`/.well-known/oauth-*` 这些端点。
+平台的远程 MCP 端点支持**两种**鉴权方式，同一个 URL、同一个端口：
 
-这直接决定了各类客户端能不能接：
+1. **API Key**（`Authorization: Bearer sk-...`）——给能自己填请求头的客户端；
+2. **OAuth 2.1**（标准授权码 + PKCE）——给只能填 Server URL 的客户端。
 
-| 客户端 | 能不能填自定义请求头 | 当前能否直连 |
+第二种是为了 Gemini 那类「表单里没有请求头格子」的客户端而做的：服务端内置了完整的
+授权服务器（`/authorize`、`/token`、`/register`、`/revoke`、`/.well-known/*`），
+客户端发现元数据后自助注册、走授权、拿 access_token，再用它访问 `/mcp`。
+
+| 客户端 | 能不能填自定义请求头 | 接法 |
 |---|---|---|
-| Claude Code（CLI） | 能（`--header`） | ✅ 能 |
-| Codex（`config.toml`） | 能（`http_headers`） | ✅ 能 |
-| Cursor / 其他支持 `headers` 的客户端 | 能 | ✅ 能 |
-| **Gemini「设置自定义的关联应用」→ Cloud MCP** | **不能**，只给 Server URL + 可选 OAuth 客户端 ID/密钥 | ⚠️ **不能直接接**，见 0.1 |
+| Claude Code（CLI） | 能（`--header`） | API Key |
+| Codex（`config.toml`） | 能（`http_headers`） | API Key |
+| Cursor / 其他支持 `headers` 的客户端 | 能 | API Key |
+| **Gemini「设置自定义的关联应用」→ Cloud MCP** | **不能**，只给 Server URL + OAuth 客户端 ID/密钥 | **OAuth**，见 0.1 |
 
-### 0.1 Gemini 那种表单怎么办
+> 两条通道共用一套权限：OAuth 令牌背后指定一把现成的 API Key，限流窗口、审计日志、
+> scope 判断、远程写开关全部原样复用。禁用那把 Key，令牌立即失效——这是唯一需要记住的撤销方式。
+
+### 0.1 Gemini 那种表单怎么填
 
 Gemini 的 Cloud MCP 表单里只有两个字段：**Server URL**，以及「高级设置」里的
 **OAuth 客户端 ID / 客户端密钥**。它**没有**让你填 `Authorization` 头的地方。
 
-于是只有三条路：
+**好消息：那两个 OAuth 格子可以留空。** 本服务的 `/register` 开了动态客户端注册，
+Gemini 会自己去注册一个 `client_id` 与 secret。你只需要：
 
-**路 A（推荐，先做）：先按本清单把公网 HTTPS 打通，接 Claude Code / Codex。**
-这一步做完，公网接入就成立了，Gemini 只是「换一个客户端」的问题，不影响基础设施。
+1. 把 **Server URL** 填成 `https://mcp.example.com/mcp`（按第 2/3 节把公网 HTTPS 打通之后）；
+2. 点连接，Gemini 会打开一个**授权页**（本服务自己渲染的，不依赖前端产物）；
+3. 在授权页上：**用管理员密码登录一次** → 确认应用名 → 选一把 API Key → 点「同意并授权」；
+4. 页面自动跳回 Gemini，连接完成。
 
-**路 B（想接 Gemini 才需要）：补一个 OAuth 授权服务器。**
-这是**开发工作**，不是配置工作。要新写 `/authorize` + `/token` + 发现端点，
-并让 `BearerGuard` 接受 OAuth 签发的 token。预计一到两天，且要处理 token 存储、过期、吊销。
-**在它完成之前，Gemini 的 OAuth 两个字段无论填什么都不会成功**——填了只会得到一个
-「授权失败」的笼统报错。不要在这上面浪费时间。
+授权页上写的权限就是那把 Key 的真实权限。想看/撤回授权，去「AI 接入」页禁用对应 Key。
 
-**路 C（不推荐，仅明确知情时）：在反代上塞一个固定 Key。**
-让 nginx 把外部请求统一加上 `Authorization: Bearer <平台Key>` 再转发。这样 Gemini 只填 URL
-就能连——**但等于把一把可读可写的 Key 公开给了任何知道这个 URL 的人**。真要用，必须同时：
-Key 只给 `read` scope、开 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE=false`、用不可猜的 URL 路径、
-并把限流压到很低。即便如此它仍是「无鉴权公网端点」，只适合短期试验，不要长期挂着。
+> **为什么需要你手动点一下同意。** 动态注册是公开接口，`client_id` 不是秘密；
+> 如果拿到 client_id 就能换令牌，OAuth 只是个更麻烦的匿名访问。所以 `/authorize`
+> 不直接发码，而是把你导到同意页——**必须由人确认一次**。这也意味着：
+> 令牌换出来之前，任何自动化脚本都拿不到访问权。
 
-> 本清单正文按**路 A + 路 B 的前置条件**写：先把公网链路、证书、Host 白名单做对。
-> 路 B 的 OAuth 实现不在本清单范围内，下文提到时会给明确的接入点。
+> **不要用「反代塞固定 Key」那条路。** 让 nginx 给所有请求统一加
+> `Authorization: Bearer <平台Key>`，等于把一把凭证公开给任何知道 URL 的人。
+> 现在已经不需要它了。
 
 ---
 
@@ -98,24 +104,46 @@ dig +short mcp.example.com
 # 应输出你的公网 IP
 ```
 
-### 2.2 用独立子域名，只反代 /mcp（重要）
+### 2.2 用独立子域名，只反代 MCP 相关路径（重要）
 
 **不要**把整个平台暴露到公网。平台网页有管理后台、素材库、账号列表——那是给人用的，
-不该出现在公网入口。做法：`mcp.example.com` 只放行 `/mcp` 一条路径，其余一律 404。
+不该出现在公网入口。做法：`mcp.example.com` 只放行 MCP 和 OAuth 相关的几条路径，
+其余一律 404。
 
-这样即使 URL 泄漏，攻击面也只有 43 个 MCP 工具，而不是整个后台。
+这样即使 URL 泄漏，攻击面也只有 43 个 MCP 工具和一套授权端点，而不是整个后台。
+
+**要放行的路径（缺一条，对应功能就整个不可用）：**
+
+| 路径 | 用途 | 缺了会怎样 |
+|---|---|---|
+| `/mcp` | MCP 端点本体 | 什么都连不上 |
+| `/.well-known/*` | OAuth 元数据发现（RFC 8414 / 9728） | Gemini 一直转圈，不知道去哪授权 |
+| `/authorize` | 发起授权 | 点连接直接失败 |
+| `/token` | 换令牌 | 授权完成后拿不到 access_token |
+| `/register` | 动态客户端注册 | 客户端拿不到 client_id |
+| `/revoke` | 撤销令牌 | 断开连接后令牌仍然有效 |
+| `/oauth/consent` | 管理员同意页（**人来点的那一页**） | 授权流程断在这里，永远换不到令牌 |
+
+> 只用 API Key（Claude Code / Codex）的话，只放行 `/mcp` 就够；但既然反代都写了，
+> 建议一次配全——将来要接 Gemini 时不用回头改反代。
 
 **Caddy（推荐，证书自动签、自动续）：**
 
 ```caddy
 mcp.example.com {
-    # 只放行 MCP 端点；其余路径直接 404，公网碰不到平台后台
+    # MCP 端点：SSE 长连接必须关掉缓冲，否则客户端收不到消息
     handle /mcp* {
         reverse_proxy 127.0.0.1:9100 {
-            # MCP 的 GET 是长连接 SSE 流，必须关掉缓冲，否则客户端收不到消息
             flush_interval -1
         }
     }
+    # OAuth 协议面 + 同意页
+    handle /oauth/* { reverse_proxy 127.0.0.1:9100 }
+    handle /.well-known/* { reverse_proxy 127.0.0.1:9100 }
+    handle /authorize { reverse_proxy 127.0.0.1:9100 }
+    handle /token { reverse_proxy 127.0.0.1:9100 }
+    handle /register { reverse_proxy 127.0.0.1:9100 }
+    handle /revoke { reverse_proxy 127.0.0.1:9100 }
     handle {
         respond 404
     }
@@ -142,6 +170,15 @@ server {
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
+    }
+
+    # OAuth 协议面 + 同意页（要接 Gemini 就必须有这几条）
+    location ~ ^/(oauth/|\.well-known/|authorize|token|register|revoke) {
+        proxy_pass http://127.0.0.1:9100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
     }
 
     location / { return 404; }
@@ -256,11 +293,32 @@ PLATFORM_MCP_REMOTE_ENABLED=true
 PLATFORM_MCP_ALLOWED_HOSTS=mcp.example.com
 # 公网场景务必保持 false：默认只允许读
 PLATFORM_MCP_REMOTE_ALLOW_OPERATE=false
+
+# 要接 Gemini（或任何只能填 URL 的客户端）才需要下面三行。
+# 不需要就用 API Key 接，留空即不启用 OAuth。
+PLATFORM_MCP_OAUTH_ENABLED=true
+# 必须与客户端访问 /mcp 用的地址**完全同源**（协议+主机+端口）。
+# 这一行是 OAuth 最容易配错的一项：issuer、回调、同意页 URL、受保护资源元数据
+# 全由它拼出来，客户端还会拿 issuer 做精确字符串比对。写成内网地址
+# （http://127.0.0.1:9100）会让客户端报「invalid issuer」，指不到配置。
+PLATFORM_MCP_OAUTH_PUBLIC_BASE=https://mcp.example.com
+# 可选：授权时默认勾选的 scope，逗号分隔；留空只给 read。
+PLATFORM_MCP_OAUTH_DEFAULT_SCOPES=read
 ```
 
 ```bash
 docker compose up -d          # 或 docker compose restart platform-api
 ```
+
+### 4.1 两个必须知道的约束
+
+**issuer 必须是 HTTPS。** RFC 8414 要求，SDK 会直接拒绝非 HTTPS 的 issuer
+（`localhost` / `127.0.0.1` 除外，仅供本机调试）。所以 OAuth **必须**在第 2/3 节的
+证书配好之后才能启用；公网 IP 直连 + 自签证书是走不通的。
+
+**`PLATFORM_MCP_OAUTH_PUBLIC_BASE` 写成内网地址是最常见的失败。** 典型症状是
+Gemini 点连接后一直转圈或报「无法连接授权服务器」。日志里会有一行
+`远程 MCP 的 OAuth 已启用：issuer=...`——核对它是不是你浏览器地址栏里那个域名。
 
 ### 为什么 `PLATFORM_MCP_ALLOWED_HOSTS` 是最容易错的一行
 
@@ -329,6 +387,86 @@ claude
 | 只有 `read` scope 的 Key 调写工具（建采集任务） | 403，且报错里提到 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE` |
 | 把子域名换成 IP 直连（若端口映射也开着） | 421（Host 不在白名单）——这是对的行为 |
 
+### 5.4 OAuth 那条路（要接 Gemini 就必验）
+
+```bash
+HOST=https://mcp.example.com
+
+# 1) 授权服务器元数据（RFC 8414）——Gemini 接入的第一步，少了它就一直转圈
+curl -s $HOST/.well-known/oauth-authorization-server | jq '{issuer, authorization_endpoint, token_endpoint, registration_endpoint}'
+# issuer 必须与 PLATFORM_MCP_OAUTH_PUBLIC_BASE 一致（末尾斜杠是规范化的，正常）
+
+# 2) 受保护资源元数据（RFC 9728）——客户端据此知道该找谁换令牌
+curl -s $HOST/.well-known/oauth-protected-resource/mcp | jq
+
+# 3) 动态注册能拿到 client_id/secret
+curl -s -X POST $HOST/register -H 'Content-Type: application/json' -d '{
+  "client_name":"probe","redirect_uris":["http://localhost:7777/callback"],
+  "grant_types":["authorization_code","refresh_token"],"response_types":["code"],
+  "token_endpoint_auth_method":"client_secret_post","scope":"read"
+}' | jq '{client_id, token_endpoint_auth_method}'
+
+# 4) /authorize 必须把你导到同意页，而不是直接回客户端
+curl -s -o /dev/null -w "%{redirect_url}\n" "$HOST/authorize?client_id=<上一步的>&response_type=code&redirect_uri=http://localhost:7777/callback&code_challenge=abc&code_challenge_method=S256&scope=read"
+# 期望 .../oauth/consent?t=...（不是你的回调地址，也不是带 code= 的回调）
+```
+
+浏览器里走一遍第 4 步给出的同意页链接：应看到「授权一个应用访问你的工作台」、
+应用名、权限列表、API Key 下拉框。**未登录时页面提示要登录，且点同意不会产生授权码。**
+
+| OAuth 负面用例 | 期望 |
+|---|---|
+| 不带凭证访问 `/mcp` | 401 + `WWW-Authenticate: Bearer` |
+| `PLATFORM_MCP_OAUTH_ENABLED=false` 时用 OAuth 令牌 | 401，提示里出现 `PLATFORM_MCP_OAUTH_ENABLED` |
+| 未登录就在同意页点「同意」 | 401，页面仍显示并提示去登录 |
+| 注册时 `redirect_uris` 写 `javascript:` | 400 `invalid_redirect_uri` |
+| 授权码用第二次 | 400 `invalid_grant` |
+| 禁用授权时选的那把 API Key | 已发出的令牌立即 401 |
+| 用 OAuth 令牌调写工具（`ALLOW_OPERATE=false`） | 403，提示 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE` |
+| 同上，但调 `claim_breakdown` / `submit_breakdown_report` / `release_breakdown` / `export_assets` | **成功**——这四条是外置拆解协议本体与导出，不碰登录态，不随后者被拦 |
+
+### 5.5 整条链：拿数据 → 做爆款拆解 → 落成文档
+
+接上之后最常要做的一件事。**不需要懂工具名**，直接对 Gemini 说：
+
+> 「看看素材库里最新那条视频的点赞、评论数据，帮我做一次爆款拆解，最后给我一份文档。」
+
+它背后会依次调这几个工具，顺序是固定的：
+
+| 步骤 | 工具 | 拿到什么 |
+|---|---|---|
+| 1 | `search_assets` | 素材 id |
+| 2 | `get_asset_detail` | 播放/点赞/评论/收藏/分享 |
+| 3 | `get_asset_comments` | 评论原文 + 点赞数（返回 `{items,count,total}`） |
+| 4 | `get_transcript` | 转录全文（拆解的依据） |
+| 5 | `list_pending_breakdowns` | 待拆解队列 |
+| 6 | `get_breakdown_packet` | **料包**：指标 + 评论 + 转录 + 拆解规则 + 契约版本 |
+| 7 | `claim_breakdown` | 认领（拿到 lease，防两个 agent 抢同一条） |
+| 8 | `submit_breakdown_report` | 回传结论（打分 / 一句话结论 / 结构 / 钩子 / 复刻步骤） |
+| 9 | `get_breakdown` | 读回确认 |
+| 10 | `export_assets(..., format="breakdown")` | **文档本体** |
+
+第 10 步的 `format` 有三种，别用错：
+
+- `md` —— 标题 / 摘要 / 标签 / 转录全文。这是**作品档案**，里面没有拆解结论；
+- `json` —— 同上，机器可读；
+- `breakdown` —— **互动数据 + 爆款拆解结论 + 评论依据**。做完拆解要文档，用这个。
+
+> 这一步最容易踩的坑：用 `md` 导出，然后发现文档里一个数字都没有。不是拆解丢了，
+> 是 `md` 本来就不含拆解——它是为「存档」设计的，`breakdown` 才是为「分析报告」。
+
+验证整条链能不能跑通，本地直接跑仓库里的验收脚本（它起真 uvicorn、用真 MCP 客户端
+SDK、走真 OAuth 握手，共 11 步）：
+
+```bash
+cd platform-api && .venv/bin/python scripts/acceptance_gemini_chain.py
+# 期望最后一行：总体: PASS
+# 证据落盘在 docs/plans/evidence/<日期>-gemini-chain/
+```
+
+每条拆解未完成的素材在导出时会进 `skipped` 并写明原因（例如
+`拆解未完成（status=pending）`），不会悄悄从文档里消失。
+
 ---
 
 ## 6. 安全清单（公网暴露前逐条勾）
@@ -339,7 +477,8 @@ claude
 - [ ] `PLATFORM_MCP_REMOTE_ALLOW_OPERATE=false`（只读）
 - [ ] 给公网单独建一把 **`read` scope** 的 Key，不要复用本机那把带 `operate` 的
 - [ ] 那把 Key 的**每分钟限流调低**（例如 20），不要把默认 60 给公网
-- [ ] 反代只放行 `/mcp`，其余路径 404（§2.2 已配）
+- [ ] 反代只放行 `/mcp` 与 OAuth 相关路径，其余 404（§2.2 已配）
+- [ ] 接 Gemini 时确认 `PLATFORM_MCP_OAUTH_PUBLIC_BASE` 与访问域名完全同源（§4.1）
 - [ ] 强制 HTTPS，HTTP 跳转或直接拒绝
 - [ ] 平台机器防火墙只放行 443，`9100` 不对公网开放
 - [ ] 确认公网入口碰不到平台后台：`curl https://mcp.example.com/api/accounts` 应为 404
@@ -362,7 +501,10 @@ claude
 | `401` 但 Key 明明是对的 | Key 复制时带了空格/换行；或用了 `admin` 之外的 scope 却调写工具 | 重新建一把；核对 scope |
 | `307` 重定向到 `/mcp/` | 用了旧版本（Mount 挂载方式） | 升级到带精确路由的版本 |
 | 证书签不下来 | 80 端口被封 | 用 DNS-01 验证（§2.2） |
-| Gemini 报授权失败 | 平台没有 OAuth 服务器 | 见 §0.1，路 B 之前不要试 |
+| Gemini 报「无法连接授权服务器」/ 一直转圈 | `PLATFORM_MCP_OAUTH_PUBLIC_BASE` 写成了内网地址，或 OAuth 没启用 | §4、§4.1 |
+| 同意页打不开 / 白屏 | 反代没放行 `/oauth/consent` | 反代要转发 `/mcp`、`/oauth/*`、`/.well-known/*`、`/authorize`、`/token`、`/register`、`/revoke` |
+| 同意页提示要登录，登录后还是提示 | 登录用的是**另一个域名**，会话 Cookie 不共享 | 用与 `PLATFORM_MCP_OAUTH_PUBLIC_BASE` 同一个域名登录 |
+| `invalid issuer` | issuer 与客户端访问的地址不同源 | 核对 `PLATFORM_MCP_OAUTH_PUBLIC_BASE` 与地址栏域名一致 |
 
 ---
 

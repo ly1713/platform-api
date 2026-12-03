@@ -55,10 +55,13 @@ def _base() -> str:
     地址会又转回上面的错误。远程模式下问自己，用回环地址最稳。
     """
     try:
-        from app.core.mcp_remote import current_api_key, current_self_port
+        from app.core.mcp_remote import current_api_key, current_identity, current_self_port
     except ImportError:  # 单独跑 stdio 时没有 app 包，正常
         return _BASE
-    if current_api_key() is None:
+    # OAuth 通道下 ``current_api_key()`` 是空串（令牌不是 Key），但请求**确实**
+    # 是远程的，同样必须打自己。只看 Key 是否为 None 会漏掉这一支，退回
+    # ``PLATFORM_API_BASE`` 之后工具请求就跑去了别的实例。
+    if current_api_key() is None and current_identity() is None:
         return _BASE
     # 端口取自中间件从 Host 头读到的实际值；拿不到就退回配置默认，但那种情况
     # 已经不该出现（能走到这里说明请求正打在远程端点上）。
@@ -81,19 +84,54 @@ def _effective_key() -> str:
     以同一个身份落审计日志，等于把「谁调了什么」抹平。请求里的 Key 才是真身份。
     """
     try:
-        from app.core.mcp_remote import current_api_key
+        from app.core.mcp_remote import current_api_key, in_remote_request
     except ImportError:  # 单独跑 stdio 时没有 app 包，正常
         return _KEY
-    return current_api_key() or _KEY
+    key = current_api_key()
+    if key is not None:
+        # 远程请求内**绝不**回落到进程级环境变量：那会让所有远程调用者共用同一个
+        # 身份（OAuth 通道更该是空串，因为令牌不是 Key）。空串也必须原样返回，
+        # 它和 None 的区别就是「OAuth 请求」与「stdio 没配 Key」。
+        return key
+    if in_remote_request():
+        return ""
+    return _KEY
 
 
 def _client() -> httpx.Client:
     key = _effective_key()
     if not key:
-        raise RuntimeError("未配置 PLATFORM_API_KEY，请在前端「AI 接入」页创建 API Key")
+        # OAuth 通道下这是**正常状态**：身份由 current_identity() 承载，转发时
+        # 由服务端在进程内认出，不需要 Key 明文。只有「既没有 Key 也没有身份」
+        # 才是真错误（stdio 没配环境变量）。
+        try:
+            from app.core.mcp_remote import current_identity
+        except ImportError:
+            current_identity = lambda: None  # noqa: E731 - 单独跑 stdio 的兜底
+        if current_identity() is None:
+            raise RuntimeError("未配置 PLATFORM_API_KEY，请在前端「AI 接入」页创建 API Key")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+
+    # OAuth 通道：Key 明文刻意是空串（令牌不是 Key），所以身份只能另走一条路。
+    #
+    # 为什么不能只靠 ContextVar：转发 ``/api/skills/*`` 是一次**真的 HTTP 请求**
+    # （httpx → 本进程回环端口），后端在另一次 ASGI 调用里看不到调用方的
+    # ContextVar。实测症状极具迷惑性——OAuth 握手成功、``/mcp`` 放行，但每个
+    # 工具调用都返回「401 缺少 API Key」，看起来像令牌没生效。
+    # 所以这里带一个**本进程签名**的身份头，服务端验签后认人。
+    if not key:
+        try:
+            from app.core.mcp_remote import IDENTITY_HEADER, current_identity, sign_identity
+        except ImportError:  # 单独跑 stdio 时没有 app 包
+            pass
+        else:
+            identity = current_identity()
+            if identity is not None:
+                headers[IDENTITY_HEADER] = sign_identity(*identity)
+
     return httpx.Client(
         base_url=_base(),
-        headers={"Authorization": f"Bearer {key}"},
+        headers=headers,
         timeout=float(os.environ.get("PLATFORM_API_TIMEOUT", "60")),
     )
 
@@ -219,16 +257,27 @@ def _get_text(path: str, **params) -> str:
         return resp.text
 
 
-def _post(path: str, body: dict | None = None, params: dict | None = None):
+def _post(path: str, body: dict | None = None, params: dict | None = None, *, remote_ok: str = ""):
     # 写操作唯一的出口就在这里（43 个工具里所有写都走 _post）。把远程写开关
     # 做在这一层，新增工具不可能漏——放到工具定义里就会漏。
+    #
+    # ``remote_ok``：远程通道下也**应当**允许的写，值为允许它的理由（必须写理由，
+    # 逼下一个人先想清楚爆炸半径）。默认空字符串＝照旧拦，仍然是 fail-closed。
+    #
+    # 为什么不能只按 HTTP 动词判：``POST`` 在 MCP 工具面里既表示「改账号/建任务/
+    # 删素材」（真写，远程必须拦），也表示两件**远程恰恰该做**的事——
+    #   * ``/api/skills/assets/export`` 是纯读取，只是用 POST 传 id 列表；
+    #   * ``/api/agent/breakdown/{id}/claim|report|release`` 是外部 agent 的本职
+    #     工作，由独立的 ``breakdown`` scope 管，与账号无关。
+    # 按动词一刀切会让「远程 + 外部拆解」这条设计好的链路在远程通道上完全不可用
+    # ——而 Docker/NAS 用户只有远程这一条通道，等于外置拆解对他们整体失效。
     try:
         from app.core.mcp_remote import operate_blocked_reason
     except ImportError:  # 单独跑 stdio 时没有 app 包
         pass
     else:
         blocked = operate_blocked_reason()
-        if blocked:
+        if blocked and not remote_ok:
             raise BackendError(blocked, 403)
     with _client() as c:
         resp = c.post(path, json=body, params={k: v for k, v in (params or {}).items() if v is not None})
@@ -441,8 +490,31 @@ def get_article(asset_id: int) -> dict:
 
 @tool()
 def get_asset_comments(asset_id: int, limit: int = 50, offset: int = 0) -> dict:
-    """分页读取素材的热门评论（按点赞数倒序）。"""
-    return _get(f"/api/skills/assets/{asset_id}/comments", limit=limit, offset=offset)
+    """分页读取素材的热门评论（按点赞数倒序）。
+
+    返回**与其它列表工具一致**的 ``{"items": [...], "count": n, "total": n}``。
+
+    后端这个端点原本叫 ``comments`` / ``total``，与 ``search_assets`` /
+    ``list_accounts`` 等返回的 ``items`` / ``count`` 不一致。对人不算事，对 agent
+    是硬伤：它读过的列表工具都长 ``items``，于是照着读 ``data["items"]`` 得到空，
+    结论变成「这条视频没有评论」——而真实原因是字段名不匹配，且**不报错**。
+    实测就是这么错过一次（验收脚本按 ``items`` 读，5 条评论读成 0 条）。
+
+    不直接改后端契约：``web/src`` 的素材详情页按 ``comments`` 渲染，改字段是
+    破坏性变更。在工具边界做一次归一化，两边的读者都满足。
+    """
+    data = _get(f"/api/skills/assets/{asset_id}/comments", limit=limit, offset=offset)
+    if not isinstance(data, dict):
+        return data
+    items = data.get("comments") or data.get("items") or []
+    return {
+        "items": items,
+        # ``count`` 与其它列表工具一致 = 本页条数；``total`` 保留后端给的总数，
+        # 分页时需要它，抹掉会让「还有多少」无法判断。
+        "count": len(items),
+        "total": data.get("total", len(items)),
+        "offset": offset,
+    }
 
 
 @tool()
@@ -493,8 +565,25 @@ def get_analytics() -> dict:
 
 @tool()
 def export_assets(asset_ids: list[int], format: str = "md") -> dict:
-    """把素材的转录+分析导出为 markdown 或 json。"""
-    return _post("/api/skills/assets/export", {"asset_ids": asset_ids, "format": format})
+    """把素材导出成文档。
+
+    format:
+      * ``md``（默认）：标题 / 摘要 / 标签 / 转录全文——作品档案；
+      * ``json``：同上，机器可读；
+      * ``breakdown``：**互动数据 + 爆款拆解结论 + 评论依据**的完整分析报告。
+        做完拆解后要「落成文档」用这个——``md`` 里没有拆解结论。
+    """
+    if format not in ("md", "json", "breakdown"):
+        raise BackendError(
+            f"不支持的 format: {format}；可选 md / json / breakdown", 422
+        )
+    return _post(
+        "/api/skills/assets/export",
+        {"asset_ids": asset_ids, "format": format},
+        # 只是用 POST 传 id 列表，不改任何状态；远程必须能用——「把视频数据落成
+        # 文档」正是远程 agent 的核心诉求，拦掉它等于让这条链在远程断掉。
+        remote_ok="导出是纯读取，只借 POST 传 id 列表，不修改任何状态",
+    )
 
 
 @tool()
@@ -660,6 +749,19 @@ def refresh_asset_metrics(asset_id: int) -> dict:
     return _post(f"/api/skills/assets/{asset_id}/refresh-metrics", {})
 
 
+# 认领 / 回传 / 放弃在远程通道下**必须**可用：这三条是「平台把拆解外移给外部
+# agent」的协议本体。拦掉它们，远程通道就只剩只读，外置拆解对 Docker/NAS 用户
+# 整体失效——而他们恰恰只有远程这一条通道。
+#
+# 为什么这不违反「远程默认只读」：这三条 API 用的是独立的 ``breakdown`` scope
+# （见 app/api/agent_breakdown.py 的 WRITE_SCOPES），管的是「素材的拆解结论」，
+# 不碰账号登录态、Cookie、采集任务。真正危险的写（扫码登录 / 改 Cookie / 删素材）
+# 仍然被 PLATFORM_MCP_REMOTE_ALLOW_OPERATE 拦着，一个都没放开。
+_BREAKDOWN_REMOTE_OK = (
+    "外部拆解认领/回传属于 breakdown scope 的协议本体，不涉及账号登录态与采集任务"
+)
+
+
 # ---------- 爆款拆解（外移给外部 agent；走 /api/agent/*） ----------
 #
 # 这一组是「平台当服务端、外部 agent 当执行方」的入口。设计要点：
@@ -702,7 +804,11 @@ def claim_breakdown(asset_id: int, agent_name: str = "", max_chars: int | None =
     返回 409 并说明剩余分钟数。
     """
     params = {"agent_name": agent_name or None, "max_chars": max_chars}
-    return _post(f"/api/agent/breakdown/{asset_id}/claim", params=params)
+    return _post(
+        f"/api/agent/breakdown/{asset_id}/claim",
+        params=params,
+        remote_ok=_BREAKDOWN_REMOTE_OK,
+    )
 
 
 @tool()
@@ -726,6 +832,7 @@ def submit_breakdown_report(
             "model": model,
             "usage": usage or {},
         },
+        remote_ok=_BREAKDOWN_REMOTE_OK,
     )
 
 
@@ -735,6 +842,7 @@ def release_breakdown(asset_id: int, lease_token: str, reason: str = "") -> dict
     return _post(
         f"/api/agent/breakdown/{asset_id}/release",
         {"lease_token": lease_token, "reason": reason},
+        remote_ok=_BREAKDOWN_REMOTE_OK,
     )
 
 

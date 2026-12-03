@@ -16,6 +16,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.assets import ExportRequest, export_assets
 from app.application.commands.crawl_task import CrawlTaskCommand, create_crawl_task
 from app.core.api_auth import require_scope
 from app.db import get_db
@@ -451,37 +452,33 @@ async def skill_check_account(
     return result.model_dump() if hasattr(result, "model_dump") else result
 
 
-class ExportBody(BaseModel):
-    asset_ids: list[int]
-    format: str = "md"
-
-    @field_validator("asset_ids")
-    @classmethod
-    def _bounded_asset_ids(cls, value: list[int]) -> list[int]:
-        if len(value) > 500:
-            raise ValueError("单次最多导出 500 条素材")
-        return value
-
-    @field_validator("format")
-    @classmethod
-    def _known_format(cls, value: str) -> str:
-        if value not in ("md", "json"):
-            raise ValueError("format 必须是 md 或 json")
-        return value
-
-
 @router.post("/assets/export")
 def skill_export_assets(
-    body: ExportBody,
+    body: ExportRequest,
     db: Session = Depends(get_db),
     key: ApiKey = Depends(require_scope("read", "operate", "admin")),
 ):
-    """导出素材的转录+分析（md/json），与前端 /api/assets/export 等价。"""
-    from app.api.assets import ExportRequest, export_assets
+    """导出素材文档（md / json / breakdown），与前端 /api/assets/export 等价。
 
+    请求体**直接复用** ``assets.ExportRequest``，不再本地定义一份同构模型。此前
+    这里有一份逐字复制的 ``ExportBody``，格式白名单只到 md/json；新增
+    ``breakdown`` 时只改了 ``assets.py``，于是 MCP 的导出在**这一层**被 422 拒掉
+    ——而错误详情在转发链上看不见，表现为「导出成功但文档是空的」，白查了很久。
+    两份同构模型就是漂移的来源，删掉重复的那份是唯一稳的修法。
+
+    用模型做参数（而不是 ``dict``）还有两个附带好处：FastAPI 照旧把校验失败转成
+    422，以及生成的 TS 类型仍然是具名接口而不是 ``Record<string, unknown>``。
+    """
     t0 = time.time()
-    result = export_assets(ExportRequest(asset_ids=body.asset_ids, format=body.format), db)
-    _log(db, key.id, "export_assets", f"n={len(body.asset_ids)} fmt={body.format}", "ok", int((time.time() - t0) * 1000))
+    result = export_assets(body, db)
+    _log(
+        db,
+        key.id,
+        "export_assets",
+        f"n={len(body.asset_ids)} fmt={body.format}",
+        "ok",
+        int((time.time() - t0) * 1000),
+    )
     return result
 
 
