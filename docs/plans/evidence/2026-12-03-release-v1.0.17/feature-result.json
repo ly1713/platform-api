@@ -1,0 +1,68 @@
+{
+  "steps": [
+    {
+      "step": "登录进入工作台",
+      "ok": true,
+      "detail": "#/overview"
+    },
+    {
+      "step": "页顶有「立即注册」并指向星算注册页",
+      "ok": true,
+      "detail": "{\"href\":\"https://xsai5.xyz/register.html\",\"target\":\"_blank\",\"visible\":true,\"text\":\"立即注册\"}"
+    },
+    {
+      "step": "已接入的星算账号显示账号条（余额区在场）",
+      "ok": true,
+      "detail": "{\"text\":\"星算账号已接入 星算AI 余额 — 未取到 刷新余额 充值\",\"balance\":\"—\",\"errorTitle\":\"没取到余额：Client error '401 Unauthorized' for url 'https://api.xsai5.xyz/v1/dashboard/billing/subscription'\\nFor more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/401（点击重试）\",\"flag\":\"未取到\",\"formOpen\":false}"
+    },
+    {
+      "step": "余额指标给出明确结果（真数字，或「未取到」+ 可追的报错）",
+      "ok": true,
+      "detail": "{\"balance\":\"—\",\"flag\":\"未取到\",\"errorTitle\":\"没取到余额：Client error '401 Unauthorized' for url 'https://api.xsai5.xyz/v1/dashboard/billing/subscription'\\nFor more information check: https://developer.mozilla.or\"}"
+    },
+    {
+      "step": "余额旁边有「充值」直达星算钱包页",
+      "ok": true,
+      "detail": "{\"href\":\"https://xsai5.xyz/wallet.html\",\"target\":\"_blank\"}"
+    },
+    {
+      "step": "供应商弹窗里星算卡片有「充值」直达钱包页",
+      "ok": true,
+      "detail": "{\"rows\":2,\"xingsuan\":{\"name\":\"星算AI\",\"recharge\":{\"href\":\"https://xsai5.xyz/wallet.html\",\"target\":\"_blank\",\"inMetrics\":true}}}"
+    },
+    {
+      "step": "「充值」与余额/延迟在同一排（指标行 top 全等）",
+      "ok": true,
+      "detail": "{\"metrics\":[{\"label\":\"余额\",\"top\":463},{\"label\":\"延迟\",\"top\":463},{\"label\":\"充值\",\"top\":463}],\"metricTops\":[463]}"
+    },
+    {
+      "step": "右侧操作区回到单行（充值已不在操作区）",
+      "ok": true,
+      "detail": "{\"actionRows\":1,\"rechargeInActions\":false}"
+    },
+    {
+      "step": "已接入时登录表单默认收起",
+      "ok": true,
+      "detail": "{\"formOpen\":false}"
+    },
+    {
+      "step": "「换账号或重新登录」能展开表单并聚焦邮箱框",
+      "ok": true,
+      "detail": "{\"formOpen\":true,\"focused\":\"登录 xsai5.xyz 的邮箱\"}"
+    },
+    {
+      "step": "窄屏（420px）不横向溢出",
+      "ok": true,
+      "detail": "{\"overflows\":0,\"scrollW\":420,\"vw\":420}"
+    },
+    {
+      "step": "无页面报错",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "errors": [],
+  "rawErrors": [
+    "Manifest: Line: 1, column: 1, Syntax error."
+  ]
+}
