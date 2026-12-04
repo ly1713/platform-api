@@ -361,11 +361,16 @@ def _get_creator_sub(fc_id: int, db: Session, *, allow_archived: bool = False) -
 @router.put("/{fc_id}", response_model=schemas.FollowedCreatorOut)
 def update_followed_creator(fc_id: int, body: ToggleIn, db: Session = Depends(get_db)):
     """改同步开关。直接写 subscription —— 前端两个入口读写的是同一行，不可能漂移。"""
+    from app.domain.subscription_switches import set_sync_intent
+
     sub = _get_creator_sub(fc_id, db)
     if body.sync_enabled is not None:
         sub.enabled = body.sync_enabled
     if body.sync_videos is not None:
-        sub.sync_videos = body.sync_videos
+        # 「同步博主视频」是一个意图，不是两个：写它必须**同时**写 auto_download。
+        # 只写 sync_videos 会造出「内容进了 content_item、media_asset 里没有」的
+        # 孤儿数据，素材库（MediaAsset JOIN ContentItem）里永远看不到。
+        set_sync_intent(sub, on=body.sync_videos)
         # 打开"同步博主视频"必然要先跟踪这段关注关系，否则同步会被直接拒绝。
         if body.sync_videos:
             sub.enabled = True
@@ -380,10 +385,12 @@ def update_followed_creator(fc_id: int, body: ToggleIn, db: Session = Depends(ge
 @router.post("/{fc_id}/sync", status_code=202, response_model=schemas.JobRefOut)
 async def sync_now(fc_id: int, db: Session = Depends(get_db)):
     """立即同步该博主：先确保同步开启，再提交一个同步任务。"""
+    from app.domain.subscription_switches import set_sync_intent
+
     sub = _get_creator_sub(fc_id, db)
-    # 立即同步等于是用户显式要这个博主的视频：把两个开关都打开，再跑一次。
+    # 立即同步等于是用户显式要这个博主的视频：把同步意图整组打开，再跑一次。
     sub.enabled = True
-    sub.sync_videos = True
+    set_sync_intent(sub, on=True)
     db.commit()
     db.refresh(sub)
     try:

@@ -140,36 +140,29 @@
             >{{ syncing === row.id ? '…' : '↻' }}</button>
           </div>
 
-          <!-- 博主：两条独立链路。1) 关注关系默认跟踪；2) 博主名下视频要手动开关。 -->
+          <!-- 博主：**一个**同步开关。打开 = 同步该博主的视频并下载下来。
+               后端仍有两层字段（sync_videos 决定要不要拉、auto_download 决定要不要下载），
+               但那是只有"登记了却不下载"这种半吊子状态才需要区分的实现细节，不该让用户看见。 -->
           <template v-if="isCreator(row)">
-            <div class="sync-bar" :class="{ on: row.sync_videos }">
+            <div class="sync-bar" :class="{ on: syncOn(row) }">
               <span class="sync-label">
-                <span class="ui-dot" :class="row.sync_videos ? 'ok' : ''" />
-                {{ row.sync_videos ? '视频同步已开启' : '视频同步未开启' }}
+                <span class="ui-dot" :class="{ ok: syncOn(row) }" />
+                {{ creatorSyncText(row) }}
               </span>
               <span class="grow" />
               <button
                 class="ui-switch lg"
-                :class="{ on: row.sync_videos }"
-                :aria-label="row.sync_videos ? '关闭视频同步' : '开启视频同步'"
-                @click="toggleVideos(row)"
+                :class="{ on: syncOn(row) }"
+                :aria-label="syncOn(row) ? '关闭同步' : '开启同步（含下载）'"
+                @click="toggleSync(row)"
               >
                 <i />
               </button>
             </div>
-            <div class="relation-bar">
-              <span class="relation-text">
-                关注关系：{{ row.sync_enabled ? '跟踪中' : '已暂停' }}
-              </span>
+            <div v-if="row.enabled === false" class="relation-bar">
+              <span class="relation-text">关注关系已暂停，同步不会执行</span>
               <span class="grow" />
-              <button
-                class="ui-switch sm"
-                :class="{ on: row.sync_enabled }"
-                :aria-label="row.sync_enabled ? '暂停跟踪关注关系' : '恢复跟踪关注关系'"
-                @click="toggleEnabled(row)"
-              >
-                <i />
-              </button>
+              <button class="ui-btn ghost sm" @click="toggleEnabled(row)">恢复跟踪</button>
             </div>
           </template>
 
@@ -255,13 +248,11 @@
         <el-form-item label="备注"><el-input v-model="form.title" placeholder="例如：技术收藏夹（可留空）" /></el-form-item>
 
         <div class="form-sec">同步</div>
-        <el-form-item v-if="form.source_type === 'creator'" label="关注视频">
+        <el-form-item label="启用同步">
           <el-switch v-model="form.sync_videos" />
-          <span class="detail">开启后才会同步该博主名下的视频（默认可先只跟踪关注关系）</span>
-        </el-form-item>
-        <el-form-item :label="form.source_type === 'creator' ? '跟踪关注关系' : '启用同步'">
-          <el-switch v-model="form.enabled" />
-          <span v-if="form.source_type === 'creator'" class="detail">关闭＝暂停跟踪这段关注关系</span>
+          <span class="detail">
+            开启后按周期拉取该博主的新视频并下载到素材库。关闭＝只保留关注关系，不拉内容也不下载。
+          </span>
         </el-form-item>
         <el-form-item label="周期">
           <el-select v-model="form.interval_mode" style="width: 180px">
@@ -285,7 +276,6 @@
         <el-form-item label="只同步新"><el-switch v-model="form.only_new" /></el-form-item>
 
         <div class="form-sec">下载</div>
-        <el-form-item label="自动下载"><el-switch v-model="form.auto_download" /></el-form-item>
         <el-form-item label="下载画质">
           <el-select v-model="form.download_quality" style="width: 200px" :disabled="!currentQualityOptions.length">
             <el-option v-for="q in currentQualityOptions" :key="q.value" :label="q.label" :value="q.value" />
@@ -358,7 +348,7 @@
             已入库的素材全部保留，随时可以从「归档」里复原。
           </p>
           <p class="ui-modal-tip">
-            同步该博主名下视频：{{ archiveTarget.sync_videos ? '已开启，归档后停止' : '本来就未开启' }}
+            同步开关：{{ syncOn(archiveTarget) ? '已开启，归档后同步和下载都停止；开关状态会保留，复原后回到你原来的设置' : '本来就未开启' }}
           </p>
         </div>
         <div class="ui-modal-foot">
@@ -795,6 +785,13 @@ async function loadAccounts() {
 }
 
 function syncAccountSelection() {
+  // 默认平台不能写死：只有 B 站账号的用户会落在空的「抖音」tab 上，看到
+  // 「这个账号下还没有跟踪任何来源」——明明有 3 个博主在数据库里。
+  // 规则：当前平台有账号就留在这；没有就跳到第一个真有账号的平台。
+  if (!accountsForPlatform.value.length) {
+    const fallback = platformsWithAccounts.value[0]
+    if (fallback) { activePlatform.value = fallback.platform; activeAccountId.value = '' }
+  }
   const list = accountsForPlatform.value
   if (!activeAccountId.value || !list.some((a) => String(a.id) === activeAccountId.value)) {
     activeAccountId.value = list.length ? String(list[0].id) : ''
@@ -851,17 +848,46 @@ async function toggleEnabled(row: TrackRow) {
   }
 }
 
-/** 博主卡片上的二级开关：是否同步该博主名下视频。 */
-async function toggleVideos(row: TrackRow) {
-  const next = !row.sync_videos
+/**
+ * 这个博主的「同步」是否真的开着。两个字段都开才算开：历史上存在「拉取开、
+ * 下载关」的半吊子行，那类行在素材库里看不到任何东西，不能对用户说「同步中」。
+ */
+function syncOn(row: { sync_videos?: boolean; auto_download?: boolean }) {
+  return Boolean(row.sync_videos && row.auto_download)
+}
+
+/** 卡片文案：把「拉取」和「下载」两层状态收成一句人话。 */
+function creatorSyncText(row: TrackRow) {
+  if (row.enabled === false) return '已暂停跟踪'
+  if (syncOn(row)) return '同步中 · 自动下载'
+  if (row.sync_videos) return '需重新打开同步'   // 历史半吊子行，重新打开会补齐下载
+  return '未同步'
+}
+
+/**
+ * 博主卡片上的**唯一**同步开关：打开 = 拉视频 + 下载视频。
+ *
+ * 后端有 ``sync_videos``（要不要拉）与 ``auto_download``（要不要下载）两个字段。
+ * 只开前者会得到「内容登记了、素材库里却什么都没有」的状态——``list_assets``
+ * 读的是 ``media_asset``，没有 asset 行就查不到，用户看到的是「同步成功但没东西」。
+ * 所以这里一次写两个，不给用户制造那个半吊子状态。
+ */
+async function toggleSync(row: TrackRow) {
+  const next = !syncOn(row)
+  const prev = { sync_videos: row.sync_videos, auto_download: row.auto_download, enabled: row.enabled }
   row.sync_videos = next
-  if (next) row.enabled = true   // 开后端会一并打开关注关系，前端保持同步
+  row.auto_download = next
+  if (next) row.enabled = true   // 后端会一并打开关注关系，前端保持同步
   try {
+    // **一次请求**就够：关注博主接口的 PUT 现在会把 sync_videos 与 auto_download
+    // 一起写（app/domain/subscription_switches.py）。以前这里要发两个请求，
+    // 中间失败会永久留下「拉取开了、下载没开」的半吊子状态。
     await apiCall('update_followed_creator_api_followed_creators__fc_id__put', { fc_id: row.id }, {
       body: { sync_videos: next },
     })
+    ElMessage.success(next ? '已开启：同步并下载该博主的视频' : '已关闭同步')
   } catch (e: any) {
-    row.sync_videos = !next
+    Object.assign(row, prev)
     ElMessage.error(e?.response?.data?.detail || '操作失败')
   }
 }
@@ -969,10 +995,14 @@ function openCreate() {
 
 function openEdit(row: TrackRow) {
   editing.value = row
+  // 弹窗里只有一个「启用同步」开关。历史数据可能停在「拉取开、下载关」的半吊子状态，
+  // 回填时按「真的会产出素材」判：两者都开才算开。收藏夹/合集没有 sync_videos 概念，
+  // 直接用 enabled。
+  const on = isCreator(row) ? (syncOn(row)) : row.enabled
   Object.assign(form, {
     account_id: row.account_id, source_type: row.source_type, remote_id: row.remote_id,
-    title: row.title, enabled: row.enabled, sync_videos: row.sync_videos,
-    auto_download: row.auto_download,
+    title: row.title, enabled: on, sync_videos: on,
+    auto_download: on,
     interval_mode: row.interval_minutes == null ? 'inherit' : 'fixed',
     interval_minutes: row.interval_minutes ?? 360, subdir_template: row.subdir_template,
     storage_root_id: row.storage_root_id ?? null,
@@ -1068,7 +1098,7 @@ async function openArchive() {
 function resetForm() {
   Object.assign(form, {
     account_id: null, source_type: 'favorite', remote_id: '', title: '',
-    enabled: true, sync_videos: false, auto_download: false, interval_mode: 'inherit', interval_minutes: 360,
+    enabled: true, sync_videos: true, auto_download: true, interval_mode: 'inherit', interval_minutes: 360,
     subdir_template: DEFAULT_SUBDIR, min_play: 0, publish_after_days: 0,
     max_items: 50, only_new: true, download_quality: 'best', comment_mode: 'gate',
     auto_transcribe: null, auto_analyze: null,
@@ -1135,9 +1165,12 @@ async function submit() {
   try {
     // 存储根：继承账号 -> null（后端回退账号绑定/默认根）；指定 -> 具体 root id。
     const rootOverride = form.storage_mode === 'custom' ? form.storage_root_id : null
+    // 「启用同步」是唯一开关：sync_videos 与 auto_download 永远一起写。
+    // 只写 sync_videos 会得到「内容登记了但素材库查不到」的半吊子状态（见 toggleSync）。
+    const syncOn = form.sync_videos
     const common = {
-      title: form.title, enabled: form.enabled, sync_videos: form.sync_videos,
-      auto_download: form.auto_download,
+      title: form.title, enabled: syncOn, sync_videos: syncOn,
+      auto_download: syncOn,
       interval_minutes: form.interval_mode === 'inherit' ? null : form.interval_minutes,
       subdir_template: form.subdir_template,
       storage_root_id: rootOverride,

@@ -223,6 +223,13 @@ def create_subscription(body: SubscriptionIn, db: Session = Depends(get_db)):
         # 未显式指定时：只有「关注列表」默认开启关系跟踪，收藏/点赞等默认关闭。
         data["enabled"] = body.source_type == "creator"
     sub = Subscription(platform=account.platform, **data)
+    # 创建时同样收拢：博主订阅只允许「同步并下载」或「不同步」，不接受半吊子
+    # 中间态（只拉不下载 = 素材库里看不见的孤儿内容）。
+    from app.domain.subscription_switches import is_creator, set_sync_intent, sync_intent_on
+
+    if is_creator(sub) and ({"sync_videos", "auto_download"} & body.model_fields_set):
+        set_sync_intent(sub, on=sync_intent_on({"sync_videos": body.sync_videos,
+                                                "auto_download": body.auto_download}))
     db.add(sub)
     db.commit()
     db.refresh(sub)
@@ -265,6 +272,15 @@ def _apply_subscription_changes(sub: Subscription, changes: dict, db: Session) -
 
     for key, value in changes.items():
         setattr(sub, key, value)
+
+    # 博主订阅的「同步」是一个意图，不是一个字段：``sync_videos``（拉不拉）与
+    # ``auto_download``（下不下）必须一起写。只打开前者会造出「内容登记了、
+    # media_asset 里没有」的孤儿内容——素材库是 MediaAsset JOIN ContentItem，
+    # 用户在素材库里永远看不到它。见 app/domain/subscription_switches.py。
+    from app.domain.subscription_switches import is_creator, set_sync_intent, sync_intent_on
+
+    if is_creator(sub) and ({"sync_videos", "auto_download"} & changes.keys()):
+        set_sync_intent(sub, on=sync_intent_on(changes))
 
 
 @router.put("/subscriptions/{sub_id}", response_model=SubscriptionOut)
