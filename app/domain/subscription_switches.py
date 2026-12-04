@@ -1,4 +1,4 @@
-"""订阅开关的语义收拢：博主订阅只有一个「同步」开关。
+"""订阅开关的语义收拢：每一类订阅都只有一个「同步」开关。
 
 背景（真实缺陷）：``subscription`` 上有两个布尔字段——
 
@@ -10,8 +10,15 @@
 （``GET /api/assets``）是 ``MediaAsset JOIN ContentItem``，于是「同步成功，素材库里
 什么都没有」。线上实测出现过 133 条这样的孤儿内容。
 
-所以对 ``source_type == "creator"`` 的行，两个字段必须**同生同死**，由这里统一写，
-不允许任何调用方只写一个。
+所以两个字段必须**同生同死**，由这里统一写，不允许任何调用方只写一个。
+
+范围（2026-12-04 扩到收藏/稍后再看）：最初只收拢了博主订阅，因为孤儿内容里
+71 条来自博主。补查发现剩下 62 条全部来自「我的收藏」（账号级收藏开关只写
+``enabled``，从不写 ``auto_download``）——同一个病。账号级开关现在也走
+:func:`set_sync_intent`，所以``收藏同步``与``稍后再看``打开即下载。
+
+``sync_videos`` 仍只对博主有意义（它是「拉不拉博主投稿」的二级开关），收藏/稍后
+再看的``sync_videos`` 保持原值不动，只写 ``auto_download``。
 """
 
 from __future__ import annotations
@@ -25,11 +32,11 @@ def is_creator(sub: Subscription) -> bool:
 
 
 def set_sync_intent(sub: Subscription, *, on: bool) -> None:
-    """把博主订阅的同步意图写成一个值：``on=True`` = 拉取并下载。
+    """把订阅的同步意图写成一个值：``on=True`` = 拉取并下载。
 
-    非博主订阅（收藏夹/点赞/合集）只有一个 ``enabled`` 开关，它们没有
-    ``sync_videos`` 语义，调用方不该用本函数，直接写 ``auto_download`` 即可；
-    这里对非博主行只写 ``auto_download``，不碰 ``sync_videos``。
+    所有来源类型都写 ``auto_download``（下载是共同的后果）。``sync_videos`` 只对
+    博主有意义——收藏/稍后再看没有"要不要拉这一层"的第二个开关，它们的
+    ``sync_videos`` 保持原值不动，免得凭空给它们加一层语义。
     """
     sub.auto_download = on
     if is_creator(sub):

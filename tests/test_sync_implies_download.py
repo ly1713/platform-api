@@ -160,6 +160,82 @@ def test_favorite_subscription_has_no_second_switch(client, session):
     assert row.auto_download is True
 
 
+# ------------------ 1b. 收藏 / 稍后再看：账号级开关打开也要会下载（62 条孤儿的来源）
+
+
+def test_account_favorite_switch_on_means_download_too(client, session):
+    """账号级「收藏同步」打开后，auto_download 必须同时为真。
+
+    NAS 上 133 条孤儿内容里有 62 条来自收藏——账号级开关只写了 ``enabled``，
+    同步照常往 ``content_item`` 写行，却不建 ``media_asset``。用户界面上只有
+    「收藏同步」一个开关，所以它必须等于「同步并下载」。
+    """
+    acc = _account(session)
+
+    r = client.put(f"/api/accounts/{acc.id}/sync-switches/favorite", json={"enabled": True})
+    assert r.status_code == 200, r.text
+
+    session.expire_all()
+    row = session.scalars(select(Subscription).where(Subscription.source_type == "favorite")).one()
+    assert row.enabled is True
+    assert row.auto_download is True, "账号级收藏开关只写 enabled 会造出素材库看不见的孤儿"
+
+
+def test_account_favorite_switch_off_also_stops_downloads(client, session):
+    acc = _account(session)
+    client.put(f"/api/accounts/{acc.id}/sync-switches/favorite", json={"enabled": True})
+    client.put(f"/api/accounts/{acc.id}/sync-switches/favorite", json={"enabled": False})
+
+    session.expire_all()
+    row = session.scalars(select(Subscription).where(Subscription.source_type == "favorite")).one()
+    assert row.enabled is False and row.auto_download is False
+
+    # 再打开：复用同一行，两个字段一起回来
+    client.put(f"/api/accounts/{acc.id}/sync-switches/favorite", json={"enabled": True})
+    session.expire_all()
+    row = session.get(Subscription, row.id)
+    assert row.enabled is True and row.auto_download is True
+
+
+def test_watch_later_switch_on_means_download_too(client, session):
+    """B站「稍后再看」是同一套账号级开关，必须同样收拢。"""
+    acc = _account(session, platform="bilibili")
+    sub = Subscription(
+        account_id=acc.id, platform="bilibili", source_type="watch_later",
+        remote_id="WL1", title="稍后再看", enabled=False,
+    )
+    session.add(sub)
+    session.commit()
+
+    client.put(f"/api/accounts/{acc.id}/sync-switches/watch_later", json={"enabled": True})
+    session.expire_all()
+    row = session.scalars(
+        select(Subscription).where(Subscription.source_type == "watch_later")
+    ).one()
+    assert row.enabled is True and row.auto_download is True
+    assert row.sync_videos is False, "稍后再看没有第二层开关，不该被顺手打开"
+
+
+def test_favorite_switch_actually_produces_visible_assets(client, session, monkeypatch):
+    """端到端：账号级收藏开关打开 → 跑真实同步 → 素材库查得到。"""
+    acc = _account(session)
+    _patch_fetch(monkeypatch, "douyin", [_item("fav1"), _item("fav2")])
+
+    assert client.put(
+        f"/api/accounts/{acc.id}/sync-switches/favorite", json={"enabled": True}
+    ).status_code == 200
+    session.expire_all()
+    sub = session.scalars(select(Subscription).where(Subscription.source_type == "favorite")).one()
+
+    asyncio.run(sync_service.run_subscription_sync(session, sub))
+
+    assert len(session.scalars(select(ContentItem)).all()) == 2
+    assert len(session.scalars(select(MediaAsset)).all()) == 2
+    rows = client.get("/api/assets").json()
+    listed = rows["items"] if isinstance(rows, dict) else rows
+    assert len(listed) == 2, f"收藏同步后素材库应看到 2 条，实际 {len(listed)} 条"
+
+
 # ------------------------------------- 2. 端到端：收拢之后素材库里真的查得到
 
 

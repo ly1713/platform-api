@@ -7,7 +7,8 @@
 - ``PUT  /api/accounts/{id}/sync-switches/{key}``      打开/关闭某一类（收藏/稍后再看/关注列表）
 
 约定：
-- 收藏 / 稍后再看：默认**关闭**，必须手动打开；打开即建订阅（不存在时按平台的单例源创建）。
+- 收藏 / 稍后再看：默认**关闭**，必须手动打开；打开即建订阅（不存在时按平台的单例源创建），
+  并且打开就是「同步并下载」（``auto_download`` 同期变成 true）——账号级没有第二层开关。
 - 关注列表：默认**开启**（导入关注即跟踪关系），但「同步博主名下视频」是更高一级的
   手动开关，落在 ``subscription.sync_videos``，不在本模块的账号级开关里。
 - 本模块只负责"开关状态"，不在这里发起拉取；"是否真的同步了"看 sync_run（含 updated）。
@@ -171,6 +172,8 @@ async def update_switch(account_id: int, key: str, body: SwitchIn, db: Session =
             detail=f"{get_adapter(account.platform).label} 的「{_KIND_LABELS[key][0]}」不是账号级单例源",
         )
 
+    from app.domain.subscription_switches import set_sync_intent
+
     sub = _singleton_sub(db, account.id, key)
     if sub is None:
         # 收藏是"整个账号"级别的单例源，remote_id 由平台决定（抖音为 sec_user_id）。
@@ -196,9 +199,14 @@ async def update_switch(account_id: int, key: str, body: SwitchIn, db: Session =
             # scheduler scan skips it.
             enabled=body.enabled,
         )
+        # 打开「收藏同步」就等于要下载：只写 enabled 会造出素材库里看不见的孤儿
+        # 内容（NAS 上实测 62 条全部来自收藏）。见 app/domain/subscription_switches.py。
+        set_sync_intent(sub, on=body.enabled)
         db.add(sub)
     else:
         sub.enabled = body.enabled
+        # 同一把伞：开关状态与"下不下"必须一起变。
+        set_sync_intent(sub, on=body.enabled)
         # 复活被移除过的来源：唯一约束 (account_id, source_type, remote_id) 不看 deleted_at
         if sub.deleted_at is not None:
             sub.deleted_at = None
