@@ -117,13 +117,24 @@ def _creator_subs(db: Session, *, archived: bool = False) -> list[Subscription]:
     )
 
 
-@router.get("", response_model=list[schemas.FollowedCreatorOut])
-def list_followed_creators(
+def list_followed_creators_projection(
+    db: Session,
+    *,
     platform: str | None = None,
     account_id: int | None = None,
-    archived: bool = Query(False, description="true = 列出已归档的博主（用于归档弹窗）"),
-    db: Session = Depends(get_db),
-):
+    archived: bool = False,
+) -> list[dict]:
+    """「关注博主」列表的**纯业务函数**：不碰 FastAPI 参数解析，可直接调用。
+
+    为什么单独抽出来：``/api/skills/followed-creators`` 要复用同一套投影
+    （保证 AI 看到的 id 与前端一致），而**直接调用一个路由函数**是错的——
+    FastAPI 只在走 HTTP 时才解析参数，直接调用拿到的是 ``Query(False)``
+    这种**对象**，它恒为真。历史上就因此走了「只看归档」分支，线上 238 个
+    博主始终返回空列表，HTTP 200、无任何报错（MCP 的
+    ``list_followed_creators`` 长期 ``count=0``）。
+
+    结论：路由函数只做「解析参数 → 调这里 → 返回」，跨端点复用一律走本函数。
+    """
     rows = _creator_subs(db, archived=archived)
     if platform:
         rows = [r for r in rows if r.platform == platform]
@@ -137,6 +148,18 @@ def list_followed_creators(
         # 列表顺序交给前端按用户选的排序键处理；这里只保证稳定输出。
         rows.sort(key=lambda r: r.id)
     return [_out(r, profiles.get((r.platform, r.remote_id))) for r in rows]
+
+
+@router.get("", response_model=list[schemas.FollowedCreatorOut])
+def list_followed_creators(
+    platform: str | None = None,
+    account_id: int | None = None,
+    archived: bool = Query(False, description="true = 列出已归档的博主（用于归档弹窗）"),
+    db: Session = Depends(get_db),
+):
+    return list_followed_creators_projection(
+        db, platform=platform, account_id=account_id, archived=archived
+    )
 
 
 class RefreshIn(BaseModel):

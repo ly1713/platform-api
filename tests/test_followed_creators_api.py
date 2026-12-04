@@ -587,3 +587,38 @@ def test_followed_at_is_the_subscription_creation_time(client, session, monkeypa
 
     followed_at = client.get("/api/followed-creators").json()[0]["followed_at"]
     assert followed_at == sub.created_at.isoformat()
+
+
+def test_skills_followed_creators_returns_live_rows_not_archived(client, session, monkeypatch):
+    """守 ``/api/skills/followed-creators`` 不能静默返回空列表。
+
+    历史 bug：该端点为了复用投影逻辑**直接调用** ``list_followed_creators``，
+    但直接调用时 FastAPI 不解析参数，``archived`` 拿到的是 ``Query(False)``
+    对象而非 ``False``；对象是真值，于是走了「只看归档」分支。线上 238 个博主
+    一直返回 ``count=0``，HTTP 仍是 200，任何以「接口通不通」为标准的测试都
+    发现不了——所以这里断言的是**内容**，而且同时覆盖两个方向：
+    活着的有数据、归档的也要真的有数据。
+    """
+    from app.modules.bilibili import BilibiliAdapter
+
+    acc = _account(session)
+    monkeypatch.setattr(
+        BilibiliAdapter, "list_followings",
+        _fake_followings([_author("1001", "老饭骨"), _author("1002", "影视飓风")]),
+    )
+    assert client.post("/api/followed-creators/refresh", json={"account_id": acc.id}).json()["count"] == 2
+
+    raw = client.post("/api/ai/keys", json={"name": "fc-test", "scopes": ["read"]}).json()["api_key"]
+    H = {"Authorization": f"Bearer {raw}"}
+
+    r = client.get("/api/skills/followed-creators", headers=H)
+    assert r.status_code == 200, r.text
+    assert {x["author_name"] for x in r.json()} == {"老饭骨", "影视飓风"}
+
+    # 归档一位：活着的那边少一个，archived 那边必须恰好是他。
+    sub_id = session.query(Subscription).filter_by(remote_id="1002").one().id
+    assert client.delete(f"/api/followed-creators/{sub_id}").status_code == 200
+
+    live = client.get("/api/skills/followed-creators", headers=H).json()
+    assert [x["author_name"] for x in live] == ["老饭骨"]
+    assert live[0]["archived_at"] is None

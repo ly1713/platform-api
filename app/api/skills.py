@@ -201,10 +201,13 @@ def skill_list_followed_creators(
     复用前端 /api/followed-creators 的投影逻辑（creator 订阅 + 博主资料），
     保证 AI 看到的 id 与前端一致，可直接用于 trigger_sync / 博主同步。
     """
-    from app.api.followed_creators import list_followed_creators as _list_fc
+    # 调**投影函数**而不是路由函数：路由函数的 ``archived: bool = Query(False)``
+    # 只有走 HTTP 才被 FastAPI 解析，直接调用会拿到恒为真的 Query 对象，静默
+    # 变成「只看归档」（历史 bug，线上 238 个博主返回空）。
+    from app.api.followed_creators import list_followed_creators_projection
 
     t0 = time.time()
-    rows = _list_fc(platform=platform, account_id=account_id, db=db)
+    rows = list_followed_creators_projection(db, platform=platform, account_id=account_id)
     _log(db, key.id, "list_followed_creators", f"platform={platform}", "ok", int((time.time() - t0) * 1000))
     return rows
 
