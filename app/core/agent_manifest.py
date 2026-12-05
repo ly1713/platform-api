@@ -326,15 +326,68 @@ BREAKDOWN_TOOLS: tuple[dict, ...] = (
     },
 )
 
+# 视频理解外移工具：转发 /api/agent/understanding/*。
+# 独立 scope 而不是复用 ``breakdown``：两者是不同工位（一个看画面、一个写论证），
+# 用户可能只想外派其中一个。共用 scope 会让「我只想外派拆解」变成不得不连理解一起放开。
+UNDERSTAND_SCOPE = "understand"
+
+UNDERSTAND_TOOLS: tuple[dict, ...] = (
+    {
+        "name": "list_pending_understanding",
+        "method": "GET",
+        "path": "/api/agent/understanding/pending",
+        "scope": "read",
+        "summary": "列出等着外部视频理解的素材",
+    },
+    {
+        "name": "get_understanding_packet",
+        "method": "GET",
+        "path": "/api/agent/understanding/{asset_id}/packet",
+        "scope": "read",
+        "summary": "取一条素材的理解料包（含签名视频地址与提示词，不建租约）",
+    },
+    {
+        "name": "get_understanding_media",
+        "method": "POST",
+        "path": "/api/agent/understanding/{asset_id}/media",
+        "scope": "read",
+        "summary": "重新签发视频下载地址（料包里的链接 15 分钟后过期时用）",
+    },
+    {
+        "name": "claim_understanding",
+        "method": "POST",
+        "path": "/api/agent/understanding/{asset_id}/claim",
+        "scope": UNDERSTAND_SCOPE,
+        "summary": "认领素材，返回租约与料包",
+    },
+    {
+        "name": "submit_understanding_report",
+        "method": "POST",
+        "path": "/api/agent/understanding/{asset_id}/report",
+        "scope": UNDERSTAND_SCOPE,
+        "summary": "回传视频理解结果（需 lease_token）",
+    },
+    {
+        "name": "release_understanding",
+        "method": "POST",
+        "path": "/api/agent/understanding/{asset_id}/release",
+        "scope": UNDERSTAND_SCOPE,
+        "summary": "放弃认领，把素材还回队列",
+    },
+)
+
 RESOURCES: tuple[dict, ...] = (
     {"uri": "breakdown://contract", "summary": "报告输出契约（字段 / 类型 / 样例 / 硬性规则）"},
     {"uri": "breakdown://rules/hook-criteria", "summary": "当前生效的爆点判据表"},
     {"uri": "breakdown://packet/{asset_id}", "summary": "完整料包全文（料包大时读它）"},
+    {"uri": "understand://contract", "summary": "视频理解输出契约（字段 / 维度 / 样例 / 硬性规则）"},
+    {"uri": "understand://packet/{asset_id}", "summary": "视频理解料包全文（含提示词与视频地址）"},
 )
 
 SCOPES: dict[str, str] = {
-    "read": "查询类（含取拆解料包）",
+    "read": "查询类（含取拆解/理解料包）",
     BREAKDOWN_SCOPE: "认领拆解任务并回传报告",
+    UNDERSTAND_SCOPE: "认领视频理解任务并回传结果",
     "operate": "建任务 / 登录等写操作",
     "admin": "设置类",
 }
@@ -351,13 +404,21 @@ GROUPS: dict[str, dict[str, str]] = {
         "title": "爆款拆解（外部 Agent 执行）",
         "note": "平台发料、你出报告：认领拿租约，按契约回传。只读 Key 能看料，交作业需要 breakdown 权限。",
     },
+    "understand": {
+        "title": "视频理解（外部 Agent 执行）",
+        "note": "平台给录像与提示词、你出画面理解：料包里带短时视频链接，交作业需要 understand 权限。",
+    },
 }
 
 
 def all_tools() -> list[dict]:
-    """全部对外工具（平台能力 + 拆解外移），顺序即界面展示顺序。"""
+    """全部对外工具，顺序即界面展示顺序。"""
     items: list[dict] = []
-    for group, tools in (("platform", SKILL_TOOLS), ("breakdown", BREAKDOWN_TOOLS)):
+    for group, tools in (
+        ("platform", SKILL_TOOLS),
+        ("breakdown", BREAKDOWN_TOOLS),
+        ("understand", UNDERSTAND_TOOLS),
+    ):
         for tool in tools:
             items.append({**tool, "group": group})
     return items

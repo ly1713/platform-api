@@ -121,6 +121,61 @@ def render_agent_schema() -> str:
     )
 
 
+def build_external_prompt(
+    *,
+    category: str,
+    label: str,
+    focus: str,
+    dimensions: list[dict],
+    available_categories: list[dict],
+    transcript: str,
+    evidence_class: str = "words",
+    note: str = "",
+) -> str:
+    """外部执行方用的完整提示词（料包 ``prompt`` 字段）。
+
+    为什么不直接复用 ``understand_service.build_prompt``：那个函数输出的是内部格式
+    ——``{"type": ..., "confidence": 0.0}``，而外部的类型由它自己修正后**单独回传**
+    （``reported_category``），confidence 平台不采信。把内部格式原样发出去，外部会
+    照抄，于是两条路径写进库的字段就永远差一层转换，早晚对不上。
+
+    这里输出的是**契约里的三个字段**，不多不少。两者的共同点（硬性要求、字段表、
+    截断文案）都来自本模块，差异只有「谁负责修改类型」这一件事。
+    """
+    # 类型校验是外部的强项：它有完整视频，而平台的判类只看标题/作者/时长/转录。
+    # 所以允许它改判，但必须回传，平台据此修正 auto_category。
+    cat_lines = "、".join(f"{c.get('key')}（{c.get('label')}）" for c in available_categories)
+    dim_lines = "\n".join(
+        f"- {d.get('key')}（{d.get('name')}）：{d.get('ask')}"
+        + ("　※通用维度，若不适用于该类视频可省略" if d.get("generic") else "")
+        for d in dimensions
+        if isinstance(d, dict) and d.get("key")
+    )
+    rules = "".join(f"{i}. {r.text}\n" for i, r in enumerate(HARD_RULES, start=1))
+    field_lines = "\n".join(f'  "{f.key}": {f.prompt_literal}' for f in OUTPUT_FIELDS)
+    body = (
+        f"{PROMPT_PREAMBLE}\n"
+        f"【本类型】{label}（{category}）\n"
+        f"【本类型关注点】{focus}\n"
+        f"【维度定义】逐条判断；不适用的可省略，但不要编造：\n{dim_lines}\n"
+        f"【可改判】平台的初判只看了标题与转录。若你观看视频后认为类型不对，"
+        f"请把结论写进你的回答，并在回传时报出正确类型（可选：{cat_lines}）。\n"
+        f"【输出 JSON 结构】\n{{\n{field_lines}\n}}\n"
+        f"硬性要求：\n{rules}"
+    )
+    if evidence_class:
+        # 与内部同源：缺了这段，模型会在「没有台词」的舞蹈视频上把结构填成空。
+        from app.core.evidence_class import evidence_guidance
+
+        body += "\n【证据优先级】" + evidence_guidance(evidence_class) + "\n"
+    if note:
+        body += "\n【补充说明】" + note + "\n"
+    text = (transcript or "").strip()
+    if text:
+        body += f"\n【参考转录】\n{text}"
+    return body
+
+
 def schema_description() -> dict:
     """结构化版本的输出契约（料包 ``rules.output_schema`` 用）。"""
     return {

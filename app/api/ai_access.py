@@ -11,15 +11,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core import api_auth, security
+from app.core import agent_manifest, api_auth, security
 from app.db import get_db
 from app.models import ApiCallLog, ApiKey
 
 router = APIRouter(prefix="/api/ai", tags=["ai-access"], dependencies=[Depends(security.require_admin)])
 
-# ``breakdown`` 是拆解外移后新增的 scope：只读 Key 能取料，认领/回传需要它。
-# 这样「让 agent 看看料」与「让 agent 交作业」可以分别授权。
-_VALID_SCOPES = {"read", "operate", "admin", "breakdown"}
+# 合法 scope 从清单目录推导，不在这里另写一份。
+# 写死过一次的后果：新增 ``understand`` 后，创建 Key 的接口仍然拒绝它，而界面上
+# 已经把它列出来了——用户复制一个「界面允许、接口不接受」的 scope 只会撞 422。
+_VALID_SCOPES = frozenset(agent_manifest.SCOPES)
 
 
 class KeyCreate(BaseModel):

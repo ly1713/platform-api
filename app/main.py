@@ -11,6 +11,7 @@ from starlette.routing import Mount, Route
 from app.api import (
     accounts,
     agent_breakdown,
+    agent_understanding,
     ai_access,
     analytics,
     assets,
@@ -171,6 +172,7 @@ app.include_router(analytics.router)
 app.include_router(ai_access.router)
 app.include_router(skills.router)
 app.include_router(agent_breakdown.router)
+app.include_router(agent_understanding.router)
 app.include_router(model_access.router)
 app.include_router(system.router)
 app.include_router(system.public_router)

@@ -28,6 +28,11 @@ def test_every_non_public_api_route_rejects_anonymous_requests(anon_client):
         # 缺什么 / 怎么补"。挡在 require_admin 后面会让首次进入/会话过期的用户
         # 只拿到 401，表现为交互黑洞。返回内容只有组件名与可用性，无凭证。
         "/api/system/capabilities",
+        # 外部 agent 的签名下载通道：凭证是 URL 里的 HMAC 签名，不是会话。挂在
+        # require_admin 后面这条路就没意义（下载器带不了自定义头），放开又不安全，
+        # 所以用「绑死 asset_id + key_id + 过期时刻」的短时签名（15 分钟）。
+        # 未带签名一律 403，不会退化成 422——参数声明成可选就是为了这个。
+        "/api/agent/media/{asset_id}",
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",
