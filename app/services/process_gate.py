@@ -278,7 +278,12 @@ def enqueue_process_jobs(
             pending.add((job_type, asset.id))
             reserved.add(asset.id)
             created += 1
-        # 入队即置状态，前端轮询能立刻看到（与手动 API 行为一致）。
-        asset.understand_status = "pending"
+        if result.queued_jobs:
+            # 入队即置状态，前端轮询能立刻看到（与手动 API 行为一致）。
+            asset.understand_status = "pending"
+        elif "understand_video" in result.skipped_steps:
+            # 平台明确跳过时不写 pending：写了就是「显示排队中但队列里什么都没有」，
+            # 用户会一直等一个永远不会开始的加工。留空让前端按步骤状态说话。
+            asset.understand_status = ""
     db.commit()
     return created

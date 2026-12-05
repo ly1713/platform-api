@@ -52,6 +52,28 @@ def _ai_schedule_hold(db: Session) -> dict:
     }
 
 
+def _understand_skip_out(db: Session, asset: MediaAsset, result) -> dict | None:
+    """把「平台跳过了理解」如实回给前端，并把素材状态改回未开始。
+
+    写 ``understand_status="pending"`` 的前提是**真的排进队列**了。跳过的情形下写
+    pending，界面就会显示「排队中」直到用户永远等下去——NAS 上实测过 277 条这种。
+    """
+    if "understand_video" not in result.skipped_steps:
+        return None
+    from app.services.understand_dispatch import Decision, SKIP, setup_hint
+
+    row = db.scalar(
+        select(PipelineStep)
+        .where(PipelineStep.run_id == result.run.id, PipelineStep.step == "understand_video")
+        .limit(1)
+    )
+    reason = (row.skip_reason if row is not None else "") or "skipped"
+    # 素材层状态与步骤层保持一致：之前已在 pending 的（例如门控写过）要撤掉。
+    if asset.understand_status == "pending":
+        asset.understand_status = ""
+    return {"skipped": reason, "hint": setup_hint(db, Decision(SKIP, reason))}
+
+
 # 导出格式全集。**加新格式只改这一处**：``ExportRequest`` 校验它，
 # ``mcp_server`` 的工具描述也照它写。
 EXPORT_FORMATS = ("md", "json", "breakdown")
@@ -1075,12 +1097,15 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
         )
     except WorkflowInputError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    asset.understand_status = "pending"
+    skipped = _understand_skip_out(db, asset, result)
+    if result.queued_jobs:
+        asset.understand_status = "pending"
     db.commit()
     return {
         "job_id": result.queued_jobs[0] if result.queued_jobs else None,
         "run_id": result.run.id,
         "tier": tier,
+        **(skipped or {}),
         **_ai_schedule_hold(db),
     }
 
@@ -1112,11 +1137,14 @@ def enqueue_reclassify(
         )
     except WorkflowInputError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    asset.understand_status = "pending"
+    skipped = _understand_skip_out(db, asset, result)
+    if result.queued_jobs:
+        asset.understand_status = "pending"
     db.commit()
     return {
         "job_id": result.queued_jobs[0] if result.queued_jobs else None,
         "run_id": result.run.id,
+        **(skipped or {}),
         **_ai_schedule_hold(db),
     }
 

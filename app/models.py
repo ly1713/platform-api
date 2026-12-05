@@ -430,8 +430,11 @@ class PipelineStep(Base):
         ForeignKey("pipeline_run.id", ondelete="CASCADE"), index=True
     )
     step: Mapped[str] = mapped_column(String(32), index=True)
-    # waiting_prerequisite/ready/queued/running/done/error/skipped
+    # waiting_prerequisite/ready/queued/running/done/error/skipped/external
     status: Mapped[str] = mapped_column(String(24), default="waiting_prerequisite", index=True)
+    # 稳定原因码（skipped 时才有值，见 app/services/understand_dispatch.py）。
+    # 存码不存句子：前端按码翻译，文案改了历史行还能读。
+    skip_reason: Mapped[str] = mapped_column(String(64), default="")
     depends_on: Mapped[list] = mapped_column(JSON, default=list)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     job_id: Mapped[int | None] = mapped_column(
@@ -741,6 +744,33 @@ class BreakdownClaim(Base):
     lease_until: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     # 已被认领过几次（含接管）。超过 breakdown_max_attempts 后不再放给外部，
     # 由回收流程落成一个**可见**的 error，不允许静默卡在 pending。
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class UnderstandingClaim(Base):
+    """视频理解认领租约：一素材一行（asset_id 唯一）。
+
+    与 :class:`BreakdownClaim` 同形同义（谁在做、租约到什么时候、被认领过几次），
+    分开建表是因为两者的"待认领"集合由不同的判定点产生：拆解看 viral_breakdown 的
+    状态，理解看 pipeline_step 是否停在 ``external``。共用一张表就得在列里加类型
+    判别，反而让两边的查询都要多一个条件。
+
+    索引必须在模型里声明，不能只写在迁移里——桌面端全新安装走 ``create_all``，
+    只存在于迁移的索引会让新装用户缺索引（tests/test_sqlite_hardening.py 守着这条）。
+    """
+
+    __tablename__ = "understanding_claim"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("media_asset.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    agent_name: Mapped[str] = mapped_column(String(120), default="")
+    # 认领凭据（随机 token）：A 的租约过期后 B 接手，A 迟到的回传不能覆盖 B 的结果。
+    lease_token: Mapped[str] = mapped_column(String(64), default="")
+    claimed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    lease_until: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 

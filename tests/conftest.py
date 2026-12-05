@@ -110,6 +110,55 @@ def session(_engine):
         db.close()
 
 
+def seed_usable_models(db, work_types=("video_understanding", "cover_classify")):
+    """给这些工作类型配上「现在真的能用」的主模型。
+
+    视频理解入队前会先判定槽位是否可用（见 app/services/understand_dispatch.py）：
+    未配置时步骤会被跳过而不是入队。所以任何**断言"理解真的跑起来了"**的测试都必须
+    先调这个函数——否则它测的是"跳过"路径，断言会莫名其妙地失败。
+    """
+    from app.core.crypto import encrypt_credential
+    from app.models import AiModel, AiProvider, ModelAssignment
+    from app.services.model_probe import _PROBE_VERSION
+
+    provider = AiProvider(
+        name="test-provider",
+        preset_key="custom",
+        protocol="openai",
+        base_url="https://api.example.com/v1",
+        # 必须是 dict：_provider_api_key 从解出来的 payload 里取 "api_key"。
+        api_key_encrypted=encrypt_credential({"api_key": "sk-test"}),
+        enabled=True,
+        config_revision=1,
+    )
+    db.add(provider)
+    db.flush()
+    # 能力项必须带上 config_revision 与 probe_version，否则 capabilities_of 会把它们
+    # 判成 stale（供应商连接变更 / 探针升级），模型看起来"分配了但不可用"。
+    def cap(**extra):
+        return {
+            "value": True,
+            "source": "probe",
+            "config_revision": 1,
+            "probe_version": _PROBE_VERSION,
+            **extra,
+        }
+
+    caps = {
+        "text": cap(),
+        "json": cap(),
+        "image": cap(),
+        "video": cap(transport="openai_video_url"),
+    }
+    model = AiModel(provider_id=provider.id, model_key="test-model", capabilities=caps)
+    db.add(model)
+    db.flush()
+    for work_type in work_types:
+        db.add(ModelAssignment(work_type=work_type, primary_model_id=model.id))
+    db.commit()
+    return model
+
+
 @pytest.fixture()
 def _app_with_overrides(_db_env, _engine, monkeypatch):
     """把 app 的 get_db 覆盖到独立内存库；关闭调度器与 init_db 连库。"""

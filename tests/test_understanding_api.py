@@ -8,6 +8,8 @@
 - 鉴权：无 token → 401。
 """
 
+from conftest import seed_usable_models
+
 
 def _seed_asset(db, *, video_file="v.mp4", relative_path="douyin/a/1"):
     from app.models import ContentItem, MediaAsset, Transcript
@@ -25,6 +27,9 @@ def _seed_asset(db, *, video_file="v.mp4", relative_path="douyin/a/1"):
     db.add(a)
     db.flush()
     db.add(Transcript(asset_id=a.id, full_text="测试转录", language="zh", model="base"))
+    # 本文件断言的是「入队 API 真的建了 job」。理解入队前会先判定模型槽位是否可用
+    # （app/services/understand_dispatch.py），所以前提必须在这里一次性配好。
+    seed_usable_models(db)
     db.commit()
     return c.id, a.id
 

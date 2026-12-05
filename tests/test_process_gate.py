@@ -1,6 +1,8 @@
 """素材分档加工：模型结构与门控纯函数测试。"""
 from sqlalchemy.exc import IntegrityError
 
+from conftest import seed_usable_models
+
 
 def test_tiered_models_exist(session):
     from app.models import VideoUnderstanding, ContentItem, MediaAsset
@@ -352,6 +354,8 @@ def test_enqueue_inflight_budget_counts_running_and_frees_on_done(_engine):
 
     db = sessionmaker(bind=_engine)()
     settings = dict(_GATE, top_pct=1.0, budget=1)
+    # 本用例要观察「理解 job 在途 → 完成 → 额度释放」，前提是理解真的会入队。
+    seed_usable_models(db)
 
     c1, a1 = _mk_ready(db, "hot1", like=5000, comment=0)
     assert enqueue_process_jobs(db, [c1], settings=settings) == 1

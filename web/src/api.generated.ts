@@ -403,6 +403,7 @@ export interface BreakdownDispatchOut {
   "tier"?: string | null
   "ai_schedule_held"?: boolean | null
   "ai_next_open_at"?: string | null
+  "skipped"?: string | null
   "executor"?: "internal" | "external"
   "prerequisites"?: string | null
 }
@@ -846,6 +847,7 @@ export interface JobRefOut {
   "tier"?: string | null
   "ai_schedule_held"?: boolean | null
   "ai_next_open_at"?: string | null
+  "skipped"?: string | null
 }
 
 /** JobStatusOut */

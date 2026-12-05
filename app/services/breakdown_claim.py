@@ -12,12 +12,14 @@
 
 红线：本模块只碰 ``breakdown_claim`` 与 ``viral_breakdown.status``；报告内容
 的归一化在 ``core.breakdown_contract``，料包组装在 ``services.breakdown_packet``。
+
+租约的**算法**在 ``services.claim_lease``（与视频理解共用同一套）；本模块只负责
+拆解特有的部分：认领时把报告置成 ``doing``、发事件、过期后是兜底还是报错。
 """
 
 from __future__ import annotations
 
-import secrets
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,38 +27,35 @@ from sqlalchemy.orm import Session
 from app.core import events
 from app.core.breakdown_settings import get_breakdown_settings
 from app.models import BreakdownClaim, MediaAsset, ViralBreakdown
+from app.services import claim_lease
+from app.services.claim_lease import (
+    ClaimConflict,
+    ClaimExhausted,
+    is_live,
+    lease_deadline,
+    now_utc,
+)
 
-# 租赁冲突 / 过期 / 已达上限。全部由 API 层翻译成 409（可重试的状态冲突），
-# 而不是 422——格式没错，是时机不对，外部据此重新认领而不是改报告。
-class ClaimConflict(Exception):
-    """认领/回传的时机冲突（已被他人持有、租约过期、token 不匹配等）。"""
+__all__ = [
+    "ClaimConflict",
+    "ClaimExhausted",
+    "claim_breakdown",
+    "complete_claim",
+    "expired_claims",
+    "get_claim",
+    "is_live",
+    "reconcile_claims",
+    "release_claim",
+    "verify_lease",
+]
 
-
-class ClaimExhausted(ClaimConflict):
-    """该素材的认领次数已用尽，不再外放。"""
-
-
-def _now() -> datetime:
-    return datetime.utcnow()
-
-
-def _lease_deadline(minutes: int, now: datetime | None = None) -> datetime:
-    return (now or _now()) + timedelta(minutes=max(1, int(minutes)))
+# 兼容旧名字：本模块历史上导出了这两个下划线函数，测试与调用方可能还在用。
+_now = now_utc
+_lease_deadline = lease_deadline
 
 
 def get_claim(db: Session, asset_id: int) -> BreakdownClaim | None:
     return db.scalar(select(BreakdownClaim).where(BreakdownClaim.asset_id == asset_id))
-
-
-def is_live(claim: BreakdownClaim | None, now: datetime | None = None) -> bool:
-    """租约是否仍然有效（有人正在做，别人不该抢）。
-
-    ``lease_until`` 为 ``None`` 时按「无效」处理：那说明行写坏了，把它当成
-    有效租约会让素材永久锁死，而按无效处理最坏只是被重复认领。
-    """
-    if claim is None or not claim.lease_token or claim.lease_until is None:
-        return False
-    return claim.lease_until > (now or _now())
 
 
 def _ensure_breakdown_row(db: Session, asset_id: int) -> ViralBreakdown:
@@ -66,6 +65,46 @@ def _ensure_breakdown_row(db: Session, asset_id: int) -> ViralBreakdown:
         row = ViralBreakdown(asset_id=asset_id, status="pending")
         db.add(row)
     return row
+
+
+class _BreakdownStore:
+    """把 ``breakdown_claim`` 接进通用租约算法。"""
+
+    label = "素材"
+
+    def __init__(self, db: Session) -> None:
+        self.db = db
+
+    def get(self, asset_id: int) -> BreakdownClaim | None:
+        return get_claim(self.db, asset_id)
+
+    def new(self, asset_id: int) -> BreakdownClaim:
+        row = BreakdownClaim(asset_id=asset_id)
+        self.db.add(row)
+        return row
+
+    def on_claimed(self, claim: BreakdownClaim, agent_name: str) -> None:
+        row = _ensure_breakdown_row(self.db, claim.asset_id)
+        # doing 表示「有人在做」：UI 与 workflow_engine 都认这个状态，不必认识租约。
+        if row.status in ("pending", "error"):
+            row.status = "doing"
+            row.error = ""
+        events.publish(
+            "breakdown_claim",
+            {
+                "asset_id": claim.asset_id,
+                "agent": agent_name,
+                "lease_until": claim.lease_until.isoformat(),
+            },
+            db=self.db,
+        )
+        self.db.commit()
+        self.db.refresh(claim)
+
+    def on_renewed(self, claim: BreakdownClaim, agent_name: str) -> None:
+        _ensure_breakdown_row(self.db, claim.asset_id)
+        self.db.commit()
+        self.db.refresh(claim)
 
 
 def claim_breakdown(
@@ -78,87 +117,31 @@ def claim_breakdown(
 ) -> tuple[BreakdownClaim, bool]:
     """认领一条素材，返回 ``(认领行, 是否新建/续租成功)``。
 
-    语义（设计 §3.2）：
-
-    - 无人认领或租约已过期 → 建/续租约，``attempts += 1``，返回**新** token。
-    - **同一 agent** 在有效租约内重复认领 → 返回**同一** token（幂等，重试不丢租约）。
-    - **别的 agent** 在有效租约内认领 → ``ClaimConflict``（附剩余分钟数）。
-    - ``attempts`` 已达上限 → ``ClaimExhausted``。
-
-    ``attempts`` 每次「拿到新租约」都 +1，幂等重复认领不 +1：它是「平台把这条
-    素材交给外部的次数」，不是「agent 重试了几次」。
+    语义见 ``services.claim_lease.claim``；本函数只负责拆解特有的两个前提：
+    素材必须存在且未删除，租期/上限取自拆解设置。
     """
-    current = now or _now()
+    current = now or now_utc()
     s = settings_map if settings_map is not None else get_breakdown_settings(db)
-    lease_min = int(s.get("claim_lease_min") or 30)
-    max_attempts = int(s.get("max_attempts") or 3)
-
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
         raise ClaimConflict(f"素材不存在: {asset_id}")
 
-    name = (agent_name or "").strip()[:120] or "unknown"
-    claim = get_claim(db, asset_id)
-
-    if claim is not None and is_live(claim, current):
-        if claim.agent_name == name:
-            # 幂等：同一 agent 在租约内重复认领，续租但不换 token。
-            # 换 token 会让它上一次调用拿到的 token 立刻失效，这是纯粹的坑。
-            claim.lease_until = _lease_deadline(lease_min, current)
-            _ensure_breakdown_row(db, asset_id)
-            db.commit()
-            db.refresh(claim)
-            return claim, True
-        remaining = max(0, int((claim.lease_until - current).total_seconds() // 60))
-        raise ClaimConflict(
-            f"素材 {asset_id} 已被 {claim.agent_name} 认领，租约剩余约 {remaining} 分钟"
-        )
-
-    if claim is not None and claim.attempts >= max_attempts:
-        raise ClaimExhausted(
-            f"素材 {asset_id} 已被认领 {claim.attempts} 次仍无人回传，不再外放"
-        )
-
-    if claim is None:
-        claim = BreakdownClaim(asset_id=asset_id)
-        db.add(claim)
-    claim.agent_name = name
-    claim.lease_token = secrets.token_hex(16)
-    claim.claimed_at = current
-    claim.lease_until = _lease_deadline(lease_min, current)
-    claim.attempts = (claim.attempts or 0) + 1
-
-    row = _ensure_breakdown_row(db, asset_id)
-    # doing 表示「有人在做」：UI 与 workflow_engine 都认这个状态，不必认识租约。
-    if row.status in ("pending", "error"):
-        row.status = "doing"
-        row.error = ""
-    events.publish(
-        "breakdown_claim",
-        {"asset_id": asset_id, "agent": name, "lease_until": claim.lease_until.isoformat()},
-        db=db,
+    outcome = claim_lease.claim(
+        _BreakdownStore(db),
+        asset_id,
+        agent_name=agent_name,
+        lease_minutes=int(s.get("claim_lease_min") or 30),
+        max_attempts=int(s.get("max_attempts") or 3),
+        now=current,
     )
-    db.commit()
-    db.refresh(claim)
-    return claim, True
+    return outcome.claim, True
 
 
 def verify_lease(
     db: Session, asset_id: int, lease_token: str, *, now: datetime | None = None
 ) -> BreakdownClaim:
     """回传前的租约校验：token 必须匹配且未过期。"""
-    claim = get_claim(db, asset_id)
-    if claim is None or not claim.lease_token:
-        raise ClaimConflict(f"素材 {asset_id} 当前无人认领，不接受回传")
-    if not lease_token or not secrets.compare_digest(claim.lease_token, lease_token):
-        raise ClaimConflict(
-            f"素材 {asset_id} 的租约凭据不匹配（可能已被他人接管，请重新认领）"
-        )
-    if not is_live(claim, now):
-        raise ClaimConflict(
-            f"素材 {asset_id} 的租约已过期（{claim.lease_until.isoformat()}），请重新认领"
-        )
-    return claim
+    return claim_lease.verify(_BreakdownStore(db), asset_id, lease_token, now=now)
 
 
 def release_claim(
@@ -166,9 +149,7 @@ def release_claim(
 ) -> None:
     """主动放弃：清空 token（保留 attempts 计数），报告回到 pending 等人接。"""
     claim = verify_lease(db, asset_id, lease_token, now=now)
-    claim.lease_token = ""
-    claim.agent_name = ""
-    claim.lease_until = now or _now()
+    claim_lease.clear(claim, now=now)
     row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
     if row is not None and row.status == "doing":
         row.status = "pending"
@@ -181,13 +162,12 @@ def complete_claim(db: Session, asset_id: int) -> None:
     claim = get_claim(db, asset_id)
     if claim is None:
         return
-    claim.lease_token = ""
-    claim.agent_name = ""
+    claim_lease.clear(claim)
 
 
 def expired_claims(db: Session, *, now: datetime | None = None) -> list[BreakdownClaim]:
     """所有「有 token 但已过期」的认领（回收流程用）。"""
-    current = now or _now()
+    current = now or now_utc()
     rows = db.scalars(
         select(BreakdownClaim).where(
             BreakdownClaim.lease_token != "", BreakdownClaim.lease_until <= current
@@ -206,7 +186,7 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
     """
     from app.services import breakdown_dispatch as dispatch
 
-    current = now or _now()
+    current = now or now_utc()
     settings_map = get_breakdown_settings(db)
     max_attempts = int(settings_map.get("max_attempts") or 3)
     out = {"released": 0, "exhausted": 0, "fallback": 0}
@@ -214,9 +194,7 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
     for claim in expired_claims(db, now=current):
         attempts = claim.attempts or 0
         agent = claim.agent_name or "unknown"
-        claim.lease_token = ""
-        claim.agent_name = ""
-        claim.lease_until = current
+        claim_lease.clear(claim, now=current)
 
         row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == claim.asset_id))
         if row is not None and row.status == "done":

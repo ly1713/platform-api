@@ -54,6 +54,9 @@ _ACTIVE_STEP_STATES = (
     StepState.READY.value,
     StepState.QUEUED.value,
     StepState.RUNNING.value,
+    # 外派中的步骤仍然占着这条素材的「在途预算」：不占的话热榜门控会为同一条素材
+    # 反复新建 run，而每秒都在等同一个 agent。
+    StepState.EXTERNAL.value,
 )
 
 
@@ -66,6 +69,9 @@ class WorkflowRegistration:
     run: PipelineRun
     created_steps: tuple[str, ...]
     queued_jobs: tuple[int, ...]
+    # 本次请求被平台明确跳过的步骤（含原因码）。用它代替「看 created_steps 猜」：
+    # 调用方需要知道「登记了但没跑」，否则会把跳过当成还没轮到。
+    skipped_steps: tuple[str, ...] = ()
 
 
 def active_run(db: Session, asset_id: int, *, kind: str = "content_processing") -> PipelineRun | None:
@@ -203,15 +209,35 @@ def _refresh_waiting_states(db: Session, run: PipelineRun) -> None:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     by_name = {row.step: row for row in rows}
     for row in rows:
+        # 这几个状态是「已经定了的」，重算会把它们冲回去：``skipped`` 会变回 ready
+        # 然后被重新入队（跳过等于没跳），``external`` 会变回 ready 然后被判定成
+        # 「该跑」——两个都会在每次刷新时复现一次已经做过的决定。
         if row.status in (
             StepState.QUEUED.value,
             StepState.RUNNING.value,
             StepState.DONE.value,
             StepState.SKIPPED.value,
+            StepState.EXTERNAL.value,
             StepState.ERROR.value,
         ):
             continue
         dependencies = row.depends_on or list(prerequisite_names(row.step))
+        # 前置被平台跳过 → 这一步也不该等，更不该跑。留着 waiting_prerequisite 会让
+        # 前台一直显示「等待前置」，而那个前置永远不会完成——这正是用户看到的「卡住」。
+        # 让它跑更糟：拆解靠理解结论写报告，没有结论的拆解必然失败，等于把一次「没配置」
+        # 变成一条新的运行故障（正是本次要消灭的东西）。
+        skipped_dep = next(
+            (
+                dep
+                for dep in dependencies
+                if by_name.get(dep) is not None
+                and by_name[dep].status == StepState.SKIPPED.value
+            ),
+            None,
+        )
+        if skipped_dep is not None:
+            _mark_skipped(row, f"blocked_by:{skipped_dep}")
+            continue
         ready = all(
             by_name.get(dep) is not None and by_name[dep].status == StepState.DONE.value
             for dep in dependencies
@@ -232,6 +258,10 @@ def _refresh_run_status(db: Session, run: PipelineRun) -> None:
         run.finished_at = run.finished_at or datetime.utcnow()
     elif StepState.RUNNING.value in states:
         run.status = RunState.RUNNING.value
+    elif StepState.EXTERNAL.value in states:
+        # 等 agent 认领也要让 run 显示成「进行中」：显示成 waiting 会让用户以为整条
+        # 流程还没开始，进而反复点重试。它既没排队也没在跑，只能是 running。
+        run.status = RunState.RUNNING.value
     elif StepState.QUEUED.value in states or StepState.READY.value in states:
         run.status = RunState.QUEUED.value
     else:
@@ -241,11 +271,43 @@ def _refresh_run_status(db: Session, run: PipelineRun) -> None:
     db.flush()
 
 
+def _mark_skipped(row: PipelineStep, reason: str) -> None:
+    """平台不做这一步，且不把它记成故障。"""
+    row.status = StepState.SKIPPED.value
+    row.skip_reason = reason[:64]
+    row.error = ""
+    row.job_id = None
+    row.finished_at = datetime.utcnow()
+
+
+def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:
+    """``understand_video`` 入队前的唯一判定点。返回 True 表示这行走完了（跳过/外派）。"""
+    from app.services.understand_dispatch import EXTERNAL, SKIP, decide
+
+    decision = decide(db, run.asset_id)
+    if decision.kind == SKIP:
+        _mark_skipped(row, decision.reason)
+        return True
+    if decision.kind == EXTERNAL:
+        # 外派不建 job：``queue.claim`` 会把 AI 类 job 整体挡在 AI 时间窗之外，建了也
+        # 只会在队列里白等到窗口打开才开始「等 agent」。让步骤自己说「等外部认领」。
+        row.status = StepState.EXTERNAL.value
+        row.skip_reason = ""
+        row.error = ""
+        row.job_id = None
+        return True
+    return False
+
+
 def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     queued: list[PipelineStep] = []
+    changed = False
     for row in rows:
         if row.status != StepState.READY.value:
+            continue
+        if row.step == "understand_video" and _apply_understand_gate(db, run, row):
+            changed = True
             continue
         spec = require_step(row.step)
         job = queue.enqueue(
@@ -258,9 +320,37 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
         row.job_id = job.id
         row.status = StepState.QUEUED.value
         row.error = ""
+        row.skip_reason = ""
         queued.append(row)
-    if queued:
+    if queued or changed:
         db.flush()
+    return queued
+
+
+def _settle(db: Session, run: PipelineRun) -> list[PipelineStep]:
+    """反复「算前置 → 入队」直到步骤状态不再变化，返回本次入队的步骤。
+
+    为什么要循环：闸门会在入队阶段把理解改成 ``skipped``／``external``，而前置状态是在
+    那**之前**算的。只跑一轮的结果是——理解跳过了，拆解却还写着「等待视频理解」，
+    一直等一个永远不会完成的前置。跑第二轮就传播开了。
+
+    终止条件是**状态签名的变化**，不是「这轮有没有入队」：跳过/外派不产生 job，却也
+    改变了签名，必须再算一轮才能把影响传下去。
+
+    上界取步骤数 + 1：每轮要么让某个步骤定下来，要么达到稳定，DAG 深度不超过步骤总数，
+    所以一定停得下来。
+    """
+    queued: list[PipelineStep] = []
+    previous: tuple | None = None
+    for _ in range(len(STEPS) + 1):
+        _refresh_waiting_states(db, run)
+        batch = _queue_ready_steps(db, run)
+        queued.extend(batch)
+        rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
+        signature = tuple(sorted((row.step, row.status, row.skip_reason or "") for row in rows))
+        if signature == previous:
+            break
+        previous = signature
     return queued
 
 
@@ -280,6 +370,21 @@ def _reset_for_force(db: Session, run: PipelineRun, targets: set[str]) -> None:
         row.error = ""
         row.started_at = None
         row.finished_at = None
+
+
+def _reopen_if_skipped(row: PipelineStep) -> None:
+    """用户再次明确请求这一步时，把「平台跳过」的决定撤销。
+
+    没有这一条，「配好模型之后再点一次视频理解」会返回旧的 skipped 行：用户刚把缺的
+    东西补上，界面却还是那句话，只能删素材重来。只撤销**平台单方面**的跳过；
+    ``error``（跑过且失败）不走这里——那要人工点重试，语义不同。
+    """
+    if row.status != StepState.SKIPPED.value:
+        return
+    row.status = StepState.WAITING_PREREQUISITE.value
+    row.skip_reason = ""
+    row.error = ""
+    row.finished_at = None
 
 
 def register_workflow(
@@ -322,6 +427,7 @@ def register_workflow(
         if name in existing:
             if name in requested:
                 _merge_step_options(existing[name], name, options)
+                _reopen_if_skipped(existing[name])
             continue
         spec = STEPS[name]
         row = PipelineStep(
@@ -341,8 +447,7 @@ def register_workflow(
     _import_existing_results(db, run, asset)
     if force:
         _reset_for_force(db, run, set(force))
-    _refresh_waiting_states(db, run)
-    queued = _queue_ready_steps(db, run)
+    queued = _settle(db, run)
     _refresh_run_status(db, run)
     if queued:
         publish(
@@ -353,7 +458,12 @@ def register_workflow(
     if commit:
         db.commit()
         db.refresh(run)
-    return WorkflowRegistration(run, tuple(sorted(created)), tuple(job.id for job in queued))
+    skipped = tuple(
+        sorted(row.step for row in existing.values() if row.status == StepState.SKIPPED.value)
+    )
+    return WorkflowRegistration(
+        run, tuple(sorted(created)), tuple(job.id for job in queued), skipped
+    )
 
 
 def start_step(db: Session, job: JobQueue) -> bool:
@@ -392,8 +502,7 @@ def complete_step(
             if run.status == RunState.ERROR.value:
                 run.error = error[:512]
         else:
-            _refresh_waiting_states(db, run)
-            _queue_ready_steps(db, run)
+            _settle(db, run)
             _refresh_run_status(db, run)
         publish(
             "pipeline_status",
@@ -475,6 +584,8 @@ def public_status(db: Session, asset_id: int) -> dict | None:
             {
                 "step": row.step,
                 "status": row.status,
+                # 跳过原因码（前端翻译成"为什么没做"），非 skipped 时为空串。
+                "skip_reason": row.skip_reason or "",
                 "depends_on": row.depends_on or [],
                 "blocked_by": blocked_by,
                 "job_id": row.job_id,

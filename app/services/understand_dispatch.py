@@ -1,0 +1,171 @@
+"""视频理解到底该不该跑——**唯一**的判定点。
+
+在这之前，「跑不跑」是隐式的：五个入队入口各自判断素材够不够热、够不够长、是不是
+人工点的，然后把 ``understand_video`` 交给 ``workflow_engine``，由它无条件入队。于是
+「用户还没配模型」这种**正常状态**，走到了 worker 里才炸，被记成一条
+``视频理解调用失败`` 的运行故障。
+
+NAS 上实测 292 条理解失败里，277 条（95%）是这个形状：158 条缺「封面判类」分配、
+119 条缺 Base URL。它们都是「配置还没做」，不是「系统坏了」，却被记成后者——用户看到
+一片红，去查日志，什么也查不到。
+
+本模块把判定提前到**入队之前**，并把它收敛到一处。任何新的入队入口只要经过
+``workflow_engine._queue_ready_steps``，就不可能绕过这里。
+
+三种「不做」是**不同的事**，见 ``Decision.kind``：
+
+============  ========================  ==================  ==========================
+kind          含义                      是否配置问题        用户下一步
+============  ========================  ==================  ==========================
+``run``       平台跑                     —                   等结果
+``skip``      这台机器上不会跑           是（或用户主动关）  去配模型 / 去开关
+``external``  交给外部 agent 认领        否（用户的选择）    去接 agent
+============  ========================  ==================  ==========================
+
+三者优先级固定为 ``off`` → ``external`` → 缺模型 → ``run``。顺序不是随手排的：
+
+- ``off`` 排最前：用户说「我不用这个功能」时，配没配模型已经不重要，也不该外派给
+  任何 agent——否则「关掉」会被外部通道悄悄绕过。
+- ``external`` 排在缺模型前：外派时平台不调模型，因此平台侧的模型配置与它无关。若反
+  过来先查模型，「外派」就变成了「必须先把模型配全才能外派」——与设计意图相反。
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy.orm import Session
+
+from app.core.process_settings import get_process_settings
+from app.core.understand_settings import (
+    EXECUTOR_EXTERNAL,
+    EXECUTOR_OFF,
+    get_understand_settings,
+)
+
+logger = logging.getLogger("platform.understand_dispatch")
+
+# Decision.kind
+RUN = "run"
+SKIP = "skip"
+EXTERNAL = "external"
+
+# 稳定原因码：写进 ``pipeline_step.skip_reason``，前端按码翻译文案，不做字符串匹配。
+# 改这些值是破坏性变更（历史行会解释不了），只能加新的。
+REASON_EXECUTOR_OFF = "executor_off"
+REASON_NO_ASSIGNMENT = "no_assignment"
+REASON_NO_BASE_URL = "no_base_url"
+REASON_MODEL_UNUSABLE = "model_unusable"
+REASON_BLOCKED_BY = "blocked_by"
+
+# 理解这一步真正会用到的工作槽位。**不是只有 video_understanding**：
+# ``understand_service.run_understand`` 先判类（``cover_classify``），再按类型走视频
+# 理解主链。少了任何一个，这次调用都必然失败——只是死在第几步不同。
+REQUIRED_SLOTS: tuple[str, ...] = ("video_understanding", "cover_classify")
+
+
+@dataclass(frozen=True)
+class Decision:
+    """一个素材的 ``understand_video`` 该不该跑。
+
+    ``slot`` 只在 ``skip`` 且原因是「某个槽位缺配置」时有值，供前端直接高亮到对应
+    那一行（「封面判类没有可用模型」比「视频理解不能跑」可操作得多）。
+    """
+
+    kind: str
+    reason: str = ""
+    slot: str = ""
+
+    @property
+    def should_run(self) -> bool:
+        return self.kind == RUN
+
+
+@dataclass(frozen=True)
+class _SlotState:
+    """一个槽位的配置状态：没分配 / 有分配但没用 / 能用。"""
+
+    slot: str
+    assigned: bool
+    usable: bool
+
+
+def required_slots(db: Session) -> tuple[str, ...]:
+    """本次理解真正会走的槽位——随判类开关动态收缩。
+
+    ``classify_enabled=False`` 时理解不做判类（类型统一记 other，走通用模板），此时
+    ``cover_classify`` 的模型配置与本次调用无关。把固定元组写死会让「关掉判类」的用户
+    仍然被拦一道，理由还是他刚刚主动关掉的东西。
+    """
+    settings = get_process_settings(db)
+    if settings.get("classify_enabled", True):
+        return REQUIRED_SLOTS
+    return tuple(slot for slot in REQUIRED_SLOTS if slot != "cover_classify")
+
+
+def _slot_state(db: Session, slot: str) -> _SlotState:
+    from app.services.model_access_service import (
+        _assignment_usable,
+        assignment_configured,
+    )
+
+    assigned = assignment_configured(db, slot)
+    return _SlotState(
+        slot=slot,
+        assigned=assigned,
+        usable=bool(assigned and _assignment_usable(db, slot)),
+    )
+
+
+def decide(db: Session, asset_id: int) -> Decision:
+    """判定 ``asset_id`` 的 ``understand_video`` 现在该跑、该跳、还是该外派。
+
+    只读，不写库、不入队。调用方（``workflow_engine._queue_ready_steps``）负责把结果
+    落成步骤状态——保持「判定」与「记账」分离，才能在不建 run 的情况下单独测试判定。
+    """
+    settings = get_understand_settings(db)
+    executor = settings["executor"]
+
+    # ① 用户主动关闭：不跑，也不外派。
+    if executor == EXECUTOR_OFF:
+        return Decision(SKIP, REASON_EXECUTOR_OFF)
+
+    # ② 外派：平台上本来就不调模型，先看模型会把「外派」变成「先配齐模型」。
+    if executor == EXECUTOR_EXTERNAL:
+        return Decision(EXTERNAL)
+
+    # ③ 内部执行，但某个必需槽位没有可用模型：这是「还没配好」，跳过而不是报错。
+    #    逐个槽位查而不是只查主槽位，是因为视频理解必然先判类：只配了
+    #    video_understanding 的机器会在 158 条上失败得一模一样。
+    for slot in required_slots(db):
+        state = _slot_state(db, slot)
+        if state.usable:
+            continue
+        reason = (
+            REASON_NO_ASSIGNMENT if not state.assigned else REASON_MODEL_UNUSABLE
+        )
+        logger.debug(
+            "understand skipped asset=%s slot=%s assigned=%s reason=%s",
+            asset_id,
+            slot,
+            state.assigned,
+            reason,
+        )
+        return Decision(SKIP, reason, slot)
+
+    return Decision(RUN)
+
+
+def setup_hint(db: Session, decision: Decision) -> str:
+    """给步骤行一句人能直接执行的话（前端优先用自己的文案，这里供日志/接口兜底）。"""
+    if decision.kind == EXTERNAL:
+        return "等待外部 agent 认领视频理解任务"
+    if decision.reason == REASON_EXECUTOR_OFF:
+        return "视频理解已关闭（设置 → 加工 → 视频理解执行方）"
+    from app.services.model_access_service import _WORK_TYPE_LABELS
+
+    label = _WORK_TYPE_LABELS.get(decision.slot, decision.slot)
+    if decision.reason == REASON_NO_ASSIGNMENT:
+        return f"{label}没有分配模型，已跳过（去「模型接入」分配）"
+    return f"{label}的模型当前不可用，已跳过（去「模型接入」修复）"

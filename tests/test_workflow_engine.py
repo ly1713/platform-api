@@ -15,6 +15,7 @@ from app.models import (
     Transcript,
     VideoUnderstanding,
 )
+from conftest import seed_usable_models
 
 
 def _asset(db, *, status="done"):
@@ -87,6 +88,7 @@ def test_transcribe_success_releases_understand(session):
     from app.services import workflow_engine
 
     _content, asset = _asset(session)
+    seed_usable_models(session)
     workflow_engine.register_workflow(session, asset.id, ["breakdown"], commit=True)
     transcribe_job = session.scalar(select(JobQueue).where(JobQueue.job_type == "transcribe"))
     transcribe_job.status = "running"
@@ -123,6 +125,7 @@ def test_understand_success_releases_breakdown(session):
     from app.services import workflow_engine
 
     _content, asset = _asset(session)
+    seed_usable_models(session)
     session.add(Transcript(asset_id=asset.id, full_text="转录", language="zh", model="base"))
     session.commit()
     workflow_engine.register_workflow(session, asset.id, ["breakdown"], commit=True)
@@ -226,6 +229,7 @@ def test_failed_understand_does_not_set_shared_asset_error(session):
     from app.services.asset_state import refresh_asset_after_step
 
     _content, asset = _asset(session)
+    seed_usable_models(session)
     workflow_engine.register_workflow(session, asset.id, ["understand_video"], commit=True)
     job = session.scalar(select(JobQueue).where(JobQueue.job_type == "transcribe"))
     job.status = "done"
@@ -286,6 +290,7 @@ def test_force_understand_does_not_hide_unfinished_transcript(session):
     from app.services.workflow_engine import register_workflow
 
     _content, asset = _asset(session)
+    seed_usable_models(session)
     session.add(Transcript(asset_id=asset.id, full_text="转录", language="zh", model="base"))
     session.commit()
     register_workflow(session, asset.id, ["understand_video"], commit=True)
@@ -338,6 +343,7 @@ def test_runner_releases_next_step_only_after_success(_engine, monkeypatch):
     Session = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     db = Session()
     content, asset = _asset(db)
+    seed_usable_models(db)
     register_workflow(db, asset.id, ["breakdown"], commit=True)
     db.close()
 

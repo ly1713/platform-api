@@ -1244,6 +1244,9 @@ class JobRefOut(BaseModel):
     tier: str | None = None
     ai_schedule_held: bool | None = None
     ai_next_open_at: str | None = None
+    # 平台明确不做这一步时非空（原因码，见 app/services/understand_dispatch.py）。
+    # 没有它，调用方只能从 ``job_id is None`` 猜「是跳过了还是建失败了」。
+    skipped: str | None = None
 
 
 class BreakdownDispatchOut(JobRefOut):

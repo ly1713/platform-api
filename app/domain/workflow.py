@@ -19,7 +19,10 @@ class StepState(StrEnum):
     RUNNING = "running"
     DONE = "done"
     ERROR = "error"
+    # 平台不打算做这一步（没配模型 / 用户关闭 / 前置被跳过），且**不会**因此报错。
     SKIPPED = "skipped"
+    # 平台不做，但等外部 agent 认领后回传。与 SKIPPED 的区别只有一点：它还会完成。
+    EXTERNAL = "external"
 
 
 class RunState(StrEnum):
