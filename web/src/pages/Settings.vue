@@ -218,6 +218,58 @@
       <!-- 视频理解 -->
       <el-tab-pane label="视频理解" name="process">
         <p class="tip">素材分档加工门控（普通=转录 / 高级=视频理解）与类型提示词。阈值存 system_setting，可在线调整，不写死。</p>
+
+        <div class="proc-group executor-group">
+          <div class="proc-group-head">
+            <span class="proc-group-title">谁来做视频理解</span>
+            <span class="proc-group-note">和「爆款拆解」各自独立，改这里不会影响拆解。</span>
+          </div>
+          <el-form label-width="210px" style="max-width: 680px">
+            <el-form-item label="执行方 understand_executor">
+              <el-radio-group v-model="und.executor">
+                <el-radio-button value="internal">平台自己跑</el-radio-button>
+                <el-radio-button value="external">外部 Agent</el-radio-button>
+                <el-radio-button value="off">关闭</el-radio-button>
+              </el-radio-group>
+              <span class="detail" style="display:block;margin-top:6px">
+                {{ und.executor === 'internal'
+                  ? '平台调用自己的视觉模型。'
+                  : und.executor === 'external'
+                    ? '素材排队等 Agent 认领，料包里带 15 分钟有效的视频下载链接。'
+                    : '这一步不运行，也不外派。下游拆解会一并跳过并注明原因。' }}
+              </span>
+            </el-form-item>
+            <p v-if="und.executor === 'off'" class="tip executor-warn">
+              关掉后，已配置的模型不会被调用，也没有 Agent 能认领。想恢复就切回「平台自己跑」。
+            </p>
+            <p v-if="und.executor === 'internal'" class="tip">
+              只需配好「模型接入 → 工作分配」里的「视频理解」和「封面判类」两个槽位。
+              任一没配时，这一步会被标记为「已跳过」并说明缺哪个，而不是记成失败。
+            </p>
+            <template v-if="und.executor === 'external'">
+              <el-form-item label="认领租约（分钟）">
+                <el-input-number v-model="und.claim_lease_min" :min="1" :max="1440" :precision="0" />
+                <span class="detail">Agent 认领后多久没回传算失联，可被其他 Agent 接管（默认 30）</span>
+              </el-form-item>
+              <el-form-item label="最多认领次数">
+                <el-input-number v-model="und.max_attempts" :min="1" :max="20" :precision="0" />
+                <span class="detail">含接管。用尽后见下面的兜底开关，不允许一直静默排队</span>
+              </el-form-item>
+              <el-form-item label="无人回传时平台兜底">
+                <el-switch v-model="und.internal_fallback" />
+                <span class="detail">
+                  {{ und.internal_fallback
+                    ? '打开：次数用尽后平台自己补跑一次。注意兜底会重新压一遍视频，较慢（18 分钟片实测 313 秒）'
+                    : '关闭：次数用尽后落成一条可见的失败记录，平台不会悄悄烧算力' }}
+                </span>
+              </el-form-item>
+            </template>
+            <el-form-item>
+              <el-button type="primary" @click="saveUnderstandSettings">保存执行方设置</el-button>
+            </el-form-item>
+          </el-form>
+        </div>
+
         <el-form label-width="210px" style="max-width: 680px">
           <el-form-item label="高级档热度阈值 min_heat">
             <el-input-number v-model="proc.min_heat" :min="0" :precision="0" />
@@ -1031,6 +1083,12 @@ const proc = reactive<any>({
   typePromptsText: '{}',
 })
 
+// 视频理解的执行方。与 ``bd`` 分开持有：两个功能各自保存，共用一个对象会让
+// 「点保存执行方」顺手把拆解的值一起提交。
+const und = reactive<any>({
+  executor: 'internal', internal_fallback: false, claim_lease_min: 30, max_attempts: 3,
+})
+
 const bd = reactive<any>({
   prompt: '', viral_multiple: 3,
   min_play: 0, min_like: 0, min_engagement_rate: 0, publish_within_days: 0,
@@ -1074,6 +1132,32 @@ function moveCriterion(idx: number, delta: number) {
 }
 function resetCriteria() {
   bd.hook_criteria = DEFAULT_HOOK_CRITERIA.map((c) => ({ ...c }))
+}
+
+async function loadUnderstandSettings() {
+  const data = await apiCall('get_understand_settings_api_api_system_understand_settings_get')
+  // 只认这三个值：后端手改 KV 写错时会回退 internal，这里也照同一口径兜底，
+  // 免得界面上出现一个没有对应按钮的选中态。
+  const executor = data.executor ?? ''
+  und.executor = ['internal', 'external', 'off'].includes(executor) ? executor : 'internal'
+  und.internal_fallback = data.internal_fallback ?? false
+  und.claim_lease_min = data.claim_lease_min ?? 30
+  und.max_attempts = data.max_attempts ?? 3
+}
+
+async function saveUnderstandSettings() {
+  try {
+    await apiCall('update_understand_settings_api_api_system_understand_settings_put', {}, { body: {
+      executor: und.executor,
+      internal_fallback: und.internal_fallback,
+      claim_lease_min: und.claim_lease_min,
+      max_attempts: und.max_attempts,
+    } })
+    ElMessage.success('已保存')
+    await loadUnderstandSettings()
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  }
 }
 
 async function loadBreakdownSettings() {
@@ -1423,6 +1507,7 @@ onMounted(async () => {
   loadCommentSettings()
   loadAiSchedule()
   loadProcessSettings()
+  loadUnderstandSettings()
   loadBreakdownSettings()
   loadSyncSettings()
   const versionLoaded = await loadVersion()
@@ -1539,6 +1624,10 @@ onUnmounted(stopPolling)
 .proc-group-title { font-weight: 700; font-size: var(--fs-md); color: var(--ink); }
 .proc-group-note { color: var(--muted); font-size: var(--fs-sm); }
 .proc-group :deep(.el-form-item:last-child) { margin-bottom: 8px; }
+/* 执行方是这条页签的「总闸」：放在最上面一条，其余阈值都是它的参数。
+   用强调色描边而不是又一层卡片：它和下面的分组不是同级关系。 */
+.executor-group { border-color: var(--accent); background: var(--surface); }
+.executor-group .proc-group-head { border-bottom-color: var(--accent); }
 
 /* 爆点判据编辑器：序号 + 名称/id + 说明 + 排序，不用卡片 */
 .criteria-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 4px; }

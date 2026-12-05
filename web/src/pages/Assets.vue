@@ -278,6 +278,18 @@
               <span v-if="step.status === 'waiting_prerequisite' && step.blocked_by?.length" class="wf-blocked">
                 等待 {{ step.blocked_by.map(stepLabel).join('、') }}
               </span>
+              <template v-else-if="step.status === 'skipped' && step.skip_reason">
+                <span class="wf-blocked">{{ skipReasonText(step.skip_reason) }}</span>
+                <a
+                  v-if="skipNeedsSetup(step.skip_reason)"
+                  class="wf-fix"
+                  href="#/models"
+                  @click.prevent="goModels"
+                >去配置模型</a>
+              </template>
+              <span v-else-if="step.status === 'external'" class="wf-blocked">
+                料包已备好，等外部 Agent 认领
+              </span>
             </div>
           </div>
           <div class="tier-actions">
@@ -623,7 +635,7 @@ defineOptions({ name: 'AssetsPage' })
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import PlatformMark from '../components/PlatformMark.vue'
 import PagedBar from '../components/PagedBar.vue'
 import SafeHtml from '../components/SafeHtml.vue'
@@ -634,6 +646,13 @@ import { coverSrc, localAssetUrl, mediaSrc } from '../demo/runtime'
 import type { AssetCard, AssetCommentPage, AssetDetail } from '../api.generated'
 
 const route = useRoute()
+const router = useRouter()
+
+// 「去配置模型」走 router 而不是 href：素材详情是抽屉，整页跳转会丢掉当前列表页
+// 与筛选条件，用户配完回来找不到刚才那条素材。
+function goModels() {
+  router.push('/models')
+}
 
 const assets = ref<AssetCard[]>([])
 const total = ref(0)
@@ -874,8 +893,33 @@ function syncBdTimer() {
 
 const procStatusText: Record<string, string> = {
   pending: '待处理', doing: '进行中', done: '完成', error: '失败',
+  // 「平台不做这一步」不是失败。用「已跳过」而不是「未开始」：未开始读作还没轮到，
+  // 用户会一直等一个永远不会来的加工（NAS 上实测过 277 条这种）。
+  skipped: '已跳过',
 }
 function sStatus(v: string) { return procStatusText[v] ?? (v || '—') }
+
+// 跳过原因码 → 人话。按码翻译而不是匹配文案：码是稳定契约，文案会改。
+// 空字符串是守卫，不是遗漏：``skip_reason`` 只在 skipped 时非空。
+const SKIP_REASON_TEXT: Record<string, string> = {
+  executor_off: '视频理解已在设置里关闭',
+  no_assignment: '没有分配模型',
+  no_base_url: '模型供应商没填地址',
+  model_unusable: '已分配的模型当前不可用',
+}
+function skipReasonText(reason: string) {
+  if (!reason) return ''
+  if (reason.startsWith('blocked_by:')) {
+    return `前置「${stepLabel(reason.slice('blocked_by:'.length))}」被跳过`
+  }
+  return SKIP_REASON_TEXT[reason] || reason
+}
+// 缺模型类原因 → 去模型接入页。用户点「为什么没跑」时能直接落到能改的地方，
+// 而不是自己从设置里翻出「工作分配」。
+const SETUP_REASONS = new Set(['no_assignment', 'no_base_url', 'model_unusable'])
+function skipNeedsSetup(reason: string) {
+  return SETUP_REASONS.has(reason)
+}
 
 const STEP_LABELS: Record<string, string> = {
   transcribe: '语音转文字', analyze: '分析速览', understand_video: '视频理解', breakdown: '爆款拆解',
@@ -884,10 +928,18 @@ function stepLabel(v: string) { return STEP_LABELS[v] || v }
 const STEP_STATE_TEXT: Record<string, string> = {
   waiting_prerequisite: '等待前置', ready: '待入队', queued: '排队中',
   running: '进行中', done: '完成', error: '失败', skipped: '已跳过',
+  // 平台不做，但有人在替它做。和「已跳过」的区别只有一点：它还会完成。
+  external: '等 Agent 认领',
 }
 function stepStateText(v: string) { return STEP_STATE_TEXT[v] || v }
 function stepTone(v: string) {
-  return ({ done: 'ok', error: 'bad', running: 'run', queued: 'warn', waiting_prerequisite: 'wait' } as Record<string, string>)[v] || ''
+  return ({
+    done: 'ok', error: 'bad', running: 'run', queued: 'warn',
+    waiting_prerequisite: 'wait',
+    // 跳过与外派都不是故障：用中性色（``mute``），红色留给真的失败了的那一步。
+    // 把「你还没配模型」画成红色，是这份界面过去最误导人的地方。
+    skipped: 'mute', external: 'mute',
+  } as Record<string, string>)[v] || ''
 }
 
 function dimensionName(key: string) {
@@ -1067,6 +1119,8 @@ const statusText: Record<string, string> = {
   pending: '待处理', downloading: '下载中', transcribing: '转录中', analyzing: '分析中', done: '完成', error: '失败',
 }
 function s(v: string) { return statusText[v] ?? v }
+// 只有真正的失败才给红色。``skipped`` 落在默认的 info（中性灰）上——
+// 「没配模型」不是故障，画成红色会让用户以为系统坏了。
 function t(v: string) { return ({ done: 'success', error: 'danger' } as Record<string, string>)[v] ?? 'info' }
 
 // 卡片展示用格式化
@@ -1652,10 +1706,17 @@ onUnmounted(() => {
 .wf-step.ok .wf-dot { background: var(--ok, #2f8f5b); }
 .wf-step.bad .wf-dot { background: var(--danger, #b83b3b); }
 .wf-step.run .wf-dot, .wf-step.warn .wf-dot { background: var(--accent); }
-.wf-step.wait { color: var(--muted); }
+.wf-step.wait, .wf-step.mute { color: var(--muted); }
+/* 跳过与外派：中性色实心点，告诉眼睛「这格定了，不是还在转」。
+   空心点是「等待前置」专用，别混用。 */
+.wf-step.mute .wf-dot { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--muted); }
+.wf-step.mute { background: var(--surface-2); border-style: dashed; }
 .wf-name { font-weight: 600; color: var(--ink); }
 .wf-state { color: var(--muted); }
 .wf-blocked { color: var(--muted); border-left: 1px solid var(--line-soft); padding-left: 5px; }
+/* 跳过原因里的行动入口：跳过是「你还没做某事」，所以给一条能直接走的路。 */
+.wf-fix { color: var(--accent); text-decoration: none; border-bottom: 1px solid currentColor; }
+.wf-fix:hover { color: var(--ink); }
 @media (max-width: 640px) {
   .wf-step { width: 100%; }
   .wf-blocked { margin-left: auto; }

@@ -80,21 +80,40 @@
 
       <section class="ui-panel executor-strip">
         <div class="ui-panel-head">
-          <h2>拆解由谁执行</h2>
-          <span class="hint">在「设置 → 爆款拆解」可切换</span>
+          <h2>两道工序由谁执行</h2>
+          <span class="hint">在「设置」里分别切换，互不影响</span>
         </div>
         <div class="ui-panel-body">
           <p class="executor-line">
+            <span class="executor-label">爆款拆解</span>
             <span class="ui-badge" :class="executorIsExternal ? 'acc' : 'ok'">
               {{ executorIsExternal ? '外部 Agent' : '平台自己' }}
             </span>
             <span v-if="executorIsExternal">
-              素材会排队等 Agent 认领。认领后 <b>{{ manifest.settings.claim_lease_min }} 分钟</b>内没回传就算失联，
+              素材排队等 Agent 认领。认领后 <b>{{ manifest.settings.claim_lease_min }} 分钟</b>内没回传算失联，
               可被接管；连续 <b>{{ manifest.settings.max_attempts }} 次</b>无人回传
               <template v-if="manifest.settings.internal_fallback">后由平台兜底补跑一次。</template>
               <template v-else>后落成一条可见的失败记录（兜底已关闭）。</template>
             </span>
-            <span v-else>拆解由平台调用自己的模型完成，外部 Agent 仍可读料包，但无法回传报告覆盖结果。</span>
+            <span v-else>平台调用自己的模型完成，外部 Agent 仍可读料包，但无法回传报告覆盖结果。</span>
+          </p>
+          <p class="executor-line">
+            <span class="executor-label">视频理解</span>
+            <span class="ui-badge" :class="understandState.cls">{{ understandState.label }}</span>
+            <span v-if="understandState.label === '关闭'">
+              这一步不运行，也不会外派给任何 Agent。下游拆解会一并跳过并注明原因。
+            </span>
+            <span v-else-if="understandIsExternal">
+              料包里带 <b>15 分钟有效</b>的视频下载链接，Agent 自己拉片。认领后
+              <b>{{ understandSettings.claim_lease_min }} 分钟</b>内没回传算失联；连续
+              <b>{{ understandSettings.max_attempts }} 次</b>无人回传
+              <template v-if="understandSettings.internal_fallback">后由平台兜底补跑（兜底会重新压一遍视频，较慢）。</template>
+              <template v-else>后落成一条可见的失败记录（兜底已关闭）。</template>
+            </span>
+            <span v-else>
+              平台调用自己的视觉模型。只配了「视频理解」没配「封面判类」时会直接跳过，
+              不再记成运行故障。
+            </span>
           </p>
         </div>
       </section>
@@ -232,7 +251,9 @@
                 <div v-for="t in group.tools" :key="t.name" class="tool">
                   <code>{{ t.name }}</code>
                   <span>{{ t.summary }}</span>
-                  <span class="ui-badge" :class="{ acc: t.scope === 'breakdown' }">{{ t.scope }}</span>
+                  <!-- 两个外移工位用同一种强调色：它们都是「要专门授权才能交作业」的
+                       scope，用两种颜色反而让人以为风险不同。 -->
+                  <span class="ui-badge" :class="{ acc: t.scope === 'breakdown' || t.scope === 'understand' }">{{ t.scope }}</span>
                 </div>
               </div>
             </div>
@@ -319,11 +340,19 @@
           <el-input v-model="form.name" placeholder="例如：我的智能体" />
         </el-form-item>
         <el-form-item label="权限范围">
+          <!-- 选项来自 manifest.scopes：新增 scope 时这里自动跟上。
+               曾经写死过一份，加了 understand 之后接口接受、界面却不显示，
+               用户根本勾不到它。 -->
           <el-checkbox-group v-model="form.scopes">
-            <el-checkbox value="read">read（查询）</el-checkbox>
-            <el-checkbox value="operate">operate（建任务/登录）</el-checkbox>
-            <el-checkbox value="admin">admin（设置）</el-checkbox>
+            <el-checkbox v-for="(desc, name) in scopeOptions" :key="name" :value="name">
+              {{ name }}（{{ desc }}）
+            </el-checkbox>
           </el-checkbox-group>
+        </el-form-item>
+        <el-form-item v-if="needsUnderstandHint" label=" ">
+          <small class="form-hint">
+            要外派「视频理解」，需要勾上 <code>understand</code>；只勾 read 能看料但交不了作业。
+          </small>
         </el-form-item>
         <el-form-item label="限流/分">
           <el-input-number v-model="form.rate_limit_per_min" :min="1" :max="6000" />
@@ -578,6 +607,29 @@ const manifestTools = computed(() => manifest.value.tools)
 /** 平台当前把拆解交给谁做。读自 manifest.settings，不在前端自己猜。 */
 const executorIsExternal = computed(() => manifest.value.settings?.executor === 'external')
 
+/**
+ * 视频理解自己的执行方，与拆解分开。读自 manifest.settings.understand：
+ * 两者的开关互相独立（用户可能只想外派其中一个），共用一处会显示成一样的。
+ */
+const understandSettings = computed(
+  () => manifest.value.settings?.understand || { executor: 'internal', claim_lease_min: 30, max_attempts: 3 },
+)
+const understandIsExternal = computed(() => understandSettings.value.executor === 'external')
+
+/** 三种「不做」是不同的状态：关闭 / 外派 / 平台跑。文案必须分开，否则用户分不清该去哪。 */
+const understandState = computed(() => {
+  const executor = understandSettings.value.executor
+  if (executor === 'off') return { label: '关闭', cls: 'warn' }
+  if (executor === 'external') return { label: '外部 Agent', cls: 'acc' }
+  return { label: '平台自己', cls: 'ok' }
+})
+
+/** 权限选项来自后端清单，不在前端写第二份（写死过一次就漂了）。 */
+const scopeOptions = computed(() => manifest.value.scopes || {})
+
+/** 只在理解还没外派时提示它干嘛用：已经外派了再说一遍就是噪声。 */
+const needsUnderstandHint = computed(() => !understandIsExternal.value)
+
 /** 分组与成员都来自 manifest：前端不按路径前缀猜分类，也不自己写分组文案。 */
 const toolGroups = computed(() =>
   Object.entries(manifest.value.groups)
@@ -743,9 +795,19 @@ onMounted(() => {
 .tool-fallback p { margin: 0; }
 .tool-fallback code { font-family: var(--font-mono); color: var(--ink-2); }
 
-/* 执行器状态：一行说清「谁在做、等多久、没人做会怎样」 */
-.executor-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin: 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.75; max-width: 78ch; }
+/* 执行器状态：一行说清「谁在做、等多久、没人做会怎样」。
+   两道工序各一行，行首用固定宽度的标签对齐，两行的徽章才会竖着对得上——
+   参差的两行读起来像两个无关的段落，而它们回答的是同一个问题。 */
+.executor-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; margin: 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.75; max-width: 82ch; }
+.executor-line + .executor-line { margin-top: 10px; }
 .executor-line b { font-family: var(--font-mono); font-weight: 700; }
+.executor-label {
+  flex: 0 0 auto;
+  min-width: 4.5em;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
 
 /* 新手向导：三步概览 + 三项输入 + 可复制提示词 */
 .quick-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
@@ -784,6 +846,17 @@ onMounted(() => {
 .gfield-note code {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
+}
+/* 弹窗里的说明行：不占 label 宽度，直接跟在下拉框下面一行。 */
+.form-hint {
+  display: block;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.form-hint code {
+  font-family: var(--font-mono);
+  color: var(--ink-2);
 }
 .prompt-code { max-height: 360px; border-color: var(--accent); }
 @media (max-width: 820px) {

@@ -60,14 +60,32 @@ export interface AgentManifestOut {
   "tools": AgentToolOut[]
   "groups": Record<string, AgentGroupOut>
   "resources": AgentResourceOut[]
-  "settings": Record<string, unknown>
-  "remote"?: Record<string, unknown>
+  "settings": AgentSettingsOut
+  "remote"?: AgentRemoteOut
+}
+
+/** AgentRemoteOut */
+export interface AgentRemoteOut {
+  "enabled"?: boolean
+  "path"?: string
+  "allow_operate"?: boolean
+  "allowed_hosts"?: string[]
 }
 
 /** AgentResourceOut */
 export interface AgentResourceOut {
   "uri": string
   "summary": string
+}
+
+/** AgentSettingsOut */
+export interface AgentSettingsOut {
+  "executor"?: string
+  "internal_fallback"?: boolean
+  "claim_lease_min"?: number
+  "max_attempts"?: number
+  "max_chars_hard_cap"?: number
+  "understand"?: UnderstandSettingsOut
 }
 
 /** AgentToolOut */
@@ -351,6 +369,7 @@ export interface AssetWorkflowStep {
   "job_id"?: number | null
   "attempts"?: number
   "error"?: string
+  "skip_reason"?: string
   "started_at"?: string | null
   "finished_at"?: string | null
 }
@@ -898,6 +917,16 @@ export interface ManualCapabilityBody {
   "reason"?: string
 }
 
+/** MediaOut */
+export interface MediaOut {
+  "asset_id": number
+  "download_path": string
+  "expires_at"?: number | null
+  "expires_in"?: number
+  "size_bytes"?: number
+  "note"?: string
+}
+
 /** MetricSnapshotOut */
 export interface MetricSnapshotOut {
   "captured_at": string
@@ -1281,14 +1310,6 @@ export interface ReportGapOut {
   "author_done"?: boolean
 }
 
-/** ReportIn */
-export interface ReportIn {
-  "lease_token": string
-  "report": unknown
-  "model"?: string
-  "usage"?: Record<string, unknown>
-}
-
 /** ReportItemOut */
 export interface ReportItemOut {
   "content_id": number
@@ -1605,6 +1626,20 @@ export interface TokenResponse {
   "token": string
 }
 
+/** UnderstandSettingsOut */
+export interface UnderstandSettingsOut {
+  "executor"?: string
+  "internal_fallback"?: boolean
+  "claim_lease_min"?: number
+  "max_attempts"?: number
+}
+
+/** UnderstandSettingsUpdateOut */
+export interface UnderstandSettingsUpdateOut {
+  "ok"?: boolean
+  "settings": UnderstandSettingsOut
+}
+
 /** UnderstandingOut */
 export interface UnderstandingOut {
   "asset_id": number
@@ -1756,6 +1791,23 @@ export interface XingsuanLoginOut {
   "key_created"?: boolean
 }
 
+/** ReportIn */
+export interface app__api__agent_breakdown__ReportIn {
+  "lease_token": string
+  "report": unknown
+  "model"?: string
+  "usage"?: Record<string, unknown>
+}
+
+/** ReportIn */
+export interface app__api__agent_understanding__ReportIn {
+  "lease_token": string
+  "result": unknown
+  "reported_category"?: string
+  "model"?: string
+  "usage"?: Record<string, unknown>
+}
+
 export interface ApiPaths {
   "/api/accounts": {
     "GET": "list_accounts_api_accounts_get"
@@ -1815,6 +1867,30 @@ export interface ApiPaths {
   }
   "/api/agent/manifest": {
     "GET": "manifest_api_agent_manifest_get"
+  }
+  "/api/agent/media/{asset_id}": {
+    "GET": "download_media_api_agent_media__asset_id__get"
+  }
+  "/api/agent/understanding/contract": {
+    "GET": "get_contract_api_agent_understanding_contract_get"
+  }
+  "/api/agent/understanding/pending": {
+    "GET": "list_pending_api_agent_understanding_pending_get"
+  }
+  "/api/agent/understanding/{asset_id}/claim": {
+    "POST": "claim_api_agent_understanding__asset_id__claim_post"
+  }
+  "/api/agent/understanding/{asset_id}/media": {
+    "POST": "issue_media_api_agent_understanding__asset_id__media_post"
+  }
+  "/api/agent/understanding/{asset_id}/packet": {
+    "GET": "get_packet_api_agent_understanding__asset_id__packet_get"
+  }
+  "/api/agent/understanding/{asset_id}/release": {
+    "POST": "release_api_agent_understanding__asset_id__release_post"
+  }
+  "/api/agent/understanding/{asset_id}/report": {
+    "POST": "submit_report_api_agent_understanding__asset_id__report_post"
   }
   "/api/ai/call-logs": {
     "GET": "call_logs_api_ai_call_logs_get"
@@ -2236,6 +2312,10 @@ export interface ApiPaths {
     "GET": "get_sync_settings_api_api_system_sync_settings_get"
     "PUT": "update_sync_settings_api_api_system_sync_settings_put"
   }
+  "/api/system/understand-settings": {
+    "GET": "get_understand_settings_api_api_system_understand_settings_get"
+    "PUT": "update_understand_settings_api_api_system_understand_settings_put"
+  }
   "/api/system/update/check": {
     "GET": "check_update_api_system_update_check_get"
   }
@@ -2268,6 +2348,7 @@ export type update_account_sync_enabled_api_accounts_account_id_sync_enabled_put
 export type list_switches_api_accounts_account_id_sync_switches_getResponse = SwitchListOut
 export type update_switch_api_accounts_account_id_sync_switches_key_putResponse = SwitchUpdateOut
 export type manifest_api_agent_manifest_getResponse = AgentManifestOut
+export type issue_media_api_agent_understanding_asset_id_media_postResponse = MediaOut
 export type call_logs_api_ai_call_logs_getResponse = ApiCallLogOut[]
 export type list_keys_api_ai_keys_getResponse = ApiKeyOut[]
 export type create_key_api_ai_keys_postResponse = ApiKeyCreatedOut
@@ -2378,6 +2459,8 @@ export type storage_orphans_api_system_storage_roots_orphans_getResponse = Orpha
 export type delete_storage_root_api_system_storage_roots_root_id_deleteResponse = OkOut
 export type get_sync_settings_api_api_system_sync_settings_getResponse = SyncSettingsOut
 export type update_sync_settings_api_api_system_sync_settings_putResponse = SyncSettingsUpdateOut
+export type get_understand_settings_api_api_system_understand_settings_getResponse = UnderstandSettingsOut
+export type update_understand_settings_api_api_system_understand_settings_putResponse = UnderstandSettingsUpdateOut
 export type check_update_api_system_update_check_getResponse = UpdateCheckOut
 export type update_status_api_system_update_status_getResponse = UpdateStatusOut
 export type trigger_upgrade_api_system_upgrade_postResponse = OkOut
@@ -2399,6 +2482,7 @@ export interface ApiResponses {
   "list_switches_api_accounts__account_id__sync_switches_get": list_switches_api_accounts_account_id_sync_switches_getResponse
   "update_switch_api_accounts__account_id__sync_switches__key__put": update_switch_api_accounts_account_id_sync_switches_key_putResponse
   "manifest_api_agent_manifest_get": manifest_api_agent_manifest_getResponse
+  "issue_media_api_agent_understanding__asset_id__media_post": issue_media_api_agent_understanding_asset_id_media_postResponse
   "call_logs_api_ai_call_logs_get": call_logs_api_ai_call_logs_getResponse
   "list_keys_api_ai_keys_get": list_keys_api_ai_keys_getResponse
   "create_key_api_ai_keys_post": create_key_api_ai_keys_postResponse
@@ -2509,6 +2593,8 @@ export interface ApiResponses {
   "delete_storage_root_api_system_storage_roots__root_id__delete": delete_storage_root_api_system_storage_roots_root_id_deleteResponse
   "get_sync_settings_api_api_system_sync_settings_get": get_sync_settings_api_api_system_sync_settings_getResponse
   "update_sync_settings_api_api_system_sync_settings_put": update_sync_settings_api_api_system_sync_settings_putResponse
+  "get_understand_settings_api_api_system_understand_settings_get": get_understand_settings_api_api_system_understand_settings_getResponse
+  "update_understand_settings_api_api_system_understand_settings_put": update_understand_settings_api_api_system_understand_settings_putResponse
   "check_update_api_system_update_check_get": check_update_api_system_update_check_getResponse
   "update_status_api_system_update_status_get": update_status_api_system_update_status_getResponse
   "trigger_upgrade_api_system_upgrade_post": trigger_upgrade_api_system_upgrade_postResponse
@@ -2524,7 +2610,9 @@ export type update_account_storage_api_accounts_account_id_storage_putBody = Acc
 export type update_account_sync_enabled_api_accounts_account_id_sync_enabled_putBody = AccountSyncToggle
 export type update_switch_api_accounts_account_id_sync_switches_key_putBody = SwitchIn
 export type release_api_agent_breakdown_asset_id_release_postBody = ReleaseIn
-export type submit_report_api_agent_breakdown_asset_id_report_postBody = ReportIn
+export type submit_report_api_agent_breakdown_asset_id_report_postBody = app__api__agent_breakdown__ReportIn
+export type release_api_agent_understanding_asset_id_release_postBody = ReleaseIn
+export type submit_report_api_agent_understanding_asset_id_report_postBody = app__api__agent_understanding__ReportIn
 export type create_key_api_ai_keys_postBody = KeyCreate
 export type export_assets_api_assets_export_postBody = ExportRequest
 export type enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_postBody = BulkRefreshMetricsRequest
@@ -2572,6 +2660,7 @@ export type update_process_settings_api_api_system_process_settings_putBody = Re
 export type update_settings_api_system_settings_putBody = Record<string, unknown>
 export type create_storage_root_api_system_storage_roots_postBody = StorageRootIn
 export type update_sync_settings_api_api_system_sync_settings_putBody = Record<string, unknown>
+export type update_understand_settings_api_api_system_understand_settings_putBody = Record<string, unknown>
 export type trigger_upgrade_api_system_upgrade_postBody = UpgradeIn
 
 export interface ApiRequestBodies {
@@ -2583,6 +2672,8 @@ export interface ApiRequestBodies {
   "update_switch_api_accounts__account_id__sync_switches__key__put": update_switch_api_accounts_account_id_sync_switches_key_putBody
   "release_api_agent_breakdown__asset_id__release_post": release_api_agent_breakdown_asset_id_release_postBody
   "submit_report_api_agent_breakdown__asset_id__report_post": submit_report_api_agent_breakdown_asset_id_report_postBody
+  "release_api_agent_understanding__asset_id__release_post": release_api_agent_understanding_asset_id_release_postBody
+  "submit_report_api_agent_understanding__asset_id__report_post": submit_report_api_agent_understanding_asset_id_report_postBody
   "create_key_api_ai_keys_post": create_key_api_ai_keys_postBody
   "export_assets_api_assets_export_post": export_assets_api_assets_export_postBody
   "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post": enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_postBody
@@ -2630,6 +2721,7 @@ export interface ApiRequestBodies {
   "update_settings_api_system_settings_put": update_settings_api_system_settings_putBody
   "create_storage_root_api_system_storage_roots_post": create_storage_root_api_system_storage_roots_postBody
   "update_sync_settings_api_api_system_sync_settings_put": update_sync_settings_api_api_system_sync_settings_putBody
+  "update_understand_settings_api_api_system_understand_settings_put": update_understand_settings_api_api_system_understand_settings_putBody
   "trigger_upgrade_api_system_upgrade_post": trigger_upgrade_api_system_upgrade_postBody
 }
 
@@ -2642,6 +2734,8 @@ export interface ApiRequiredBodyOperations {
   "update_switch_api_accounts__account_id__sync_switches__key__put": true
   "release_api_agent_breakdown__asset_id__release_post": true
   "submit_report_api_agent_breakdown__asset_id__report_post": true
+  "release_api_agent_understanding__asset_id__release_post": true
+  "submit_report_api_agent_understanding__asset_id__report_post": true
   "create_key_api_ai_keys_post": true
   "export_assets_api_assets_export_post": true
   "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post": true
@@ -2684,6 +2778,7 @@ export interface ApiRequiredBodyOperations {
   "update_settings_api_system_settings_put": true
   "create_storage_root_api_system_storage_roots_post": true
   "update_sync_settings_api_api_system_sync_settings_put": true
+  "update_understand_settings_api_api_system_understand_settings_put": true
   "trigger_upgrade_api_system_upgrade_post": true
 }
 
@@ -2729,6 +2824,24 @@ export interface ApiPathParams {
   "asset_id": number
 }
   "submit_report_api_agent_breakdown__asset_id__report_post": {
+  "asset_id": number
+}
+  "download_media_api_agent_media__asset_id__get": {
+  "asset_id": number
+}
+  "claim_api_agent_understanding__asset_id__claim_post": {
+  "asset_id": number
+}
+  "issue_media_api_agent_understanding__asset_id__media_post": {
+  "asset_id": number
+}
+  "get_packet_api_agent_understanding__asset_id__packet_get": {
+  "asset_id": number
+}
+  "release_api_agent_understanding__asset_id__release_post": {
+  "asset_id": number
+}
+  "submit_report_api_agent_understanding__asset_id__report_post": {
   "asset_id": number
 }
   "revoke_key_api_ai_keys__key_id__delete": {
@@ -2987,6 +3100,21 @@ export interface ApiQueryParams {
   "max_chars"?: number | null
   "comment_limit"?: number
 }
+  "download_media_api_agent_media__asset_id__get": {
+  "exp"?: number
+  "sig"?: string
+  "key"?: number
+}
+  "list_pending_api_agent_understanding_pending_get": {
+  "limit"?: number
+}
+  "claim_api_agent_understanding__asset_id__claim_post": {
+  "agent_name"?: string
+  "max_chars"?: number | null
+}
+  "get_packet_api_agent_understanding__asset_id__packet_get": {
+  "max_chars"?: number | null
+}
   "call_logs_api_ai_call_logs_get": {
   "limit"?: number
   "offset"?: number
@@ -3156,6 +3284,14 @@ export const apiRoutes = {
   "get_contract_api_agent_contract_get": { method: "GET", path: "/api/agent/contract" },
   "get_hook_criteria_api_agent_hook_criteria_get": { method: "GET", path: "/api/agent/hook-criteria" },
   "manifest_api_agent_manifest_get": { method: "GET", path: "/api/agent/manifest" },
+  "download_media_api_agent_media__asset_id__get": { method: "GET", path: "/api/agent/media/{asset_id}" },
+  "get_contract_api_agent_understanding_contract_get": { method: "GET", path: "/api/agent/understanding/contract" },
+  "list_pending_api_agent_understanding_pending_get": { method: "GET", path: "/api/agent/understanding/pending" },
+  "claim_api_agent_understanding__asset_id__claim_post": { method: "POST", path: "/api/agent/understanding/{asset_id}/claim" },
+  "issue_media_api_agent_understanding__asset_id__media_post": { method: "POST", path: "/api/agent/understanding/{asset_id}/media" },
+  "get_packet_api_agent_understanding__asset_id__packet_get": { method: "GET", path: "/api/agent/understanding/{asset_id}/packet" },
+  "release_api_agent_understanding__asset_id__release_post": { method: "POST", path: "/api/agent/understanding/{asset_id}/release" },
+  "submit_report_api_agent_understanding__asset_id__report_post": { method: "POST", path: "/api/agent/understanding/{asset_id}/report" },
   "call_logs_api_ai_call_logs_get": { method: "GET", path: "/api/ai/call-logs" },
   "list_keys_api_ai_keys_get": { method: "GET", path: "/api/ai/keys" },
   "create_key_api_ai_keys_post": { method: "POST", path: "/api/ai/keys" },
@@ -3310,6 +3446,8 @@ export const apiRoutes = {
   "delete_storage_root_api_system_storage_roots__root_id__delete": { method: "DELETE", path: "/api/system/storage-roots/{root_id}" },
   "get_sync_settings_api_api_system_sync_settings_get": { method: "GET", path: "/api/system/sync-settings" },
   "update_sync_settings_api_api_system_sync_settings_put": { method: "PUT", path: "/api/system/sync-settings" },
+  "get_understand_settings_api_api_system_understand_settings_get": { method: "GET", path: "/api/system/understand-settings" },
+  "update_understand_settings_api_api_system_understand_settings_put": { method: "PUT", path: "/api/system/understand-settings" },
   "check_update_api_system_update_check_get": { method: "GET", path: "/api/system/update/check" },
   "update_status_api_system_update_status_get": { method: "GET", path: "/api/system/update/status" },
   "trigger_upgrade_api_system_upgrade_post": { method: "POST", path: "/api/system/upgrade" },
