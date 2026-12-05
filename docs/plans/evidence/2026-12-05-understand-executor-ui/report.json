@@ -1,0 +1,231 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "设置页有「谁来做视频理解」分组",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "执行方有三个选项",
+      "ok": true,
+      "detail": {
+        "count": 3
+      }
+    },
+    {
+      "name": "点「关闭」保存后后端真的变成 off",
+      "ok": true,
+      "detail": {
+        "executor": "off",
+        "internal_fallback": false,
+        "claim_lease_min": 30,
+        "max_attempts": 3
+      }
+    },
+    {
+      "name": "关闭时给出后果说明",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "拿到可加工的素材",
+      "ok": true,
+      "detail": {
+        "n": 1
+      }
+    },
+    {
+      "name": "关掉执行方后步骤是 skipped 而不是 error",
+      "ok": true,
+      "detail": {
+        "step": "understand_video",
+        "status": "skipped",
+        "depends_on": [
+          "transcribe"
+        ],
+        "blocked_by": [],
+        "job_id": null,
+        "attempts": 0,
+        "error": "",
+        "skip_reason": "executor_off",
+        "started_at": null,
+        "finished_at": "2026-12-05T01:59:04.184294"
+      }
+    },
+    {
+      "name": "跳过原因码是 executor_off",
+      "ok": true,
+      "detail": "executor_off"
+    },
+    {
+      "name": "能在素材库里打开详情",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "详情里出现「视频理解」这一格",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "跳过用中性色（虚线、非红色告警）",
+      "ok": true,
+      "detail": {
+        "cls": "wf-step mute",
+        "text": "视频理解\n已跳过\n视频理解已在设置里关闭",
+        "borderStyle": "dashed",
+        "color": "oklch(0.52 0.014 62)",
+        "hasFixLink": false
+      }
+    },
+    {
+      "name": "显示了「已跳过」",
+      "ok": true,
+      "detail": "视频理解\n已跳过\n视频理解已在设置里关闭"
+    },
+    {
+      "name": "说清了原因",
+      "ok": true,
+      "detail": "视频理解\n已跳过\n视频理解已在设置里关闭"
+    },
+    {
+      "name": "点「外部 Agent」保存后后端真的变成 external",
+      "ok": true,
+      "detail": {
+        "executor": "external",
+        "internal_fallback": false,
+        "claim_lease_min": 30,
+        "max_attempts": 3
+      }
+    },
+    {
+      "name": "外派时步骤是 external 而不是 queued",
+      "ok": true,
+      "detail": {
+        "step": "understand_video",
+        "status": "external",
+        "depends_on": [
+          "transcribe"
+        ],
+        "blocked_by": [],
+        "job_id": null,
+        "attempts": 0,
+        "error": "",
+        "skip_reason": "",
+        "started_at": null,
+        "finished_at": null
+      }
+    },
+    {
+      "name": "能打开外派素材的详情",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "外派也用中性色",
+      "ok": true,
+      "detail": {
+        "cls": "wf-step mute",
+        "text": "视频理解\n等 Agent 认领\n料包已备好，等外部 Agent 认领",
+        "borderStyle": "dashed",
+        "color": "oklch(0.52 0.014 62)",
+        "hasFixLink": false
+      }
+    },
+    {
+      "name": "外派显示「等 Agent 认领」而不是失败",
+      "ok": true,
+      "detail": "视频理解\n等 Agent 认领\n料包已备好，等外部 Agent 认领"
+    },
+    {
+      "name": "收尾把执行方恢复成 internal",
+      "ok": true,
+      "detail": {
+        "executor": "internal",
+        "internal_fallback": false,
+        "claim_lease_min": 30,
+        "max_attempts": 3
+      }
+    }
+  ],
+  "console_errors": [
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)",
+    "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+  ],
+  "page_errors": [],
+  "api_5xx": [],
+  "known_open_defects": [
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/8",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/7",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/6",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/4",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/5",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/7",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/8",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/6",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/5",
+      "status": 422
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/4",
+      "status": 422
+    }
+  ],
+  "target": {
+    "skip_asset": 96,
+    "skip_ui": {
+      "cls": "wf-step mute",
+      "text": "视频理解\n已跳过\n视频理解已在设置里关闭",
+      "borderStyle": "dashed",
+      "color": "oklch(0.52 0.014 62)",
+      "hasFixLink": false
+    },
+    "external_asset": 95,
+    "external_ui": {
+      "cls": "wf-step mute",
+      "text": "视频理解\n等 Agent 认领\n料包已备好，等外部 Agent 认领",
+      "borderStyle": "dashed",
+      "color": "oklch(0.52 0.014 62)",
+      "hasFixLink": false
+    }
+  },
+  "console_errors_attributed_to_known_defect": {
+    "count": 10,
+    "reason": "UI-14 历史本地头像 /api/media/avatars/{id} 被远端代理 422（开放缺陷，非本次改动）"
+  },
+  "blocking_console_errors": []
+}
