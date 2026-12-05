@@ -157,6 +157,21 @@ def decide(db: Session, asset_id: int) -> Decision:
     return Decision(RUN)
 
 
+def mark_step_internal(db: Session, step, *, reason: str = "") -> None:
+    """把一条停在 ``external`` 的理解步骤改回「由平台自己跑」。
+
+    只有用户在设置里显式打开 ``internal_fallback`` 才会走到这里。它必须是**显式**的：
+    视频理解的兜底要再压一次片（实测 18 分钟压到 15MB 需 313 秒），默认兜底等于在外
+    部没接上时悄悄烧算力。
+    """
+    from app.domain.workflow import StepState
+
+    step.status = StepState.READY.value
+    step.skip_reason = ""
+    step.error = reason[:512]
+    step.finished_at = None
+
+
 def setup_hint(db: Session, decision: Decision) -> str:
     """给步骤行一句人能直接执行的话（前端优先用自己的文案，这里供日志/接口兜底）。"""
     if decision.kind == EXTERNAL:

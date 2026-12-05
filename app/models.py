@@ -677,6 +677,10 @@ class VideoUnderstanding(Base):
     routing: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/doing/done/error
     error: Mapped[str] = mapped_column(String(512), default="")
+    # 谁产出的、按哪版契约产出的。同一条素材可能先后走过内部/外部两条路径，不记就
+    # 解释不了「这次的结论为什么和上次不一样」。为空表示本次改造前由平台内部产出。
+    produced_by: Mapped[str] = mapped_column(String(64), default="")
+    contract_version: Mapped[str] = mapped_column(String(32), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
