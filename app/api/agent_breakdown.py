@@ -34,10 +34,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app import schemas
 from app.core import agent_manifest as catalog
 from app.core.mcp_remote import build_allowed_hosts
 from app.core import api_auth, breakdown_contract as contract
 from app.core.breakdown_settings import get_breakdown_settings
+from app.core.understand_settings import get_understand_settings
 from app.db import get_db
 from app.models import ApiCallLog, ApiKey, BreakdownClaim, MediaAsset, ViralBreakdown
 from app.services import breakdown_claim as claim_svc
@@ -132,6 +134,31 @@ class AgentResourceOut(BaseModel):
     summary: str
 
 
+# 视频理解的外派参数直接用 ``schemas.UnderstandSettingsOut``：它既是
+# ``/api/system/understand-settings`` 的响应，也是本清单 ``settings.understand`` 的形状。
+# 在这里再写一份同构模型，生成出来的前端类型会有两份同名接口
+# （``app__api__agent_breakdown__UnderstandSettingsOut`` 与 ``app__schemas__...``），
+# 读的人得先判断「这两个是不是同一个东西」——答案显然是，那就只留一份。
+
+
+class AgentSettingsOut(BaseModel):
+    """平台当前的外派参数（拆解 + 理解各一份）。"""
+
+    executor: str = "internal"
+    internal_fallback: bool = False
+    claim_lease_min: int = 30
+    max_attempts: int = 3
+    max_chars_hard_cap: int = 60000
+    understand: schemas.UnderstandSettingsOut = schemas.UnderstandSettingsOut()
+
+
+class AgentRemoteOut(BaseModel):
+    enabled: bool = False
+    path: str = "/mcp"
+    allow_operate: bool = False
+    allowed_hosts: list[str] = []
+
+
 class AgentManifestOut(BaseModel):
     """工具 / 资源 / scope 清单（前端与 MCP 的单一来源）。"""
 
@@ -141,8 +168,8 @@ class AgentManifestOut(BaseModel):
     tools: list[AgentToolOut]
     groups: dict[str, AgentGroupOut]
     resources: list[AgentResourceOut]
-    settings: dict[str, Any]
-    remote: dict[str, Any] = {}
+    settings: AgentSettingsOut
+    remote: AgentRemoteOut = AgentRemoteOut()
 
 
 # ============================================================
@@ -397,6 +424,7 @@ def manifest(
     的就是假的。这里由服务端给出唯一清单，前端直接渲染。
     """
     settings_map = get_breakdown_settings(db)
+    understand_map = get_understand_settings(db)
     tools = catalog.all_tools()
     from app.config import settings as _settings
 
@@ -413,6 +441,14 @@ def manifest(
             "claim_lease_min": settings_map.get("claim_lease_min"),
             "max_attempts": settings_map.get("max_attempts"),
             "max_chars_hard_cap": MAX_CHARS_HARD_CAP,
+            # 视频理解有自己的执行方与租约参数。前端能在这里读到「理解由谁执行」，
+            # 才不用去猜、也不用把默认值抄一份到页面上。
+            "understand": {
+                "executor": understand_map.get("executor"),
+                "internal_fallback": understand_map.get("internal_fallback"),
+                "claim_lease_min": understand_map.get("claim_lease_min"),
+                "max_attempts": understand_map.get("max_attempts"),
+            },
         },
         # 远程 MCP 端点的真实状态。前端必须据此决定要不要显示「只填 URL」这条路：
         # 开关关着时那条 URL 是不存在的，页面照样生成出来就是让人去撞 404。

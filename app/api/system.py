@@ -387,6 +387,66 @@ def update_comment_settings_api(body: dict, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+# ---------- 视频理解执行器（谁来做这一步） ----------
+@router.get("/understand-settings", response_model=schemas.UnderstandSettingsOut)
+def get_understand_settings_api(db: Session = Depends(get_db)):
+    from app.core.understand_settings import get_understand_settings
+
+    return get_understand_settings(db)
+
+
+@router.put("/understand-settings", response_model=schemas.UnderstandSettingsUpdateOut)
+def update_understand_settings_api(body: dict, db: Session = Depends(get_db)):
+    """写入视频理解执行器配置。先全量校验再落库：非法值 422，不做部分写入。
+
+    与拆解那个接口是**两条独立的写路径**：共用一个 PUT 会让「改理解的租约」顺手把拆解
+    的执行器一起提交（前端少传一个字段就会被当成「改回默认」），两个功能从此无法分开配置。
+    """
+    from app.core.understand_settings import (
+        EXECUTORS,
+        UNDERSTAND_KEYS,
+        resolve_understand_settings_from_rows,
+    )
+
+    _int_bounds = {
+        # 1 分钟租约等于「刚认领就失联」；24 小时等于素材卡一整天没人管。
+        "claim_lease_min": (1, 1440),
+        # 0 次认领等于「永不外放」，那是关掉功能而不是调参。
+        "max_attempts": (1, 20),
+    }
+    normalized: dict[str, str] = {}
+    for short, value in (body or {}).items():
+        if short == "executor":
+            if value not in EXECUTORS:
+                raise HTTPException(
+                    status_code=422, detail=f"executor 只能是 {' / '.join(EXECUTORS)}"
+                )
+            normalized[UNDERSTAND_KEYS["executor"]] = str(value)
+        elif short == "internal_fallback":
+            if not isinstance(value, bool):
+                raise HTTPException(status_code=422, detail="internal_fallback 必须是布尔")
+            normalized[UNDERSTAND_KEYS["internal_fallback"]] = "true" if value else "false"
+        elif short in _int_bounds:
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise HTTPException(status_code=422, detail=f"{short} 必须是整数")
+            lo, hi = _int_bounds[short]
+            if value < lo or value > hi:
+                raise HTTPException(status_code=422, detail=f"{short} 需在 [{lo}, {hi}] 之间")
+            normalized[UNDERSTAND_KEYS[short]] = str(value)
+        # 未知键忽略（与 /settings、/breakdown-settings 行为一致）
+
+    for key, value in normalized.items():
+        row = db.get(SystemSetting, key)
+        if row is None:
+            row = SystemSetting(key=key)
+            db.add(row)
+        row.value = value
+    db.commit()
+    return {"ok": True, "settings": resolve_understand_settings_from_rows(
+        {s.key: s.value for s in db.scalars(select(SystemSetting)).all()}
+    )}
+
+
 # ---------- 爆款拆解配置（提示词 + 爆款判定阈值） ----------
 @router.get("/breakdown-settings", response_model=schemas.BreakdownSettingsOut)
 def get_breakdown_settings_api(db: Session = Depends(get_db)):
