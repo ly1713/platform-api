@@ -808,6 +808,98 @@ def release_breakdown(asset_id: int, lease_token: str, reason: str = "") -> dict
     )
 
 
+# ---------- 视频理解（外移给外部 agent） ----------
+#
+# 与拆解同一套协议，多两件材料：料包里带**短时签名的视频地址**（外部自己下载），
+# 以及一份可直接喂给模型的 ``prompt``（与内部提示词同源）。
+#
+# 为什么要给 prompt 而不只说「按维度作答」：外部 agent 的模型能力千差万别，
+# 让它自己拼提示词，产出的字段结构与平台内部链路就永远对不上；给了 prompt，
+# 两条路径的输出在契约层才能收敛到同一份校验。
+_UNDERSTAND_REMOTE_OK = (
+    "外部视频理解认领/回传属于 understand scope 的协议本体，不涉及账号登录态与采集任务"
+)
+
+
+@tool()
+def list_pending_understanding(limit: int = 10) -> dict:
+    """列出等着外部视频理解的素材（未认领或租约已过期）。"""
+    return _get("/api/agent/understanding/pending", limit=limit)
+
+
+@tool()
+def get_understanding_packet(asset_id: int, max_chars: int | None = None) -> dict:
+    """取一条素材的理解料包（含提示词与签名视频地址），不建租约。
+
+    只看料不接活时用这个。料包里的 ``media.download_path`` 是相对路径，拼上你配置的
+    base_url 用普通 HTTP GET 下载即可（**不要**带 Authorization 头，链接只认签名）。
+    链接 15 分钟过期，过期后调 get_understanding_media 重签，不必重取整份料包。
+    """
+    return _get(
+        f"/api/agent/understanding/{asset_id}/packet",
+        max_chars=max_chars,
+    )
+
+
+@tool()
+def get_understanding_media(asset_id: int) -> dict:
+    """重新签发一条素材的视频下载地址（料包里的链接过期时用）。"""
+    return _post(f"/api/agent/understanding/{asset_id}/media")
+
+
+@tool()
+def claim_understanding(asset_id: int, agent_name: str = "", max_chars: int | None = None) -> dict:
+    """认领一条素材：返回 lease_token + 完整料包（含提示词与视频地址）。
+
+    同一 agent 在租约内重复调用返回同一个 token（幂等）；被别人持有的素材返回 409
+    并说明剩余分钟数。租约默认 30 分钟。
+    """
+    params = {"agent_name": agent_name or None, "max_chars": max_chars}
+    return _post(
+        f"/api/agent/understanding/{asset_id}/claim",
+        params=params,
+        remote_ok=_UNDERSTAND_REMOTE_OK,
+    )
+
+
+@tool()
+def submit_understanding_report(
+    asset_id: int,
+    lease_token: str,
+    result: dict,
+    reported_category: str = "",
+    model: str = "",
+    usage: dict | None = None,
+) -> dict:
+    """回传视频理解结果。result 结构见 resource ``understand://contract``。
+
+    校验失败返回 422 并逐条说明原因；个别非法条目只会被丢弃，列在 ``dropped_entries``
+    里，不影响整体入库。``reported_category`` 可选：你看完视频认为类型判错时填，
+    平台会据此修正内容类型（不填则保持不变）。
+    """
+    return _post(
+        f"/api/agent/understanding/{asset_id}/report",
+        {
+            "lease_token": lease_token,
+            "result": result,
+            "reported_category": reported_category,
+            "model": model,
+            "usage": usage or {},
+        },
+        remote_ok=_UNDERSTAND_REMOTE_OK,
+    )
+
+
+@tool()
+def release_understanding(asset_id: int, lease_token: str, reason: str = "") -> dict:
+    """放弃认领，把素材还回队列（次数保留）。"""
+    return _post(
+        f"/api/agent/understanding/{asset_id}/release",
+        {"lease_token": lease_token, "reason": reason},
+        remote_ok=_UNDERSTAND_REMOTE_OK,
+    )
+
+
 # ---------- resources（规则不占工具上下文） ----------
 
 
@@ -849,6 +941,30 @@ def breakdown_packet_resource(asset_id: str) -> str:
         raise ValueError(f"asset_id 必须是整数，收到 {asset_id!r}") from exc
     return json.dumps(
         _get(f"/api/agent/breakdown/{asset}/packet"), ensure_ascii=False, indent=2
+    )
+
+
+@mcp.resource("understand://contract")
+@_as_resource
+def understand_contract_resource() -> str:
+    """视频理解输出契约：字段、类型、样例、硬性规则、契约版本。
+
+    与拆解契约同一判断：文本由后端渲染（单一真相在 ``app/core/understand_contract.py``），
+    这里不复制字段表。
+    """
+    return _get_text("/api/agent/understanding/contract")
+
+
+@mcp.resource("understand://packet/{asset_id}")
+@_as_resource
+def understand_packet_resource(asset_id: str) -> str:
+    """一条素材的理解料包全文（含提示词、维度定义与视频下载地址）。"""
+    try:
+        asset = int(asset_id)
+    except ValueError as exc:
+        raise ValueError(f"asset_id 必须是整数，收到 {asset_id!r}") from exc
+    return json.dumps(
+        _get(f"/api/agent/understanding/{asset}/packet"), ensure_ascii=False, indent=2
     )
 
 

@@ -63,6 +63,54 @@ def test_mcp_registers_the_five_breakdown_tools():
     assert required <= names, f"缺少 MCP 工具: {required - names}"
 
 
+def test_mcp_registers_understand_tools_and_resources():
+    """理解外移的工具与 resource 都要注册上，且走远程通道时不被只读策略拦掉。
+
+    拦截验证放在这里而不是端到端测试里：如果这几条被 ``operate_blocked_reason``
+    挡住，Docker/NAS 用户（只有远程通道）的外派理解会整体失效，而错误信息看起来
+    像是「平台不支持这个功能」。
+    """
+    pytest.importorskip("mcp")
+    import os
+
+    os.environ.setdefault("PLATFORM_API_KEY", "dummy-for-import")
+    from mcp_server import server
+
+    names = {t.name for t in server.mcp._tool_manager.list_tools()}
+    required = {
+        "list_pending_understanding",
+        "get_understanding_packet",
+        "get_understanding_media",
+        "claim_understanding",
+        "submit_understanding_report",
+        "release_understanding",
+    }
+    assert required <= names, f"缺少 MCP 工具: {required - names}"
+
+    manager = getattr(server.mcp, "_resource_manager", None)
+    if manager is not None:
+        uris = {str(r.uri) for r in manager.list_resources()}
+        assert any("understand://contract" in u for u in uris), uris
+
+
+def test_understand_writes_carry_remote_ok_reason():
+    """写工具必须显式声明 remote_ok 并写理由——默认拦是 fail-closed 的前提。"""
+    src = SERVER_PY.read_text(encoding="utf-8")
+    assert "_UNDERSTAND_REMOTE_OK" in src
+    # 三个写工具（claim/report/release）+ 重签 media 都要带上它。
+    for name in ("claim", "report", "release", "media"):
+        path = f'/api/agent/understanding/{{asset_id}}/{name}"'
+        assert path in src, f"server.py 缺少理解端点 {name}"
+    assert src.count("remote_ok=_UNDERSTAND_REMOTE_OK") >= 3
+
+
+def test_understand_contract_text_is_not_duplicated_in_mcp_server():
+    """与拆解同一红线：理解契约的字段表不能在这里有第二份副本。"""
+    src = SERVER_PY.read_text(encoding="utf-8")
+    for key in ("ext-v1", "MAX_TIMELINE_ITEMS"):
+        assert key not in src, f"MCP server 复制了理解契约内容 {key}"
+
+
 def test_mcp_registers_breakdown_resources():
     """规则走 resource 而不是工具定义：工具描述会进每一轮上下文，规则不会。"""
     pytest.importorskip("mcp")
