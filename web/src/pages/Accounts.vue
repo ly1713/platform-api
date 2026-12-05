@@ -58,22 +58,34 @@
               class="acc-kind"
               :class="{ on: sw.enabled, busy: togglingKind === `${row.id}:${sw.key}` }"
             >
-              <span class="acc-kind-text" :title="sw.description">
-                <b>{{ sw.label }}</b>
-                <span v-if="sw.key === 'creator' && sw.exists">
-                  已导入 {{ sw.followed_count }} 位 · 视频同步 {{ sw.video_sync_count }} 位
+              <div class="acc-kind-line">
+                <span class="acc-kind-text" :title="sw.description">
+                  <b>{{ sw.label }}</b>
+                  <span v-if="sw.key === 'creator' && sw.exists">
+                    已导入 {{ sw.followed_count }} 位 · 视频同步 {{ sw.video_sync_count }} 位
+                  </span>
+                  <span v-else>{{ sw.enabled ? '已开启' : '未开启' }}</span>
                 </span>
-                <span v-else>{{ sw.enabled ? '已开启' : '未开启' }}</span>
-              </span>
-              <button
-                class="ui-switch sm"
-                :class="{ on: sw.enabled }"
-                :disabled="!row.sync_enabled || togglingKind === `${row.id}:${sw.key}`"
-                :aria-label="`${sw.label}：${sw.enabled ? '关闭' : '开启'}`"
-                @click="toggleKind(row, sw)"
-              >
-                <i />
-              </button>
+                <button
+                  class="ui-switch sm"
+                  :class="{ on: sw.enabled }"
+                  :disabled="!row.sync_enabled || togglingKind === `${row.id}:${sw.key}`"
+                  :aria-label="`${sw.label}：${sw.enabled ? '关闭' : '开启'}`"
+                  @click="toggleKind(row, sw)"
+                >
+                  <i />
+                </button>
+              </div>
+              <!-- 下载范围只对「收藏 / 稍后再看」这类单例源成立：它们同步的就是视频。
+                   「关注列表」那一行管的是关注关系，下载范围要逐位博主单独设，放在这里
+                   会让人以为一个开关能管住所有博主。 -->
+              <DownloadScopeSwitch
+                v-if="sw.key !== 'creator' && sw.enabled"
+                :uid="`acc-${row.id}-${sw.key}`"
+                :model-value="sw.only_new === false"
+                :disabled="!row.sync_enabled || togglingScope === `${row.id}:${sw.key}`"
+                @change="setScope(row, sw, $event)"
+              />
             </div>
           </div>
           <dl class="acc-meta">
@@ -245,6 +257,7 @@
 import { InfoFilled } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import DownloadScopeSwitch from '../components/DownloadScopeSwitch.vue'
 import PlatformMark from '../components/PlatformMark.vue'
 import { apiCall, type Account, type PlatformInfo } from '../api'
 import { formatDateTime } from '../utils/time'
@@ -260,10 +273,13 @@ type AccountSwitch = {
   exists?: boolean
   followed_count?: number
   video_sync_count?: number
+  /** false = 全量（所有视频都下载）。收藏/稍后再看才有这个字段。 */
+  only_new?: boolean
 }
 const switchCapabilities = ref<Record<string, string[]>>({})
 const accountSwitches = ref<Record<number, AccountSwitch[]>>({})
 const togglingKind = ref('')
+const togglingScope = ref('')
 const loading = ref(false)
 const checking = ref<number | null>(null)
 const togglingSync = ref<number | null>(null)
@@ -391,6 +407,37 @@ async function toggleKind(row: Account, sw: AccountSwitch) {
     ElMessage.error(e?.response?.data?.detail || `${sw.label}操作失败`)
   } finally {
     togglingKind.value = ''
+  }
+}
+
+/**
+ * 切换这个账号级来源的下载范围：``full=true`` = 全量（所有视频都下载），
+ * ``false`` = 增量（只下载新视频）。
+ *
+ * 后端同一个写入口就收 ``only_new``（``PUT /api/accounts/{id}/sync-switches/{key}``），
+ * 这里只补一个字段，不动 ``enabled``：只改范围不该顺手把开关状态也重写一遍。
+ */
+async function setScope(row: Account, sw: AccountSwitch, full: boolean) {
+  const token = `${row.id}:${sw.key}`
+  const prev = sw.only_new
+  sw.only_new = !full
+  togglingScope.value = token
+  try {
+    const data = await apiCall('update_switch_api_accounts__account_id__sync_switches__key__put', {
+      account_id: row.id,
+      key: sw.key,
+    }, { body: { enabled: sw.enabled, only_new: !full } })
+    sw.only_new = data.only_new ?? !full
+    ElMessage.success(
+      full
+        ? `${sw.label}已切换为全量：名下视频都会下载，缺的会补进队列`
+        : `${sw.label}已切换为增量：只下载从现在开始的新视频`,
+    )
+  } catch (e: any) {
+    sw.only_new = prev
+    ElMessage.error(e?.response?.data?.detail || '切换下载范围失败')
+  } finally {
+    togglingScope.value = ''
   }
 }
 
@@ -697,10 +744,13 @@ onUnmounted(stopPolling)
 
 /* 账号级同步类别：收藏 / 稍后再看 / 关注列表各一行，状态与订阅行同源。 */
 .acc-kinds { display: flex; flex-direction: column; border: 1px solid var(--line-soft); }
+/* 每一类来源是一小块：第一行是「名字 + 开关」，下载范围单独占第二行。
+   挤在一行里会把"收藏同步 已开启 [增量 ○]"压成一串，读不出哪部分是开关哪部分是档位。 */
 .acc-kind {
-  display: flex; align-items: center; gap: 10px; min-height: 38px;
+  display: flex; flex-direction: column; gap: 6px;
   padding: 7px 10px; border-bottom: 1px solid var(--line-soft); background: var(--surface);
 }
+.acc-kind-line { display: flex; align-items: center; gap: 10px; min-height: 24px; }
 .acc-kind:last-child { border-bottom: 0; }
 .acc-kind.on { background: color-mix(in oklab, var(--accent) 5%, var(--surface)); }
 .acc-kind.busy { opacity: .65; }

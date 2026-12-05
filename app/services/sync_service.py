@@ -12,7 +12,7 @@ sync_run 记 error，不影响平台其他部分。
 import logging
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import events
@@ -31,8 +31,12 @@ from app.modules import get_adapter
 from app.services import foundation
 from app.domain.metrics import normalize_metrics
 
-# 单次订阅同步的拉取上限（保守频率，避免触发平台风控）
+# 单次订阅同步的拉取上限（保守频率，避免触发平台风控）。
+# 增量档用这个上限：只关心"最近的新内容"，多拉没有意义还更容易被风控。
 _SYNC_FETCH_LIMIT = 50
+# 全量档的拉取上限：与 ``subscription.max_items`` 的天花板对齐（见 subscriptions API
+# 的 ``le=500``），让"全量"能真的往回翻，而不是只翻一页就报"全量完成"。
+_FULL_FETCH_CEIL = 500
 
 
 async def run_subscription_sync(
@@ -87,20 +91,29 @@ async def run_subscription_sync(
     if fetch is None:
         return _finish(db, run, "error", error=f"{adapter.label} 暂不支持订阅同步")
 
-    # 本次同步的条数上限：从设置页配置的随机区间里取一个（照抄抖小云 BatchCount 的
-    # 「每次查询数量」语义），并受 _SYNC_FETCH_LIMIT 安全上限约束。
+    # 本次同步的条数上限。两个档位是两种意图，不能用同一个上限：
+    # - **增量**（only_new=True，默认）：只关心「从现在开始的新视频」，按设置页的随机
+    #   批量区间取一次（照抄抖小云 BatchCount），并受 _SYNC_FETCH_LIMIT 约束。
+    # - **全量**（only_new=False）：要往回翻到该来源名下所有视频，用增量那 10~18 条的
+    #   批量只会每次翻到同一页最新内容，永远摸不到老视频，所以直接顶到天花板。
+    full = not subscription.only_new
     from app.core.sync_settings import get_sync_settings, pick_batch_size
 
-    batch = pick_batch_size(get_sync_settings(db))
-    fetch_limit = min(batch, _SYNC_FETCH_LIMIT)
+    if full:
+        fetch_limit = _FULL_FETCH_CEIL
+    else:
+        batch = pick_batch_size(get_sync_settings(db))
+        fetch_limit = min(batch, _SYNC_FETCH_LIMIT)
     try:
         credential = decrypt_credential(account.credential.ciphertext)
-        items = await _fetch_source_cached(db, subscription, fetch, credential, fetch_limit, force=force)
+        items = await _fetch_source_cached(
+            db, subscription, fetch, credential, fetch_limit, force=force, full=full
+        )
     except Exception as exc:  # noqa: BLE001 网络/风控异常不应让平台崩
         return _finish(db, run, "error", error=f"拉取失败: {exc}")
 
     fetched_count = len(items)
-    items = _apply_sync_settings(items, subscription)
+    items = _apply_sync_settings(items, subscription, full=full)
 
     added = 0
     updated = 0
@@ -114,11 +127,21 @@ async def run_subscription_sync(
             added += 1
             if subscription.auto_download and content.content_type == "video":
                 _ensure_download(db, content, subscription.download_quality)
-        elif not subscription.only_new:
+        elif full:
             # 全量同步会覆盖刷新已有内容：必须能观测到"确实刷新了几条"。
             updated += 1
+
+    # 全量 = **该来源名下所有视频都要落到本地**，而不只是"这次抓到的那几条刷新了标题"。
+    # 已入库但没下载（历史孤儿内容、下载失败、文件丢了）的视频在这里统一补进下载队列。
+    # 增量档不碰这一步：增量的语义就是"从现在开始的新视频"。
+    queued = 0
+    if full and subscription.auto_download:
+        queued = _backfill_downloads(db, subscription)
+
     subscription.last_sync_at = datetime.utcnow()
-    events.publish("sync_done", {"subscription_id": subscription.id, "added": added}, db=db)
+    events.publish(
+        "sync_done", {"subscription_id": subscription.id, "added": added, "queued": queued}, db=db
+    )
     db.commit()
     # 评论富集：动态门控后入队（不阻塞，worker 抓）。指标快照已在上方 commit，门控才读得到。
     from app.core.comment_settings import get_comment_settings
@@ -145,16 +168,27 @@ async def run_subscription_sync(
     except Exception:  # noqa: BLE001 分档加工是增强项，失败不得翻转本次同步的成功状态
         db.rollback()
         logging.getLogger("platform.sync").exception("分档入队失败，已忽略（不影响本次同步）")
-    return _finish(db, run, "success", fetched=fetched_count, added=added, updated=updated)
+    return _finish(
+        db, run, "success", fetched=fetched_count, added=added, updated=updated, queued=queued
+    )
 
 
 async def _fetch_source_cached(
-    db: Session, sub: Subscription, fetch, credential, limit: int, *, force: bool = False
+    db: Session,
+    sub: Subscription,
+    fetch,
+    credential,
+    limit: int,
+    *,
+    force: bool = False,
+    full: bool = False,
 ) -> list[dict]:
     """带缓存 + 风控冷却的抓取（仅订阅同步路径用）。
 
     - 15 分钟 TTL：频繁的手动同步不会重复打平台。
     - 风控冷却：命中风控后冷却期内直接读缓存（无缓存则抛可读异常，不硬重试）。
+    - ``full=True``（全量档）不读缓存：缓存里只有上一次**浅翻**的那十几条，
+      拿它做"全量"等于把已经抓过的最新一页再刷一遍，老视频永远进不来。
 
     只对 **creator 订阅**启用（博主投稿要签名/易风控、且是「关注博主」页高频触发路径）；
     favorite/collection 保持直取，避免把「内容变化」也缓存住。
@@ -162,11 +196,11 @@ async def _fetch_source_cached(
     from app.core import fetch_cache
 
     if sub.source_type != "creator":
-        return await fetch(credential, sub.source_type, sub.remote_id, limit)
+        return await _call_fetch(fetch, credential, sub, limit, full)
 
     cache_key = f"creator_videos:{sub.platform}:{sub.account_id}:{sub.remote_id}"
     cooldown_key = f"cooldown:{sub.platform}:{sub.account_id}:videos"
-    cached = None if force else fetch_cache.get_cache(db, cache_key)
+    cached = None if (force or full) else fetch_cache.get_cache(db, cache_key)
     if cached is not None:
         return cached.get("items") or []
     if fetch_cache.is_cooling(db, cooldown_key):
@@ -174,7 +208,7 @@ async def _fetch_source_cached(
         raise RuntimeError(f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试")
 
     async def _do():
-        return await fetch(credential, sub.source_type, sub.remote_id, limit)
+        return await _call_fetch(fetch, credential, sub, limit, full)
 
     try:
         items = await fetch_cache.single_flight(cache_key, _do)
@@ -183,19 +217,54 @@ async def _fetch_source_cached(
             fetch_cache.set_cooldown(db, cooldown_key)
             db.commit()
         raise
-    fetch_cache.set_cache(
-        db, cache_key, {"items": items}, ttl_seconds=fetch_cache.TTL_CREATOR_VIDEOS
-    )
-    db.commit()
+    # 全量抓到的是深页结果，写回缓存会让下一次增量同步"看到"一堆老视频而误判为
+    # 新内容；只让增量档维护这份缓存。
+    if not full:
+        fetch_cache.set_cache(
+            db, cache_key, {"items": items}, ttl_seconds=fetch_cache.TTL_CREATOR_VIDEOS
+        )
+        db.commit()
     return items
 
 
-def _apply_sync_settings(items: list[dict], sub: Subscription) -> list[dict]:
+def _accepts_full(fetch) -> bool:
+    """该 fetch_source 是否接受 ``full`` 关键字。
+
+    适配器签名演进不该把测试替身和老适配器一起弄挂：四参数版本照样能干活，
+    只是拿不到"全量"这个提示。用签名判断而不是 try/except TypeError，避免把
+    适配器内部真正的 TypeError 当成"签名不匹配"吞掉。
+    """
+    import inspect
+
+    try:
+        params = inspect.signature(fetch).parameters
+    except (TypeError, ValueError):
+        return False
+    if "full" in params:
+        return True
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+async def _call_fetch(fetch, credential, sub: Subscription, limit: int, full: bool) -> list[dict]:
+    """调适配器拉内容，把「全量/增量」这个档位带下去。
+
+    档位要作为参数传，不能让适配器自己读订阅：适配器不认识 Subscription，而同一份
+    适配器代码还要被手动同步、MCP、单测等各种入口调用。
+    """
+    if _accepts_full(fetch):
+        return await fetch(credential, sub.source_type, sub.remote_id, limit, full=full)
+    return await fetch(credential, sub.source_type, sub.remote_id, limit)
+
+
+def _apply_sync_settings(items: list[dict], sub: Subscription, *, full: bool = False) -> list[dict]:
     """按订阅设置过滤 + 截断本次拉取结果（确定性逻辑，便于测试）。
 
     - ``min_play``：有指标且播放量低于门槛的丢弃（无指标的条目保留）。
     - ``publish_after_days``：>0 且条目带可解析发布时间时，丢弃早于 N 天前的条目。
     - ``max_items``：截断到 1..500（越界值按边界钳制，防脏数据绕过上限）。
+      全量档不截断到 ``max_items``：那个字段的本意是「单次同步最多入库几条」，
+      是增量的节流阀；全量的承诺是**该来源名下所有视频都下载**，用同一个阀门
+      卡住就等于「打开全量，实际还是只拿 50 条」。
     """
     min_play = sub.min_play or 0
     if min_play > 0:
@@ -214,6 +283,8 @@ def _apply_sync_settings(items: list[dict], sub: Subscription) -> list[dict]:
                 continue
             kept.append(it)
         items = kept
+    if full:
+        return items[:_FULL_FETCH_CEIL]
     limit = min(max(sub.max_items or 0, 1), 500)
     return items[:limit]
 
@@ -253,6 +324,45 @@ def _parse_published_at(value) -> datetime | None:
 _REFRESH_FIELDS = ("title", "url", "cover_url", "author_name")
 
 
+def _refresh_extra(existing: dict | None, fresh: dict | None) -> dict | None:
+    """全量刷新时合并 extra：平台的直链会过期，必须换成这次拉的。
+
+    不能整体覆盖：其它平台（如小红书）在 extra 里存的是自己抓取的上下文
+    （``xsec_token``），本次响应不一定带，整体覆盖会把它抹掉。
+    合并方向按 key 逐个来 —— 本次带了就用本次的，没带就留旧值，
+    本次明确给了空值（比如图文帖的 ``download_url: ""``）也要盖上去。
+    """
+    if not isinstance(fresh, dict):
+        return None
+    merged = dict(existing or {})
+    merged.update(fresh)
+    return merged
+
+
+def _retire_misclassified_asset(db: Session, content: ContentItem, fresh_type: str) -> None:
+    """内容改了类型（视频→图文）时，把旧的"视频"素材记录作废。
+
+    真实场景：抖音图文帖曾被当成视频，``media_asset.download_status=done``、
+    ``video_file`` 实际是 2.6MB 的 m4a。只把 ``content_item.content_type`` 改对还不够
+    —— 素材库会继续把那个音频文件当"视频已下载"，全量的补下载也永远碰不到它
+    （状态是 done、文件名非空，不在补下载的缺口里）。
+
+    这里把状态退回 ``pending`` 并清空文件名与错误：列表上不再谎报"完成"，
+    同时它自动落进 ``_backfill_downloads`` 的缺口（``pending`` 那一支），
+    由全量决定是否重下。绝不替用户删文件。
+    """
+    asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
+    if asset is None or asset.download_status != "done":
+        return
+    if fresh_type == "video":
+        return  # 反向纠正（图文→视频）不带旧文件，交给补下载
+    asset.download_status = "pending"
+    asset.error = f"平台把这条改判为{fresh_type}，原先下载的文件作废，待重新处理"
+    asset.video_file = ""
+    asset.audio_file = ""
+    asset.updated_at = datetime.utcnow()
+
+
 def _upsert_content(db: Session, sub: Subscription, item: dict) -> tuple[ContentItem, bool]:
     # 平台返回的文案可能超长（抖音长简介上千字），先按列宽截断再入库，
     # 否则 PG 直接 StringDataRightTruncation。
@@ -272,6 +382,16 @@ def _upsert_content(db: Session, sub: Subscription, item: dict) -> tuple[Content
                 value = item.get(field)
                 if value:
                     setattr(existing, field, value)
+            # content_type 与 extra 也要刷：分类是会变的（抖音图文帖曾被当成视频，
+            # 直链是背景音乐）。不刷这两项，全量同步会一直拿着那条假视频反复下载，
+            # 「全量 = 所有视频都下载」就永远修不干净。
+            fresh_type = item.get("content_type")
+            if fresh_type and existing.content_type != fresh_type:
+                _retire_misclassified_asset(db, existing, fresh_type)
+                existing.content_type = fresh_type
+            merged = _refresh_extra(existing.extra, item.get("extra"))
+            if merged is not None:
+                existing.extra = merged
         return existing, False
     content = ContentItem(
         account_id=sub.account_id,
@@ -379,6 +499,91 @@ def _ensure_download(db: Session, content: ContentItem, quality: str = "best") -
     )
 
 
+# 全量补下载一次最多排多少个。全量是"往回翻到全部视频"，一个老博主可能有几百条；
+# 一次全塞进队列会把下载通道占满好几小时（下载是串行 + 随机间隔的）。分批推进，
+# 每轮同步继续补，用户看到的是"越来越全"，而不是队列被瞬间灌爆。
+_BACKFILL_BATCH = 200
+
+
+def _backfill_downloads(db: Session, sub: Subscription) -> int:
+    """把该订阅名下「已入库但还没有可用文件」的视频重新排进下载队列。
+
+    全量的承诺是**所有视频都下载**，所以这里不看本次抓到了什么，而是回头查这个
+    订阅的全部内容。三种情况都要补：
+
+    - 没有 ``media_asset`` 行（历史孤儿内容：只写了 content_item）；
+    - ``download_status`` 是 error / pending（下过但失败、或排了没跑）；
+    - 状态写着 done 但 ``video_file`` 为空（文件记录丢了，等于没下）。
+
+    已经在队列里（queued/running）的不重复投递：``enqueue`` 自己的 dedup 会挡住，
+    这里先查一遍是为了把 ``queued`` 计数报准。
+    """
+    from app.models import JobQueue
+
+    content_ids = select(ContentSource.content_id).where(
+        ContentSource.subscription_id == sub.id, ContentSource.active.is_(True)
+    )
+    # 一次 left join 就把「压根没有素材行」和「有素材行但文件不完整」两类一起捞出来。
+    # 不要写成相关子查询（``~select(...).exists()``）：SQLAlchemy 在这里会自动把
+    # 外层 ContentItem 卷进子查询的 FROM，直接报 auto-correlation。
+    broken_asset = or_(
+        MediaAsset.id.is_(None),
+        and_(
+            MediaAsset.deleted_at.is_(None),
+            or_(
+                MediaAsset.download_status.in_(("error", "pending")),
+                and_(
+                    MediaAsset.download_status == "done",
+                    func.coalesce(MediaAsset.video_file, "") == "",
+                ),
+            ),
+        ),
+    )
+
+    # 队列里已有的下载任务：``enqueue`` 的 dedup 会挡住重复投递，但这里要先把
+    # 「这一轮到底新排了几个」算准，否则同步结果里那个数字会虚高。
+    pending_assets: set[int] = set()
+    for payload in db.scalars(
+        select(JobQueue.payload).where(
+            JobQueue.job_type == "download", JobQueue.status.in_(("queued", "running"))
+        )
+    ):
+        try:
+            pending_assets.add(int((payload or {}).get("asset_id")))
+        except (TypeError, ValueError):
+            continue
+
+    rows = db.execute(
+        select(ContentItem.id, MediaAsset.id)
+        .outerjoin(MediaAsset, MediaAsset.content_id == ContentItem.id)
+        .where(
+            ContentItem.id.in_(content_ids),
+            ContentItem.content_type == "video",
+            ContentItem.url != "",
+            broken_asset,
+        )
+        .order_by(ContentItem.published_at.desc().nullslast(), ContentItem.id.desc())
+        .limit(_BACKFILL_BATCH)
+    ).all()
+
+    queued = 0
+    for content_id, asset_id in rows:
+        content = db.get(ContentItem, content_id)
+        if content is None:
+            continue
+        asset = db.get(MediaAsset, asset_id) if asset_id is not None else None
+        if asset is not None:
+            if asset.id in pending_assets:
+                continue
+            # 失败过的把状态退回 pending 再排：否则 worker 成功写 done 之前，
+            # 素材库会一直显示上一次的红色失败。
+            asset.download_status = "pending"
+            asset.error = ""
+        _ensure_download(db, content, sub.download_quality)
+        queued += 1
+    return queued
+
+
 def _finish(
     db: Session,
     run: SyncRun,
@@ -387,12 +592,14 @@ def _finish(
     added: int = 0,
     error: str = "",
     updated: int = 0,
+    queued: int = 0,
 ) -> SyncRun:
     now = datetime.utcnow()
     run.status = status
     run.fetched = fetched
     run.added = added
     run.updated = updated
+    run.queued = queued
     run.error = error[:500]
     run.finished_at = now
     run.heartbeat_at = None

@@ -430,11 +430,16 @@ class BilibiliAdapter:
         except (httpx.HTTPError, ValueError, TypeError):
             return 0
 
-    async def fetch_source(self, credential: dict, source_type: str, remote_id: str, limit: int) -> list[dict]:
+    async def fetch_source(
+        self, credential: dict, source_type: str, remote_id: str, limit: int, *, full: bool = False
+    ) -> list[dict]:
         """拉取订阅源内容列表，规整为统一 item。
 
         - favorite：收藏夹（/x/v3/fav/resource/list）
         - creator：UP 主投稿（/x/space/wbi/arc/search，WBI 签名 + 登录 Cookie）
+
+        B站这边两个档位共用一个分页循环，条数由调用方（同步服务）决定；``full``
+        只用于日志/未来分页策略，这里显式接收以免签名不一致。
         """
         if source_type == "creator":
             return await self._fetch_creator_videos(credential, remote_id, limit)

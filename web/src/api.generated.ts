@@ -1590,6 +1590,7 @@ export interface SyncRunOut {
   "fetched"?: number
   "added"?: number
   "updated"?: number
+  "queued"?: number
   "error"?: string
 }
 

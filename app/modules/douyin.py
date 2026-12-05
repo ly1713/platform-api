@@ -188,7 +188,20 @@ SERIES_VIDEO_PARAMS = _with(
 #   await Task.Delay(_random.Next(1, 4) * 1000);    // 每次下载前
 # 抖小云长期稳定、无风控，这个随机间隔是关键之一（比固定间隔更像真人）。
 _PAGE_DELAY_RANGE = (2.0, 10.0)
-_BATCH_LIMIT = 30          # 抖小云 IsSyncLimitReached：单次同步最多 30 条
+_BATCH_LIMIT = 30          # 抖小云 IsSyncLimitReached：增量档单次最多 30 条
+# 全量档（only_new=false）一次同步最多往回翻多少条。翻页之间仍有 2~10s 随机等待，
+# 500 条 ≈ 25 页 ≈ 2 分钟，还在 worker 的容忍范围内；再高就变成一次性爬全站了。
+_FULL_LIMIT = 500
+
+
+def _effective_limit(limit: int, *, full: bool) -> int:
+    """把调用方要的条数折成该档位的实际上限。
+
+    ``full=True`` 时**不能用增量的 30 条上限**：全量的语义是「这个博主名下的视频
+    全部下载」，卡在 30 条就变成「每次全量只往前 30 条」，用户看到的是「打开了全量
+    还是没变全」。
+    """
+    return min(limit, _FULL_LIMIT) if full else min(limit, _BATCH_LIMIT)
 
 
 async def _pace() -> None:
@@ -484,26 +497,88 @@ async def series_videos(
     )
 
 
+def _has_video_stream(aw: dict) -> bool:
+    """这条 aweme 里有没有**真正的视频流**（而不是只有一段背景音乐）。
+
+    不能拿 ``play_addr`` 非空当判据：图文帖的 ``video.play_addr`` 装的正是背景音乐，
+    实测点开是 ``content-type: audio/mp4``。真实视频流的可靠特征是
+    ``video.duration > 0``，或者平台给了码率档（``video.bit_rate[]`` 带 play_addr）——
+    图文帖这两样都没有（``duration=0``、无 bit_rate）。
+    """
+    video = aw.get("video") or {}
+    try:
+        duration = int(video.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    if duration > 0:
+        return True
+    for rate in video.get("bit_rate") or []:
+        if isinstance(rate, dict) and _ordered_urls((rate.get("play_addr") or {}).get("url_list")):
+            return True
+    return False
+
+
+def _is_image_post(aw: dict) -> bool:
+    """这条 aweme 是不是**图文帖**（不是视频）。
+
+    抖音的图文帖（``aweme_type=68``）在 aweme 结构里也带一个 ``video`` 字段，但那个
+    ``video.play_addr`` 指向的是**背景音乐**（实测返回 ``content-type: audio/mp4``），
+    真正的画面在 ``images[]`` 里。把它当视频入库的后果是：
+    ``download_status`` 变成 done、磁盘上躺着 2.6MB 的 m4a，素材库却标着「视频已下载」——
+    用户以为视频下来了，其实只有配音。
+
+    判据取"有图 + 没有真正的视频流"，而不是只认 ``aweme_type``：只认类型码的话，
+    平台改一次枚举值就会又开始误判。图必须**真的带 URL** 才算——响应里偶尔会留
+    ``images: [{"url_list": []}]`` 这种占位，按图文处理会让这条内容既不下视频也无图可看。
+    """
+    images = [u for u in (aw.get("images") or []) if isinstance(u, dict)]
+    if not any(_ordered_urls(u.get("url_list")) for u in images):
+        return False
+    return not _has_video_stream(aw)
+
+
 def _aweme_to_item(aw: dict, fallback_author_id: str = "") -> dict:
     """把抖音 aweme 结构规整成统一的 content_item 字典。
 
     照抄抖小云 DouyinBasicSyncJob.ProcessVideoList / SaveVideos 的取值：
     aweme_list[i] -> statistics(digg/comment/collect/share/play) + author + video.play_addr。
+
+    图文帖（见 ``_is_image_post``）标成 ``image``：它不是视频，不该进下载队列、
+    也不该被自动转录/理解当成视频素材处理（``auto_process`` / ``auto_breakdown``
+    都只对 ``content_type == "video"`` 生效）。
     """
     stats = aw.get("statistics") or {}
     author = aw.get("author") or {}
-    aweme_id = aw.get("aweme_id", "")
+    aweme_id = str(aw.get("aweme_id", ""))
+    image_post = _is_image_post(aw)
+    if image_post:
+        # 封面对图文帖要取第一张图，video.cover 可能是空的
+        cover = ""
+        for image in aw.get("images") or []:
+            urls = _ordered_urls((image or {}).get("url_list")) if isinstance(image, dict) else []
+            if urls:
+                cover = urls[0]
+                break
+        if not cover:
+            cover = (_ordered_urls(((aw.get("video") or {}).get("cover") or {}).get("url_list")) or [""])[0]
+    else:
+        cover = (_ordered_urls(((aw.get("video") or {}).get("cover") or {}).get("url_list")) or [""])[0]
     return {
-        "external_id": str(aweme_id),
-        "content_type": "video",
+        "external_id": aweme_id,
+        "content_type": "image" if image_post else "video",
         "title": aw.get("desc", ""),
         "author_name": author.get("nickname", ""),
         "author_id": author.get("sec_uid", "") or fallback_author_id,
         "url": f"https://www.douyin.com/video/{aweme_id}",
-        "cover_url": (((aw.get("video") or {}).get("cover") or {}).get("url_list") or [""])[0],
+        "cover_url": cover,
         # 直连播放地址：下载走它 + Cookie，不依赖 yt-dlp。
         # download_url 是首选；download_urls 留全部镜像，供失败重试时轮换。
-        "extra": {"download_url": _pick_play_url(aw), "download_urls": _play_url_list(aw)},
+        # 图文帖没有视频流，留空——否则会把背景音乐当视频下下来。
+        "extra": (
+            {"download_url": "", "download_urls": []}
+            if image_post
+            else {"download_url": _pick_play_url(aw), "download_urls": _play_url_list(aw)}
+        ),
         # create_time 为 Unix 秒；缺失留 None（同步侧 publish_after_days 依赖它）
         "published_at": _ts_to_iso(aw.get("create_time")),
         "metrics": {
@@ -762,7 +837,9 @@ class DouyinAdapter:
             pass
         return out[:limit]
 
-    async def fetch_source(self, credential: dict, source_type: str, remote_id: str, limit: int) -> list[dict]:
+    async def fetch_source(
+        self, credential: dict, source_type: str, remote_id: str, limit: int, *, full: bool = False
+    ) -> list[dict]:
         """拉取订阅源内容（逐项对应抖小云 VideoTypeEnum）。
 
         - favorite：我的收藏（POST /aweme/v1/web/aweme/listcollection）
@@ -770,27 +847,33 @@ class DouyinAdapter:
         - collection：某合集内作品（/aweme/v1/web/mix/aweme）
         - series：某短剧剧集（/aweme/v1/web/series/aweme）
         - creator：博主主页视频（/aweme/v1/web/aweme/post，无尾斜杠，无需签名）
+
+        ``full=True`` 是「全量下载」档：上限从 30 抬到 500，真的往回翻到老内容。
         """
         cookie = credential.get("cookie", "")
         if source_type == "creator":
-            return await self._fetch_creator_videos(cookie, remote_id, limit)
+            return await self._fetch_creator_videos(cookie, remote_id, limit, full=full)
         if source_type == "collect_folder":
-            return await self._fetch_paged(cookie, collect_folder_videos, limit, collects_id=remote_id)
+            return await self._fetch_paged(
+                cookie, collect_folder_videos, limit, collects_id=remote_id, full=full
+            )
         if source_type == "collection":
-            return await self._fetch_paged(cookie, mix_videos, limit, mix_id=remote_id)
+            return await self._fetch_paged(cookie, mix_videos, limit, mix_id=remote_id, full=full)
         if source_type == "series":
-            return await self._fetch_paged(cookie, series_videos, limit, series_id=remote_id)
+            return await self._fetch_paged(cookie, series_videos, limit, series_id=remote_id, full=full)
         if source_type != "favorite":
             return []
-        return await self._fetch_paged(cookie, list_collection, limit)
+        return await self._fetch_paged(cookie, list_collection, limit, full=full)
 
-    async def _fetch_paged(self, cookie, fn, limit: int, cursor_param: str = "cursor", **extra) -> list[dict]:
+    async def _fetch_paged(
+        self, cookie, fn, limit: int, cursor_param: str = "cursor", *, full: bool = False, **extra
+    ) -> list[dict]:
         """通用分页抓取：aweme_list 逐条映射成 content_item，按服务端 cursor 翻页。
 
         查表函数签名统一为 fn(cookie, <cursor_param>=cursor, count=..., **extra)。
-        单次同步上限 30（照抄抖小云 IsSyncLimitReached），翻页之间随机等待。
+        增量档上限 30（照抄抖小云 IsSyncLimitReached），全量档 500；翻页之间随机等待。
         """
-        limit = min(limit, _BATCH_LIMIT)
+        limit = _effective_limit(limit, full=full)
         items: list[dict] = []
         cursor = "0"
         kwargs = dict(extra)
@@ -811,7 +894,9 @@ class DouyinAdapter:
             await _pace()
         return items[:limit]
 
-    async def _fetch_creator_videos(self, cookie: str, sec_user_id: str, limit: int) -> list[dict]:
+    async def _fetch_creator_videos(
+        self, cookie: str, sec_user_id: str, limit: int, *, full: bool = False
+    ) -> list[dict]:
         """博主主页视频列表。
 
         路径必须**无尾斜杠**（与抖小云一致）；带尾斜杠会被 Argus 403。
@@ -822,9 +907,10 @@ class DouyinAdapter:
         sec_user_id = str(sec_user_id or "").strip()
         if not sec_user_id:
             return []
-        # 单次同步上限 30：照抄抖小云 IsSyncLimitReached（避免一次拉太多触发风控，
-        # 剩下的等下次任务继续，配合订阅周期自然消化）
-        limit = min(limit, _BATCH_LIMIT)
+        # 增量档上限 30：照抄抖小云 IsSyncLimitReached（避免一次拉太多触发风控，
+        # 剩下的等下次任务继续，配合订阅周期自然消化）。全量档必须放开这个闸门，
+        # 否则「全量下载所有视频」实际只能拿到最近 30 条。
+        limit = _effective_limit(limit, full=full)
         base = "/aweme/v1/web/aweme/post"
         referer = f"https://www.douyin.com/user/{sec_user_id}"
         items: list[dict] = []

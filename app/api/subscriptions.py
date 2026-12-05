@@ -377,6 +377,7 @@ def sync_runs(sub_id: int, db: Session = Depends(get_db)):
             "fetched": r.fetched,
             "added": r.added,
             "updated": r.updated,
+            "queued": r.queued,
             "error": r.error,
         }
         for r in rows
@@ -400,5 +401,6 @@ def sync_run_detail(sub_id: int, run_id: int, db: Session = Depends(get_db)):
         "fetched": run.fetched,
         "added": run.added,
         "updated": run.updated,
+        "queued": run.queued,
         "error": run.error,
     }

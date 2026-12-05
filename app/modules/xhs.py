@@ -69,7 +69,9 @@ class XhsAdapter:
 
         return await browser_qr_poll("xhs", session_data)
 
-    async def fetch_source(self, credential: dict, source_type: str, remote_id: str, limit: int) -> list[dict]:
+    async def fetch_source(
+        self, credential: dict, source_type: str, remote_id: str, limit: int, *, full: bool = False
+    ) -> list[dict]:
         """拉取订阅源。目前支持 ``creator``：按博主拉主页笔记。"""
         if source_type != "creator":
             return []

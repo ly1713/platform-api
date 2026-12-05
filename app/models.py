@@ -261,6 +261,9 @@ class SyncRun(Base):
     added: Mapped[int] = mapped_column(Integer, default=0)
     # 全量同步（only_new=false）时被刷新的已有内容条数；只看 added 看不出全量是否生效。
     updated: Mapped[int] = mapped_column(Integer, default=0)
+    # 全量同步这一轮**补排**了多少个下载（已入库但没文件的视频）。全量的承诺是
+    # 「所有视频都下载」，光看 added 会以为全量什么都没干。
+    queued: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str] = mapped_column(String(512), default="")
 
 

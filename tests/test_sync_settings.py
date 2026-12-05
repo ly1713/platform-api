@@ -177,6 +177,108 @@ def test_only_new_false_refreshes_existing_fields(session, monkeypatch):
     assert len(snaps) == 2
 
 
+def test_only_new_false_refreshes_content_type_and_extra(session, monkeypatch):
+    """全量必须刷 content_type 和 extra —— 否则错误分类的历史行永远纠不回来。
+
+    真实缺陷（2026-12-05 验收抓到）：抖音图文帖被存成 ``video``、``extra.download_url``
+    指向背景音乐。只刷标题/URL 的话，每次全量同步都会照着旧链接再下一次 2.6MB 的
+    m4a，「全量 = 所有视频都下载」里混着假视频永远清不掉。
+    """
+    _, sub = _seed(session, only_new=False)
+    _patch_fetch(
+        monkeypatch,
+        "bilibili",
+        [_item("v1", content_type="video", extra={"download_url": "https://music.m4a"})],
+    )
+    _run(session, sub)
+
+    _patch_fetch(
+        monkeypatch,
+        "bilibili",
+        [_item("v1", content_type="image", extra={"download_url": "", "download_urls": []})],
+    )
+    run2 = _run(session, sub)
+
+    assert run2.added == 0
+    content = session.scalar(select(ContentItem).where(ContentItem.external_id == "v1"))
+    assert content.content_type == "image"
+    # 平台明确给了空直链，必须盖上去（这是"别下这根链接"的信号）
+    assert content.extra["download_url"] == ""
+    assert content.extra["download_urls"] == []
+
+
+def test_only_new_false_merges_extra_instead_of_dropping_platform_context(session, monkeypatch):
+    """extra 要被合并而不是整体覆盖：小红书在 extra 里存自己抓的 ``xsec_token``。"""
+    _, sub = _seed(session, only_new=False)
+    _patch_fetch(
+        monkeypatch,
+        "bilibili",
+        [_item("v1", extra={"xsec_token": "tok-1", "download_url": "https://old"})],
+    )
+    _run(session, sub)
+
+    # 这次响应没带 xsec_token，只带了新直链
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", extra={"download_url": "https://new"})])
+    _run(session, sub)
+
+    content = session.scalar(select(ContentItem).where(ContentItem.external_id == "v1"))
+    assert content.extra["download_url"] == "https://new"
+    assert content.extra["xsec_token"] == "tok-1", "本次没返回的 key 不能被合并抹掉"
+
+
+def test_reclassification_retires_the_fake_video_asset(session, monkeypatch):
+    """类型从视频改判成图文时，旧的"已下载"素材必须作废，不能继续谎报完成。
+
+    真实缺陷的收尾：那条抖音图文帖已经下成 2.6MB 的 m4a 并标了 done。只把
+    content_type 改对，素材库还会显示"视频已完成"、补下载也永远碰不到它
+    （done + 文件名非空，不在缺口里）。作废后它落回 pending，由全量重新决定。
+    """
+    from app.models import MediaAsset
+
+    _, sub = _seed(session, only_new=False)
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", content_type="video")])
+    _run(session, sub)
+    content = session.scalar(select(ContentItem).where(ContentItem.external_id == "v1"))
+    session.add(
+        MediaAsset(
+            content_id=content.id,
+            relative_path="douyin/history/v1",
+            video_file="v1.m4a",
+            download_status="done",
+        )
+    )
+    session.commit()
+
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", content_type="image")])
+    _run(session, sub)
+
+    asset = session.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
+    assert asset.download_status == "pending", "不能继续把背景音乐报成视频已完成"
+    assert asset.video_file == ""
+    assert "改判为image" in asset.error
+
+
+def test_reclassification_keeps_delivered_video_file(session, monkeypatch):
+    """反向改判（图文→视频）不该删掉任何已落盘文件，交给补下载判断。"""
+    from app.models import MediaAsset
+
+    _, sub = _seed(session, only_new=False)
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", content_type="image")])
+    _run(session, sub)
+    content = session.scalar(select(ContentItem).where(ContentItem.external_id == "v1"))
+    session.add(
+        MediaAsset(content_id=content.id, video_file="v1.mp4", download_status="done")
+    )
+    session.commit()
+
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", content_type="video")])
+    _run(session, sub)
+
+    asset = session.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
+    assert asset.download_status == "done"
+    assert asset.video_file == "v1.mp4"
+
+
 def test_only_new_true_does_not_refresh_existing(session, monkeypatch):
     _, sub = _seed(session, only_new=True)
     _patch_fetch(monkeypatch, "bilibili", [_item("v1", title="旧标题")])
@@ -188,6 +290,18 @@ def test_only_new_true_does_not_refresh_existing(session, monkeypatch):
     assert run2.added == 0
     content = session.scalar(select(ContentItem).where(ContentItem.external_id == "v1"))
     assert content.title == "旧标题"
+
+
+def test_only_new_true_leaves_content_type_alone(session, monkeypatch):
+    """增量承诺"只碰从现在开始的新内容"，历史行一个字都不改。"""
+    _, sub = _seed(session, only_new=True)
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", content_type="video")])
+    _run(session, sub)
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1", content_type="image")])
+    _run(session, sub)
+
+    content = session.scalar(select(ContentItem).where(ContentItem.external_id == "v1"))
+    assert content.content_type == "video"
 
 
 def _comment_jobs(session):

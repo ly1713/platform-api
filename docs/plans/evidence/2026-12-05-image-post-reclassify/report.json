@@ -1,0 +1,135 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "开跑前这条在素材库里是「已完成的视频」（缺陷现场成立）",
+      "ok": true,
+      "detail": {
+        "content_type": "video",
+        "download_status": "done",
+        "playable": true,
+        "size_bytes": 2605647,
+        "title": "一些好用的Codex提示词分享。#codex #agent #提示词 #ai"
+      }
+    },
+    {
+      "name": "搜索后只剩目标博主一张卡",
+      "ok": true,
+      "detail": {
+        "count": 1
+      }
+    },
+    {
+      "name": "同步打开后出现「下载范围」开关",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "开关已切到全量（后端 full_sync=true）",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "全量同步跑出结果",
+      "ok": true,
+      "detail": {
+        "id": 42,
+        "job_id": 156,
+        "started_at": "2026-12-05T09:59:18.053936",
+        "heartbeat_at": null,
+        "finished_at": "2026-12-05T09:59:26.226315",
+        "status": "success",
+        "fetched": 31,
+        "added": 0,
+        "updated": 31,
+        "queued": 0,
+        "error": ""
+      }
+    },
+    {
+      "name": "全量同步状态 success",
+      "ok": true,
+      "detail": "success"
+    },
+    {
+      "name": "全量同步刷新了已有内容（updated > 0，否则这条根本没被重新判过）",
+      "ok": true,
+      "detail": 31
+    },
+    {
+      "name": "全量同步后这条被改判为「图文」（content_type=image）",
+      "ok": true,
+      "detail": {
+        "content_type": "image",
+        "download_status": "pending",
+        "playable": false,
+        "size_bytes": 2605647,
+        "title": "一些好用的Codex提示词分享。#codex #agent #提示词 #ai"
+      }
+    },
+    {
+      "name": "旧素材被作废，不再谎报「视频已完成」（download_status 不再是 done）",
+      "ok": true,
+      "detail": "pending"
+    },
+    {
+      "name": "素材库不再把那个音频当视频播放（playable=false）",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "素材库「图文」筛选下能看到这条内容",
+      "ok": true,
+      "detail": {
+        "has_id": false
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "base": "http://127.0.0.1:5174",
+    "creator_sub_id": 53,
+    "creator_name": "JC的AI实验室",
+    "image_post_external_id": "7691245712365324398",
+    "before": {
+      "content_type": "video",
+      "download_status": "done",
+      "playable": true,
+      "size_bytes": 2605647,
+      "title": "一些好用的Codex提示词分享。#codex #agent #提示词 #ai"
+    },
+    "full_run": {
+      "id": 42,
+      "job_id": 156,
+      "started_at": "2026-12-05T09:59:18.053936",
+      "heartbeat_at": null,
+      "finished_at": "2026-12-05T09:59:26.226315",
+      "status": "success",
+      "fetched": 31,
+      "added": 0,
+      "updated": 31,
+      "queued": 0,
+      "error": ""
+    },
+    "after": {
+      "content_type": "image",
+      "download_status": "pending",
+      "playable": false,
+      "size_bytes": 2605647,
+      "title": "一些好用的Codex提示词分享。#codex #agent #提示词 #ai"
+    },
+    "assets_page_has_post": true
+  },
+  "restore": {
+    "only_new": true,
+    "sync_videos": false,
+    "auto_download": false,
+    "enabled": true,
+    "applied": true
+  },
+  "env_noise": {
+    "demo_avatar_422": 7
+  }
+}

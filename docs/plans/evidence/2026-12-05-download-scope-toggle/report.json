@@ -1,0 +1,480 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "开跑前这 3 条历史视频确实没有素材（缺口真实存在）",
+      "ok": true,
+      "detail": {
+        "present": []
+      }
+    },
+    {
+      "name": "搜索后只剩目标博主一张卡",
+      "ok": true,
+      "detail": {
+        "count": 1
+      }
+    },
+    {
+      "name": "打开同步后 sync_videos 与 auto_download 同时为 true（不留下只拉不下的半吊子）",
+      "ok": true,
+      "detail": {
+        "sync_videos": true,
+        "auto_download": true,
+        "enabled": true
+      }
+    },
+    {
+      "name": "同步打开后出现「下载范围」开关",
+      "ok": true,
+      "detail": {
+        "count": 1
+      }
+    },
+    {
+      "name": "默认档位写着「增量」",
+      "ok": true,
+      "detail": "增量"
+    },
+    {
+      "name": "默认开关是关的（aria-checked=false）",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "默认副文案写明「只下载新视频」",
+      "ok": true,
+      "detail": "只下载新视频"
+    },
+    {
+      "name": "默认档位与后端一致（only_new=true）",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "增量同步跑出结果",
+      "ok": true,
+      "detail": {
+        "id": 45,
+        "job_id": 161,
+        "started_at": "2026-12-05T10:12:20.640998",
+        "heartbeat_at": null,
+        "finished_at": "2026-12-05T10:12:26.071694",
+        "status": "success",
+        "fetched": 10,
+        "added": 0,
+        "updated": 0,
+        "queued": 0,
+        "error": ""
+      }
+    },
+    {
+      "name": "增量同步状态 success",
+      "ok": true,
+      "detail": "success"
+    },
+    {
+      "name": "增量同步不补下载（queued == 0）",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "增量同步不刷新历史（updated == 0）",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "增量同步后这 3 条历史视频仍然没有素材（不碰历史）",
+      "ok": true,
+      "detail": {
+        "present": []
+      }
+    },
+    {
+      "name": "开关打开后档位显示「全量」",
+      "ok": true,
+      "detail": "全量"
+    },
+    {
+      "name": "开关打开后 aria-checked=true",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "开关打开后后端 full_sync=true（博主页写入口落库）",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "开关打开后后端 only_new=false（同一行只有一个真相）",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "打开全量后提示写明「所有视频都会下载、缺的会补进队列」",
+      "ok": true,
+      "detail": [
+        "同步完成：抓取 10 条，新增 0 条",
+        "已切换为全量：该来源名下的视频都会下载，缺的会补进队列"
+      ]
+    },
+    {
+      "name": "全量同步跑出结果",
+      "ok": true,
+      "detail": {
+        "id": 46,
+        "job_id": 162,
+        "started_at": "2026-12-05T10:12:30.986327",
+        "heartbeat_at": null,
+        "finished_at": "2026-12-05T10:12:40.862856",
+        "status": "success",
+        "fetched": 31,
+        "added": 0,
+        "updated": 31,
+        "queued": 3,
+        "error": ""
+      }
+    },
+    {
+      "name": "全量同步状态 success",
+      "ok": true,
+      "detail": "success"
+    },
+    {
+      "name": "全量同步补下载了历史缺口（queued > 0）",
+      "ok": true,
+      "detail": 3
+    },
+    {
+      "name": "全量同步刷新了已有内容（updated > 0）",
+      "ok": true,
+      "detail": 31
+    },
+    {
+      "name": "全量同步后 3 条历史视频都重新拿到了素材行",
+      "ok": true,
+      "detail": {
+        "present": [
+          "7690576635892539995",
+          "7694634447571837386",
+          "7696085598658614666"
+        ],
+        "absent": []
+      }
+    },
+    {
+      "name": "这 3 条都排进过下载队列（真实 download 任务）",
+      "ok": true,
+      "detail": {
+        "wanted_asset_ids": [
+          186,
+          187,
+          188
+        ],
+        "queued_hit": [
+          186,
+          187,
+          188
+        ]
+      }
+    },
+    {
+      "name": "这 3 条真的下到了磁盘（playable=true，文件真实存在）",
+      "ok": true,
+      "detail": {
+        "playable": [
+          "7690576635892539995",
+          "7694634447571837386",
+          "7696085598658614666"
+        ],
+        "status": {
+          "7690576635892539995": "done",
+          "7694634447571837386": "done",
+          "7696085598658614666": "done"
+        }
+      }
+    },
+    {
+      "name": "同步历史里有「补下载」列",
+      "ok": true,
+      "detail": [
+        "时间",
+        "状态",
+        "抓取",
+        "新增",
+        "全量刷新",
+        "补下载",
+        "错误"
+      ]
+    },
+    {
+      "name": "关回去后档位显示「增量」",
+      "ok": true,
+      "detail": "增量"
+    },
+    {
+      "name": "关回去后后端 only_new=true",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "关回去后提示写明「只下载从现在开始的新视频」",
+      "ok": true,
+      "detail": [
+        "已切换为增量：只下载从现在开始的新视频"
+      ]
+    },
+    {
+      "name": "设置弹窗里有「下载范围」",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "弹窗里两档的完整说法都在（增量：只下载新视频 / 全量：所有视频都下载）",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "账号卡上出现「收藏同步」这一行",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "收藏同步打开后出现下载范围开关",
+      "ok": true,
+      "detail": {
+        "count": 1
+      }
+    },
+    {
+      "name": "账号页默认也是「增量」",
+      "ok": true,
+      "detail": "增量"
+    },
+    {
+      "name": "账号页默认开关是关的",
+      "ok": true,
+      "detail": "false"
+    },
+    {
+      "name": "账号页默认与后端一致（only_new=true）",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "账号页打开全量后后端 only_new=false（账号级写入口落库）",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "账号页打开全量后档位显示「全量」",
+      "ok": true,
+      "detail": "全量"
+    },
+    {
+      "name": "账号页关回去后后端 only_new=true",
+      "ok": true,
+      "detail": true
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "base": "http://127.0.0.1:5174",
+    "creator_sub_id": 53,
+    "account_id": 7,
+    "creator_name": "JC的AI实验室",
+    "missing_external_ids": [
+      "7690576635892539995",
+      "7694634447571837386",
+      "7696085598658614666"
+    ],
+    "author_id": "MS4wLjABAAAAdTZCIqlbhJvOIz7hWdPksN_fI1aQt7igP9KpKdwXdRlHYtSySAJgWV0ci8jj7s1W",
+    "baseline": {
+      "title": "JC的AI实验室",
+      "only_new": true,
+      "sync_videos": false,
+      "auto_download": false,
+      "enabled": true
+    },
+    "orphans_before": {
+      "present": [],
+      "absent": [
+        "7690576635892539995",
+        "7694634447571837386",
+        "7696085598658614666"
+      ],
+      "playable": [],
+      "status": {
+        "7690576635892539995": null,
+        "7694634447571837386": null,
+        "7696085598658614666": null
+      },
+      "asset_ids": {}
+    },
+    "after_sync_on": {
+      "sync_videos": true,
+      "auto_download": true,
+      "enabled": true
+    },
+    "default_scope": {
+      "value": "增量",
+      "note": "只下载新视频",
+      "aria_checked": "false",
+      "only_new": true
+    },
+    "orphans_after_incremental": {
+      "present": [],
+      "absent": [
+        "7690576635892539995",
+        "7694634447571837386",
+        "7696085598658614666"
+      ],
+      "playable": [],
+      "status": {
+        "7690576635892539995": null,
+        "7694634447571837386": null,
+        "7696085598658614666": null
+      },
+      "asset_ids": {}
+    },
+    "after_full_toggle": {
+      "value": "全量",
+      "aria_checked": "true",
+      "full_sync": true,
+      "only_new": false,
+      "toasts": [
+        "同步完成：抓取 10 条，新增 0 条",
+        "已切换为全量：该来源名下的视频都会下载，缺的会补进队列"
+      ]
+    },
+    "orphans_after_full": {
+      "present": [
+        "7690576635892539995",
+        "7694634447571837386",
+        "7696085598658614666"
+      ],
+      "absent": [],
+      "playable": [
+        "7696085598658614666"
+      ],
+      "status": {
+        "7690576635892539995": "downloading",
+        "7694634447571837386": "downloading",
+        "7696085598658614666": "done"
+      },
+      "asset_ids": {
+        "7690576635892539995": 188,
+        "7694634447571837386": 187,
+        "7696085598658614666": 186
+      }
+    },
+    "download_jobs": {
+      "wanted_asset_ids": [
+        186,
+        187,
+        188
+      ],
+      "queued_hit": [
+        186,
+        187,
+        188
+      ]
+    },
+    "orphans_downloaded": {
+      "present": [
+        "7690576635892539995",
+        "7694634447571837386",
+        "7696085598658614666"
+      ],
+      "absent": [],
+      "playable": [
+        "7690576635892539995",
+        "7694634447571837386",
+        "7696085598658614666"
+      ],
+      "status": {
+        "7690576635892539995": "done",
+        "7694634447571837386": "done",
+        "7696085598658614666": "done"
+      },
+      "asset_ids": {
+        "7690576635892539995": 188,
+        "7694634447571837386": 187,
+        "7696085598658614666": 186
+      }
+    },
+    "runs_headers": [
+      "时间",
+      "状态",
+      "抓取",
+      "新增",
+      "全量刷新",
+      "补下载",
+      "错误"
+    ],
+    "runs_rows": [
+      "12/05 10:12 \t 成功 \t 31 \t 0 \t 31 \t 3 \t —",
+      "12/05 10:12 \t 成功 \t 10 \t 0 \t 0 \t 0 \t —",
+      "12/05 10:00 \t 成功 \t 31 \t 0 \t 31 \t 2 \t —"
+    ],
+    "back_to_incremental": {
+      "value": "增量",
+      "only_new": true,
+      "toasts": [
+        "已切换为增量：只下载从现在开始的新视频"
+      ]
+    },
+    "dialog": {
+      "text": "编辑跟踪 备注 同步 启用同步  开启后按周期拉取该博主的新视频并下载到素材库。关闭＝只保留关注关系，不拉内容也不下载。 周期 固定间隔 最低播放量 0 = 不限 最近天数 只同步最近 N 天发布的内容，0 = 不限 单次上限 增量每次最多入库条数（1~500） 下载范围 增量：只下载新视频全量：所有视频都下载 从现在开始出现的新视频下载到本地，已入库的历史内容不再回头处理。 下载 下载画质 最佳画质 同步评论 不抓热度门控强制抓取 加工 自动转录 关闭 未单独设置时跟随「设置 → 视频理解」的全局默认 自动生成速览 关闭 转录后自动生成摘要 + 标签；未单独设置时跟随全局默认 存储 根目录 继承账号目录 子目录模板 可用占位符：{platform} {account} {creator} {date} {content_id} 路径预览 <账号默认目录>/douyin/星算xsai5点x"
+    },
+    "account_default": {
+      "value": "增量",
+      "aria_checked": "false",
+      "only_new": true
+    },
+    "account_full": {
+      "value": "全量",
+      "only_new": false
+    },
+    "account_back": {
+      "only_new": true
+    }
+  },
+  "runs": {
+    "incremental": {
+      "id": 45,
+      "job_id": 161,
+      "started_at": "2026-12-05T10:12:20.640998",
+      "heartbeat_at": null,
+      "finished_at": "2026-12-05T10:12:26.071694",
+      "status": "success",
+      "fetched": 10,
+      "added": 0,
+      "updated": 0,
+      "queued": 0,
+      "error": ""
+    },
+    "full": {
+      "id": 46,
+      "job_id": 162,
+      "started_at": "2026-12-05T10:12:30.986327",
+      "heartbeat_at": null,
+      "finished_at": "2026-12-05T10:12:40.862856",
+      "status": "success",
+      "fetched": 31,
+      "added": 0,
+      "updated": 31,
+      "queued": 3,
+      "error": ""
+    }
+  },
+  "restore": {
+    "only_new": true,
+    "sync_videos": false,
+    "auto_download": false,
+    "enabled": true,
+    "applied": true
+  }
+}

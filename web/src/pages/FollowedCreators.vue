@@ -187,12 +187,13 @@
           <p v-else-if="!isCreator(row)" class="sig">{{ filterSummary(row) }}</p>
 
           <div class="foot">
-            <span v-if="syncActive(row)" class="ui-toggle">
-              <span>全量</span>
-              <button class="ui-switch sm" :class="{ on: !row.only_new }" @click="toggleFull(row)">
-                <i />
-              </button>
-            </span>
+            <DownloadScopeSwitch
+              v-if="syncActive(row)"
+              :uid="`fc-${row.id}`"
+              :model-value="!row.only_new"
+              :disabled="scoping === row.id"
+              @change="setDownloadScope(row, $event)"
+            />
             <span v-else class="ui-badge">{{ isCreator(row) ? '已跟踪' : '仅收藏' }}</span>
             <span class="grow" />
             <button class="ui-btn ghost sm" :disabled="!syncActive(row)" @click="openRuns(row)">历史</button>
@@ -270,10 +271,24 @@
           <span class="detail">只同步最近 N 天发布的内容，0 = 不限</span>
         </el-form-item>
         <el-form-item label="单次上限">
-          <el-input-number v-model="form.max_items" :min="1" :max="500" />
-          <span class="detail">单次同步最多入库条数（1~500）</span>
+          <el-input-number v-model="form.max_items" :min="1" :max="500" :disabled="!form.only_new" />
+          <span class="detail">
+            {{ form.only_new
+              ? '增量每次最多入库条数（1~500）'
+              : '增量档才用这个上限；当前是全量，会一直翻到该来源名下所有视频' }}
+          </span>
         </el-form-item>
-        <el-form-item label="只同步新"><el-switch v-model="form.only_new" /></el-form-item>
+        <el-form-item label="下载范围">
+          <el-radio-group v-model="form.only_new">
+            <el-radio-button :value="true">增量：只下载新视频</el-radio-button>
+            <el-radio-button :value="false">全量：所有视频都下载</el-radio-button>
+          </el-radio-group>
+          <span class="detail">
+            {{ form.only_new
+              ? '从现在开始出现的新视频下载到本地，已入库的历史内容不再回头处理。'
+              : '该来源名下的视频全部下载到本地：已入库但没下来的（下载失败、文件丢了）也会补进下载队列。下载是串行的，视频多的来源会分几轮补齐。' }}
+          </span>
+        </el-form-item>
 
         <div class="form-sec">下载</div>
         <el-form-item label="下载画质">
@@ -441,6 +456,9 @@
         <el-table-column prop="fetched" label="抓取" width="70" />
         <el-table-column prop="added" label="新增" width="70" />
         <el-table-column prop="updated" label="全量刷新" width="90" />
+        <!-- 全量的承诺是"所有视频都下载"：这一轮补排了多少个下载必须能看见，
+             否则「新增 0 条」会被读成"全量什么都没干"。 -->
+        <el-table-column prop="queued" label="补下载" width="80" />
         <el-table-column label="错误">
           <template #default="{ row }">{{ row.error || '—' }}</template>
         </el-table-column>
@@ -453,6 +471,7 @@
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onMounted, reactive, ref } from 'vue'
 import Avatar from '../components/Avatar.vue'
+import DownloadScopeSwitch from '../components/DownloadScopeSwitch.vue'
 import PlatformMark from '../components/PlatformMark.vue'
 import { apiCall, type Account, type PlatformInfo } from '../api'
 import { safeExternalUrl } from '../utils/safeUrl'
@@ -518,6 +537,8 @@ interface RemoteSource { remote_id: string; title: string }
 interface SyncRunRow {
   id: number; job_id: number | null; started_at: string | null; status: string
   fetched: number; added: number; updated: number; error: string
+  /** 全量这一轮补排进下载队列的条数（已入库但没下来的视频） */
+  queued?: number
 }
 
 const PLATFORM_LABELS: Record<string, string> = {
@@ -548,6 +569,8 @@ const activePlatform = ref('douyin')
 const activeAccountId = ref('')
 const activeType = ref<'all' | 'creator' | 'favorite' | 'other'>('all')
 const syncing = ref<number | null>(null)
+// 正在写「下载范围」的那一行：开关置灰，避免连点发出互相覆盖的请求
+const scoping = ref<number | ''>('')
 
 const dialog = ref(false)
 const editing = ref<TrackRow | null>(null)
@@ -897,25 +920,39 @@ function syncActive(row: TrackRow) {
   return isCreator(row) ? (row.enabled && row.sync_videos) : row.enabled
 }
 
-async function toggleFull(row: TrackRow) {
-  const nextFull = row.only_new      // 当前是"只新"→ 打开全量
-  row.only_new = !nextFull
+/**
+ * 切换下载范围：``full=true`` = 全量（所有视频都下载），``false`` = 增量（只下载新视频）。
+ *
+ * 后端只有一个字段 ``subscription.only_new``，博主接口把它投影成 ``full_sync``：
+ * 增量档 ``only_new=true`` <==> ``full_sync=false``。两个入口写的是同一行，
+ * 所以这里按来源类型挑写入口、按同一套换算写值，绝不出现两处口径不一致。
+ */
+async function setDownloadScope(row: TrackRow, full: boolean) {
+  const prev = row.only_new
+  row.only_new = !full          // 乐观更新：开关先动，失败再回滚
+  scoping.value = row.id
   try {
     // 按来源类型走各自的写入口：creator 用关注博主接口，收藏夹/合集用订阅接口。
     // 之前这里硬编码 followed-creators，收藏夹/合集会 404「关注博主不存在」。
     if (row.source_type === 'creator') {
       await apiCall('update_followed_creator_api_followed_creators__fc_id__put', { fc_id: row.id }, {
-        body: { full_sync: nextFull },
+        body: { full_sync: full },
       })
     } else {
       await apiCall('patch_subscription_api_subscriptions__sub_id__patch', { sub_id: row.id }, {
-        body: { only_new: !nextFull },
+        body: { only_new: !full },
       })
     }
-    ElMessage.success(nextFull ? '已切换为全量同步' : '已切换为仅同步新内容')
+    ElMessage.success(
+      full
+        ? '已切换为全量：该来源名下的视频都会下载，缺的会补进队列'
+        : '已切换为增量：只下载从现在开始的新视频',
+    )
   } catch (e: any) {
-    row.only_new = nextFull
-    ElMessage.error(e?.response?.data?.detail || '操作失败')
+    row.only_new = prev
+    ElMessage.error(e?.response?.data?.detail || '切换下载范围失败')
+  } finally {
+    scoping.value = ''
   }
 }
 
@@ -929,7 +966,8 @@ async function syncRow(row: TrackRow) {
     const run = await waitForSyncJob(row, data.job_id)
     if (run?.status === 'success') {
       const upd = run.updated ? `，全量刷新 ${run.updated} 条` : ''
-      ElMessage.success(`同步完成：抓取 ${run.fetched} 条，新增 ${run.added} 条${upd}`)
+      const q = run.queued ? `，补下载 ${run.queued} 条` : ''
+      ElMessage.success(`同步完成：抓取 ${run.fetched} 条，新增 ${run.added} 条${upd}${q}`)
     } else if (run?.status === 'error') {
       ElMessage.error(run.error || '同步失败')
     }
@@ -1357,7 +1395,6 @@ onMounted(async () => {
 }
 .foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .foot-meta { display: flex; gap: 6px; font-size: var(--fs-xs); color: var(--muted); }
-.ui-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); }
 .last { font-size: var(--fs-xs); color: var(--muted); }
 .src { display: block; }
 .src-id { font-size: var(--fs-xs); color: var(--muted); }

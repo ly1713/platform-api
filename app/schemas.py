@@ -1188,6 +1188,7 @@ class SyncRunOut(BaseModel):
     fetched: int = 0
     added: int = 0
     updated: int = 0
+    queued: int = 0
     error: str = ""
 
 

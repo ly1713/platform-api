@@ -134,7 +134,9 @@ class ZhihuAdapter(_CookieAdapter):
             )
         return CheckResult(ok=False, message="登录态无效（Cookie 失效或缺少 z_c0）")
 
-    async def fetch_source(self, credential: dict, source_type: str, remote_id: str, limit: int) -> list[dict]:
+    async def fetch_source(
+        self, credential: dict, source_type: str, remote_id: str, limit: int, *, full: bool = False
+    ) -> list[dict]:
         """拉取订阅源。目前支持 ``creator``：按博主拉回答/文章/视频。"""
         if source_type != "creator":
             return []
