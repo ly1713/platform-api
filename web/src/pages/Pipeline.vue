@@ -5,7 +5,14 @@
       <span class="sub">下载 · 转录 · 视频理解 · 采集 · 评论抓取 的后台任务</span>
       <div class="grow" />
       <button class="ui-btn" :disabled="loading" @click="load">刷新</button>
-      <button v-if="counts.error" class="ui-btn danger" @click="retryAll">全部重试</button>
+      <!-- 两个动作方向相反，必须一眼分清：
+           「全部重试」是让这批判失败的任务再跑一遍，什么都不会消失；
+           「清除失败」是承认这批判不跑了，把它们从队列里拿走。
+           文字按钮比图标安全：这两个动作没法靠图标区分。 -->
+      <template v-if="counts.error">
+        <button class="ui-btn" @click="retryAll">全部重试（{{ counts.error }}）</button>
+        <button class="ui-btn danger" @click="clearFailed">清除失败（{{ counts.error }}）</button>
+      </template>
     </div>
 
     <!-- 状态概览：一眼看清队列健康状况 -->
@@ -137,6 +144,7 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
+import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { apiCall } from '../api'
 import { formatClock, formatMonthDayTime, parseUtc } from '../utils/time'
@@ -248,10 +256,15 @@ function typeText(v: string) { return TYPE_TEXT[v] || v }
 
 const STATUS_TEXT: Record<string, string> = {
   queued: '排队中', running: '执行中', done: '已完成', error: '失败',
+  // 只会在按状态显式筛选时出现（默认列表排除它）。叫「已清除」而不是「已删除」：
+  // 记录还在库里，失败原因也还查得到。
+  dismissed: '已清除',
 }
 function statusText(v: string) { return STATUS_TEXT[v] || v }
 function statusTone(v: string) {
-  return ({ queued: 'warn', running: 'run', done: 'ok', error: 'bad' } as Record<string, string>)[v] || ''
+  return ({
+    queued: 'warn', running: 'run', done: 'ok', error: 'bad', dismissed: '',
+  } as Record<string, string>)[v] || ''
 }
 
 const PLATFORM_CN: Record<string, string> = {
@@ -372,6 +385,62 @@ async function retryAll() {
   await apiCall('retry_all_failed_api_pipeline_jobs_retry_failed_post')
   ElMessage.success('已重试全部失败任务')
   await load()
+}
+
+/**
+ * 清除失败任务。
+ *
+ * 这个动作和「全部重试」方向相反，而且不可逆，所以必须先**报数**再确认：
+ * 只说「确定要清除吗」的弹窗，用户没法判断点下去会消失多少东西。数字从后端
+ * 现算（预览接口），不用页面上的缓存计数——那个计数最多可能落后 5 秒。
+ */
+async function clearFailed() {
+  let preview: { total: number; by_type: Record<string, number> } | null = null
+  try {
+    preview = await apiCall('preview_failed_cleanup_api_pipeline_jobs_failed_preview_get') as any
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '读取待清除任务失败')
+    return
+  }
+  const total = Number(preview?.total || 0)
+  if (!total) {
+    ElMessage.info('现在没有失败的任务')
+    await load()
+    return
+  }
+  const detail = Object.entries(preview?.by_type || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${typeText(k)} ${n} 条`)
+    .join('、')
+  try {
+    await ElMessageBox.confirm(
+      `将清除 ${total} 条失败任务：${detail}。`
+      + '清除后它们不再出现在队列里，也不会计入失败数；任务记录本身保留，失败原因仍可回查。'
+      + '想让某一批重新跑，请改用「全部重试」，或到素材详情里对单条素材重新发起。',
+      '确认清除失败任务',
+      { type: 'warning', confirmButtonText: `清除 ${total} 条`, cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 用户取消
+  }
+  try {
+    const res = await apiCall('cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post') as any
+    const parts = [`已清除 ${res?.dismissed ?? 0} 条失败任务`]
+    // 连带收尾必须报出来：清掉任务却让素材一直显示「下载中」，就是掩耳盗铃。
+    const settled = res?.settled || {}
+    const settledText = [
+      settled.sync_run ? `同步记录 ${settled.sync_run} 条` : '',
+      settled.pipeline_step ? `加工步骤 ${settled.pipeline_step} 条` : '',
+      settled.media_asset ? `素材状态 ${settled.media_asset} 条` : '',
+      settled.alert ? `告警 ${settled.alert} 条` : '',
+    ].filter(Boolean).join('、')
+    if (settledText) parts.push(`同时收尾了${settledText}`)
+    ElMessage.success(parts.join('；'))
+  } catch (e: any) {
+    ElMessage.error(e?.response?.data?.detail || '清除失败任务失败')
+  } finally {
+    await load()
+  }
 }
 
 onMounted(() => {

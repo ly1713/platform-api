@@ -1239,6 +1239,19 @@ export interface QueueAlertList {
   "alerts": QueueAlert[]
 }
 
+/** QueueCleanupOut */
+export interface QueueCleanupOut {
+  "dismissed"?: number
+  "by_type"?: Record<string, number>
+  "settled"?: Record<string, number>
+}
+
+/** QueueCleanupPreviewOut */
+export interface QueueCleanupPreviewOut {
+  "total"?: number
+  "by_type"?: Record<string, number>
+}
+
 /** QueueJob */
 export interface QueueJob {
   "id": number
@@ -2120,6 +2133,12 @@ export interface ApiPaths {
   "/api/pipeline/jobs": {
     "GET": "list_jobs_api_pipeline_jobs_get"
   }
+  "/api/pipeline/jobs/failed/cleanup": {
+    "POST": "cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post"
+  }
+  "/api/pipeline/jobs/failed/preview": {
+    "GET": "preview_failed_cleanup_api_pipeline_jobs_failed_preview_get"
+  }
   "/api/pipeline/jobs/retry-failed": {
     "POST": "retry_all_failed_api_pipeline_jobs_retry_failed_post"
   }
@@ -2430,6 +2449,8 @@ export type acknowledge_alert_api_pipeline_alerts_alert_id_acknowledge_postRespo
 export type resolve_alert_api_pipeline_alerts_alert_id_resolve_postResponse = AlertActionOut
 export type get_asset_workflow_api_pipeline_assets_asset_id_getResponse = AssetWorkflow
 export type list_jobs_api_pipeline_jobs_getResponse = QueueJob[]
+export type cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_postResponse = QueueCleanupOut
+export type preview_failed_cleanup_api_pipeline_jobs_failed_preview_getResponse = QueueCleanupPreviewOut
 export type retry_all_failed_api_pipeline_jobs_retry_failed_postResponse = RetryAllOut
 export type get_job_api_pipeline_jobs_job_id_getResponse = JobStatusOut
 export type get_job_logs_api_pipeline_jobs_job_id_logs_getResponse = JobLogsOut
@@ -2564,6 +2585,8 @@ export interface ApiResponses {
   "resolve_alert_api_pipeline_alerts__alert_id__resolve_post": resolve_alert_api_pipeline_alerts_alert_id_resolve_postResponse
   "get_asset_workflow_api_pipeline_assets__asset_id__get": get_asset_workflow_api_pipeline_assets_asset_id_getResponse
   "list_jobs_api_pipeline_jobs_get": list_jobs_api_pipeline_jobs_getResponse
+  "cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post": cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_postResponse
+  "preview_failed_cleanup_api_pipeline_jobs_failed_preview_get": preview_failed_cleanup_api_pipeline_jobs_failed_preview_getResponse
   "retry_all_failed_api_pipeline_jobs_retry_failed_post": retry_all_failed_api_pipeline_jobs_retry_failed_postResponse
   "get_job_api_pipeline_jobs__job_id__get": get_job_api_pipeline_jobs_job_id_getResponse
   "get_job_logs_api_pipeline_jobs__job_id__logs_get": get_job_logs_api_pipeline_jobs_job_id_logs_getResponse
@@ -3188,6 +3211,9 @@ export interface ApiQueryParams {
   "limit"?: number
   "offset"?: number
 }
+  "cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post": {
+  "job_type"?: string | null
+}
   "retry_all_failed_api_pipeline_jobs_retry_failed_post": {
   "job_type"?: string | null
 }
@@ -3378,6 +3404,8 @@ export const apiRoutes = {
   "resolve_alert_api_pipeline_alerts__alert_id__resolve_post": { method: "POST", path: "/api/pipeline/alerts/{alert_id}/resolve" },
   "get_asset_workflow_api_pipeline_assets__asset_id__get": { method: "GET", path: "/api/pipeline/assets/{asset_id}" },
   "list_jobs_api_pipeline_jobs_get": { method: "GET", path: "/api/pipeline/jobs" },
+  "cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post": { method: "POST", path: "/api/pipeline/jobs/failed/cleanup" },
+  "preview_failed_cleanup_api_pipeline_jobs_failed_preview_get": { method: "GET", path: "/api/pipeline/jobs/failed/preview" },
   "retry_all_failed_api_pipeline_jobs_retry_failed_post": { method: "POST", path: "/api/pipeline/jobs/retry-failed" },
   "get_job_api_pipeline_jobs__job_id__get": { method: "GET", path: "/api/pipeline/jobs/{job_id}" },
   "get_job_logs_api_pipeline_jobs__job_id__logs_get": { method: "GET", path: "/api/pipeline/jobs/{job_id}/logs" },

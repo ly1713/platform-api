@@ -22,6 +22,14 @@ from app.config import settings
 
 _key: bytes | None = None
 
+
+class CredentialDecryptError(RuntimeError):
+    """凭证解不开，且**能说清为什么**。
+
+    单独一个类型，是为了让上层既能照常把它当普通异常处理（同步失败转成一条
+    可读的错误），又能在需要时精确定位「是凭证问题、不是网络问题」。
+    """
+
 _SECRET_PATTERNS = (
     # JSON / dict 形式：{"authorization": "Bearer xxx"} / {"api_key": "xxx"}
     re.compile(
@@ -126,12 +134,58 @@ def encrypt_credential(payload: dict) -> str:
     return base64.b64encode(nonce + ct).decode()
 
 
+def key_source_label() -> str:
+    """当前这把密钥是从哪儿来的（人话，含可对照的短指纹，不含密钥本身）。
+
+    出「密钥对不上」这种事故时，唯一有用的信息是**两边的密钥是不是同一把**。
+    指纹是 sha256 前缀、不可反推，可以直接给用户看，好过让人去猜。
+    """
+    if settings.credential_enc_key:
+        # 指纹要加载密钥才算得出来；这里只报来源，不擅自去解密。
+        return "环境变量 PLATFORM_CREDENTIAL_ENC_KEY"
+    if settings.credential_key_file is not None:
+        return f"密钥文件 {Path(settings.credential_key_file)}"
+    fallback = settings.data_dir / "secret.key"
+    try:
+        fingerprint = key_fingerprint()[:8]
+    except Exception:  # noqa: BLE001 密钥坏了也要能报出「坏了」
+        return f"{fallback}（无法加载）"
+    return f"{fallback}（指纹 {fingerprint}）"
+
+
 def decrypt_credential(token: str) -> dict:
+    """解密一条凭证。
+
+    AES-GCM 校验失败时 ``cryptography`` 抛的 ``InvalidTag`` **消息是空字符串**。
+    直接往外抛的话，调用方拼出来的错误就是 ``拉取失败: ``——后面什么都没有，
+    同步记录里只留一句空话。实测在验收环境里排查这个花了大半天，所以这里把
+    空消息换成一句能直接行动的话：去哪把密钥换回来。
+    """
+    from cryptography.exceptions import InvalidTag
+
     key = _load_key()
-    raw = base64.b64decode(token)
+    try:
+        raw = base64.b64decode(token)
+    except (ValueError, TypeError) as exc:
+        raise CredentialDecryptError(f"凭证密文不是合法 base64（{exc}）") from exc
+    if len(raw) <= 12:
+        raise CredentialDecryptError("凭证密文长度异常（短于 nonce），这条记录无法解密")
     nonce, ct = raw[:12], raw[12:]
-    data = AESGCM(key).decrypt(nonce, ct, None)
-    return json.loads(data)
+    try:
+        data = AESGCM(key).decrypt(nonce, ct, None)
+    except InvalidTag as exc:
+        # 不乱猜「是不是换机器了」：只报**事实**（哪把密钥）+ 唯一能修的动作。
+        raise CredentialDecryptError(
+            "凭证解密失败：当前密钥和加密这条凭证时用的不是同一把"
+            f"（现用 {key_source_label()}）。"
+            "通常是数据目录被换过、或 secret.key 被重新生成。"
+            "把原来的密钥文件放回去（或设 PLATFORM_CREDENTIAL_ENC_KEY 指向它）再重试；"
+            "原密钥确实丢了就只能重新登录/重填一次凭证。"
+        ) from exc
+    try:
+        return json.loads(data)
+    except ValueError as exc:
+        raise CredentialDecryptError(f"凭证解密成功但内容不是 JSON（{exc}）") from exc
 
 
 def mask(value: str, keep: int = 4) -> str:

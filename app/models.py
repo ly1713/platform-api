@@ -357,7 +357,14 @@ class MediaAsset(Base):
 
 
 class JobQueue(Base):
-    """基于 PG 的任务队列。SELECT ... FOR UPDATE SKIP LOCKED 取任务，不引入 Redis。"""
+    """基于 PG 的任务队列。SELECT ... FOR UPDATE SKIP LOCKED 取任务，不引入 Redis。
+
+    状态取值：``queued`` / ``running`` / ``done`` / ``error`` /
+    ``dismissed``。最后一个只在「用户主动清掉一条失败任务」时出现，见
+    ``app/services/queue_cleanup.py``：**不物理删除**任务行，因为
+    ``pipeline_step.job_id`` 是指向它的外键、历史记录也靠它回查；把它标成
+    ``dismissed`` 同样能让它从界面消失，但「为什么失败」这件事还留在库里。
+    """
 
     __tablename__ = "job_queue"
     __table_args__ = (
@@ -378,7 +385,8 @@ class JobQueue(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     job_type: Mapped[str] = mapped_column(String(32), index=True)  # download / transcribe / analyze / sync / crawl
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)  # queued/running/done/error
+    # queued / running / done / error / dismissed（用户主动清掉，见 queue_cleanup）
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     priority: Mapped[int] = mapped_column(Integer, default=100)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3)

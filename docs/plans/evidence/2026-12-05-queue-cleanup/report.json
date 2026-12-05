@@ -1,0 +1,263 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "开跑前确有失败任务（否则这个验收无从谈起）",
+      "ok": true,
+      "detail": {
+        "queued": 0,
+        "running": 0,
+        "error": 79,
+        "done": 50,
+        "dismissed": 0
+      }
+    },
+    {
+      "name": "预览接口报的总数 = 队列汇总里的失败数",
+      "ok": true,
+      "detail": {
+        "preview": 79,
+        "summary_error": 79
+      }
+    },
+    {
+      "name": "预览按类型分开报数（不是一个糊在一起的总数）",
+      "ok": true,
+      "detail": {
+        "sync": 13,
+        "transcribe": 2,
+        "analyze": 2,
+        "fetch_comments": 16,
+        "crawl": 2,
+        "understand_video": 11,
+        "download": 33
+      }
+    },
+    {
+      "name": "能取到一条带失败原因的任务做对照",
+      "ok": true,
+      "detail": {
+        "id": 144,
+        "job_type": "transcribe",
+        "error": "open() got an unexpected keyword argument 'metadata_errors'"
+      }
+    },
+    {
+      "name": "错误列表条数与预览总数一致",
+      "ok": true,
+      "detail": 79
+    },
+    {
+      "name": "处理队列页有且只有一个「清除失败」按钮",
+      "ok": true,
+      "detail": {
+        "count": 1
+      }
+    },
+    {
+      "name": "按钮上直接写着要清多少条",
+      "ok": true,
+      "detail": {
+        "text": "清除失败（79）",
+        "error_count": 79
+      }
+    },
+    {
+      "name": "「全部重试」与「清除失败」两个入口同时存在",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "「全部重试」不再是危险色（它什么都不会消失）",
+      "ok": true,
+      "detail": "ui-btn"
+    },
+    {
+      "name": "「清除失败」才是危险色",
+      "ok": true,
+      "detail": "ui-btn danger"
+    },
+    {
+      "name": "点击后弹出确认框（不可逆动作不能一点就执行）",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "确认框写明了要清多少条",
+      "ok": true,
+      "detail": "确认清除失败任务\n\n将清除 79 条失败任务：下载素材 33 条、抓取评论 16 条、同步收藏 13 条、视频理解 11 条、语音转文字 2 条、AI 分析 2 条、关键词采集 2 条。清除后它们不再出现在队列里，也不会计入失败数；任务记录本身保留，失败原因仍可回查。想让某一批重新跑，请改用「全部重试」，或到素材详情里对单条素材重新发起。\n\n取消\n清除 79 条"
+    },
+    {
+      "name": "确认框按类型列出构成（用户能判断要不要清）",
+      "ok": true,
+      "detail": "确认清除失败任务\n\n将清除 79 条失败任务：下载素材 33 条、抓取评论 16 条、同步收藏 13 条、视频理解 11 条、语音转文字 2 条、AI 分析 2 条、关键词采集 2 条。清除后它们不再出现在队列里，也不会计入失败数；任务记录本身保留，失败原因仍可回查。想让某一批重新跑，请改用「全部重试」，或到素材详情里对单条素材重新发起。\n\n取消\n清除 79 条"
+    },
+    {
+      "name": "确认框说清了「记录保留、原因可回查」",
+      "ok": true,
+      "detail": "确认清除失败任务\n\n将清除 79 条失败任务：下载素材 33 条、抓取评论 16 条、同步收藏 13 条、视频理解 11 条、语音转文字 2 条、AI 分析 2 条、关键词采集 2 条。清除后它们不再出现在队列里，也不会计入失败数；任务记录本身保留，失败原因仍可回查。想让某一批重新跑，请改用「全部重试」，或到素材详情里对单条素材重新发起。\n\n取消\n清除 79 条"
+    },
+    {
+      "name": "确认按钮上的文字也带条数",
+      "ok": true,
+      "detail": "清除 79 条"
+    },
+    {
+      "name": "点取消后失败数一条没少",
+      "ok": true,
+      "detail": {
+        "before": 79,
+        "after": 79
+      }
+    },
+    {
+      "name": "清除后给出成功提示",
+      "ok": true,
+      "detail": "已清除 79 条失败任务；同时收尾了加工步骤 1 条、告警 1 条"
+    },
+    {
+      "name": "后端汇总里失败数归零",
+      "ok": true,
+      "detail": {
+        "queued": 0,
+        "running": 0,
+        "error": 0,
+        "done": 50,
+        "dismissed": 79
+      }
+    },
+    {
+      "name": "被清掉的任务计入 dismissed 而不是凭空消失",
+      "ok": true,
+      "detail": {
+        "dismissed": 79,
+        "was_error": 79
+      }
+    },
+    {
+      "name": "再点预览报 0 条（不会重复清）",
+      "ok": true,
+      "detail": {
+        "total": 0,
+        "by_type": {}
+      }
+    },
+    {
+      "name": "按失败筛的列表空了",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "默认队列列表里不再出现 dismissed",
+      "ok": true,
+      "detail": [
+        "done"
+      ]
+    },
+    {
+      "name": "界面列表里不再有「失败」行",
+      "ok": true,
+      "detail": [
+        "已完成"
+      ]
+    },
+    {
+      "name": "失败卡片计数也归零",
+      "ok": true,
+      "detail": "0\n失败"
+    },
+    {
+      "name": "被清掉的任务行还在库里（没被物理删除）",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "失败原因原文完整保留（清掉不等于没发生过）",
+      "ok": true,
+      "detail": {
+        "before": "open() got an unexpected keyword argument 'metadata_errors'",
+        "after": "open() got an unexpected keyword argument 'metadata_errors'"
+      }
+    },
+    {
+      "name": "状态变成 dismissed",
+      "ok": true,
+      "detail": "dismissed"
+    },
+    {
+      "name": "清理没有把正在排队的任务误标成 dismissed",
+      "ok": true,
+      "detail": {
+        "queued": 0,
+        "running": 0
+      }
+    },
+    {
+      "name": "已下载完成的素材在清理前后完全没变",
+      "ok": true,
+      "detail": "unchanged"
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "base": "http://127.0.0.1:5174",
+    "clear_button_text": "清除失败（79）",
+    "dialog_text": "确认清除失败任务\n\n将清除 79 条失败任务：下载素材 33 条、抓取评论 16 条、同步收藏 13 条、视频理解 11 条、语音转文字 2 条、AI 分析 2 条、关键词采集 2 条。清除后它们不再出现在队列里，也不会计入失败数；任务记录本身保留，失败原因仍可回查。想让某一批重新跑，请改用「全部重试」，或到素材详情里对单条素材重新发起。\n\n取消\n清除 79 条",
+    "after_cancel_error": 79,
+    "toast": "已清除 79 条失败任务；同时收尾了加工步骤 1 条、告警 1 条"
+  },
+  "before": {
+    "counts": {
+      "queued": 0,
+      "running": 0,
+      "error": 79,
+      "done": 50,
+      "dismissed": 0
+    },
+    "preview": {
+      "total": 79,
+      "by_type": {
+        "sync": 13,
+        "transcribe": 2,
+        "analyze": 2,
+        "fetch_comments": 16,
+        "crawl": 2,
+        "understand_video": 11,
+        "download": 33
+      }
+    },
+    "error_rows": 79,
+    "sample": {
+      "id": 144,
+      "job_type": "transcribe",
+      "error": "open() got an unexpected keyword argument 'metadata_errors'"
+    },
+    "assets_sampled": 50
+  },
+  "after": {
+    "counts": {
+      "queued": 0,
+      "running": 0,
+      "error": 0,
+      "done": 50,
+      "dismissed": 79
+    },
+    "default_statuses": [
+      "done"
+    ],
+    "ui_badges": [
+      "已完成"
+    ],
+    "sample_after": {
+      "status": "dismissed",
+      "error": "open() got an unexpected keyword argument 'metadata_errors'"
+    },
+    "still_active": 0,
+    "done_assets_watched": 27
+  },
+  "env_noise": {
+    "demo_avatar_422": 0
+  }
+}

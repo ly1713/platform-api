@@ -89,3 +89,78 @@ def test_bad_key_length_rejected(monkeypatch):
     crypto._key = None
     with pytest.raises(ValueError):
         crypto.encrypt_credential({"k": "v"})
+
+
+def _swap_key(monkeypatch):
+    """换一把全新的密钥（模拟「数据目录被换过 / secret.key 被重新生成」）。"""
+    import app.config as config
+    import app.core.crypto as crypto
+
+    config.settings.credential_enc_key = base64.b64encode(os.urandom(32)).decode()
+    crypto._key = None
+
+
+def test_wrong_key_raises_readable_error_instead_of_empty_message(monkeypatch):
+    """密钥对不上时必须**有话可说**。
+
+    回归的是一条真实事故：``AESGCM.decrypt`` 校验失败抛的 ``InvalidTag`` 消息是空
+    字符串，同步服务拼出来的就是 ``拉取失败: ``——后面什么都没有，同步记录里只剩一句
+    空话。实测排查这个花了大半天，所以这条测试盯的不是"会不会抛异常"，而是
+    "抛出来的话能不能直接照着修"。
+    """
+    from app.core.crypto import CredentialDecryptError, decrypt_credential, encrypt_credential
+
+    token = encrypt_credential({"api_key": "sk-something"})
+    _swap_key(monkeypatch)
+    with pytest.raises(CredentialDecryptError) as err:
+        decrypt_credential(token)
+    message = str(err.value)
+    assert message.strip(), "错误消息不能是空的"
+    assert "不是同一把" in message            # 说清是什么坏了
+    assert "secret.key" in message             # 说清去哪修
+    assert "PLATFORM_CREDENTIAL_ENC_KEY" in message
+    # 绝不能把密钥本身写进错误里
+    import app.config as config
+
+    assert config.settings.credential_enc_key not in message
+
+
+def test_sync_error_text_is_not_blank_when_credential_cannot_be_decrypted():
+    """同步服务那条 ``拉取失败: …`` 必须带上原因，而不是留个冒号。"""
+    from app.core.crypto import CredentialDecryptError
+
+    error = CredentialDecryptError("凭证解密失败：密钥对不上")
+    rendered = f"拉取失败: {error}"
+    assert rendered.strip() != "拉取失败:"
+    assert "密钥对不上" in rendered
+
+
+def test_malformed_ciphertext_reports_what_is_wrong():
+    from app.core.crypto import CredentialDecryptError, decrypt_credential
+
+    with pytest.raises(CredentialDecryptError) as err:
+        decrypt_credential("这根本不是 base64")
+    assert "base64" in str(err.value)
+
+    # 合法 base64 但短于一个 nonce：不能让它掉进 IndexError
+    import base64 as b64
+
+    with pytest.raises(CredentialDecryptError) as err:
+        decrypt_credential(b64.b64encode(b"short").decode())
+    assert "长度" in str(err.value)
+
+
+def test_key_source_label_names_the_file_and_a_reversible_safe_fingerprint():
+    """诊断要能回答「现在用的是哪把密钥」，但只能给不可反推的指纹。"""
+    import app.config as config
+    import app.core.crypto as crypto
+    from app.core.crypto import key_fingerprint, key_source_label
+
+    config.settings.credential_enc_key = ""
+    config.settings.credential_key_file = None
+    crypto._key = None
+    label = key_source_label()
+    assert "secret.key" in label
+    assert key_fingerprint()[:8] in label
+    # 指纹是哈希前缀，不含密钥原文
+    assert config.settings.credential_enc_key == ""

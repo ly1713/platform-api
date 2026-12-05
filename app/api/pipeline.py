@@ -28,6 +28,10 @@ def list_jobs(
     stmt = select(JobQueue)
     if status:
         stmt = stmt.where(JobQueue.status == status)
+    else:
+        # 「清除失败任务」把行标成 dismissed 而不是删掉（失败原因要留在库里），
+        # 所以默认列表必须把它排除，否则用户清完发现任务还在，等于没清。
+        stmt = stmt.where(JobQueue.status != "dismissed")
     if job_type:
         stmt = stmt.where(JobQueue.job_type == job_type)
     stmt = stmt.order_by(JobQueue.id.desc()).limit(limit).offset(offset)
@@ -273,6 +277,36 @@ def retry_job(job_id: int, db: Session = Depends(get_db)):
     retry_step(db, job)
     db.commit()
     return {"id": job.id, "status": job.status}
+
+
+@router.get("/jobs/failed/preview", response_model=schemas.QueueCleanupPreviewOut)
+def preview_failed_cleanup(db: Session = Depends(get_db)):
+    """清除前的预览：一共多少条、分别是什么类型。
+
+    放在确认弹窗之前，是因为「清除 N 条」如果不说清 N 是什么，用户没法判断要不要点。
+    """
+    from app.services.queue_cleanup import counts_by_type
+
+    by_type = counts_by_type(db)
+    return {"total": sum(by_type.values()), "by_type": by_type}
+
+
+@router.post("/jobs/failed/cleanup", response_model=schemas.QueueCleanupOut)
+def cleanup_failed_jobs(db: Session = Depends(get_db), job_type: str | None = None):
+    """一键清除失败任务：标成 ``dismissed``，并连带收尾它们驱动着的业务状态。
+
+    与 ``retry-failed`` 的区别是**方向相反**：重试是让这些任务再跑一遍，清除是
+    承认这一批不跑了。所以清除会把对应的同步记录、工作流步骤、素材下载状态一起
+    收尾（否则任务没了、素材还显示「下载中」）。任务行不删，失败原因留在库里。
+    """
+    from app.services.queue_cleanup import dismiss_failed
+
+    result = dismiss_failed(db, job_type=job_type)
+    return {
+        "dismissed": result["dismissed"],
+        "by_type": result["by_type"],
+        "settled": result["settled"],
+    }
 
 
 @router.post("/jobs/retry-failed", response_model=schemas.RetryAllOut)

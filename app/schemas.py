@@ -383,6 +383,22 @@ class RetryAllOut(BaseModel):
     retried: int
 
 
+class QueueCleanupPreviewOut(BaseModel):
+    """「一键清除失败任务」的预览：先告诉用户会清掉什么，再让他确认。"""
+
+    total: int = 0
+    by_type: dict[str, int] = {}
+
+
+class QueueCleanupOut(BaseModel):
+    dismissed: int = 0
+    # 按任务类型分开计数，前端据此说「清了 12 条视频理解、8 条转录」
+    by_type: dict[str, int] = {}
+    # 连带收尾的业务状态（同步记录 / 工作流步骤 / 素材下载状态 / 告警）。
+    # 清掉任务却让素材一直转圈，就是在掩耳盗铃，所以这些数字要一起报出来。
+    settled: dict[str, int] = {}
+
+
 class AiScheduleWindowOut(BaseModel):
     days: list[int]
     start: str
