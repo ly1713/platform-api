@@ -1,0 +1,241 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "队列页有五张状态卡",
+      "ok": true,
+      "detail": {
+        "count": 5
+      }
+    },
+    {
+      "name": "点「失败」后卡片进入选中态（.on 反色）",
+      "ok": true,
+      "detail": "pq-stat bad on"
+    },
+    {
+      "name": "出现筛选结果条",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "结果条写明正在看「失败」",
+      "ok": true,
+      "detail": "正在看：失败·79 条\n显示全部"
+    },
+    {
+      "name": "结果条给出的总条数等于后端全量失败数",
+      "ok": true,
+      "detail": {
+        "bar": "正在看：失败·79 条\n显示全部",
+        "backend_error": 79
+      }
+    },
+    {
+      "name": "状态名与条数之间有可见分隔符",
+      "ok": true,
+      "detail": "正在看：失败·79 条\n显示全部"
+    },
+    {
+      "name": "筛选后列表真的只剩失败任务",
+      "ok": true,
+      "detail": {
+        "rows": 79,
+        "distinct": [
+          "失败"
+        ]
+      }
+    },
+    {
+      "name": "筛选后行数不等于未筛选行数（画面真的有变化）",
+      "ok": true,
+      "detail": {
+        "before": 100,
+        "after": 79
+      }
+    },
+    {
+      "name": "前端展示的失败行数 = 接口返回的失败行数",
+      "ok": true,
+      "detail": {
+        "ui": 79,
+        "api": 79
+      }
+    },
+    {
+      "name": "再点一次当前卡片会取消筛选",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "取消后列表回到全量",
+      "ok": true,
+      "detail": {
+        "before": 100,
+        "after": 100
+      }
+    },
+    {
+      "name": "点「排队中」也会出现结果条",
+      "ok": true,
+      "detail": "正在看：排队中·0 条\n显示全部"
+    },
+    {
+      "name": "排队中筛选下每行状态都是「排队中」或「执行中」",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "工作分配有四张卡",
+      "ok": true,
+      "detail": {
+        "count": 4
+      }
+    },
+    {
+      "name": "四张卡标题全是中文（没有裸槽位名）",
+      "ok": true,
+      "detail": [
+        "文字分析",
+        "封面判类",
+        "视频理解",
+        "初筛（省钱漏斗）"
+      ]
+    },
+    {
+      "name": "只有「视频理解」「初筛」两张卡给出留空选项",
+      "ok": true,
+      "detail": [
+        "视频理解",
+        "初筛（省钱漏斗）"
+      ]
+    },
+    {
+      "name": "视频理解的说明是中文且点明「看画面 + 结合转录」",
+      "ok": true,
+      "detail": "真正看视频画面，结合转录输出结构化理解"
+    },
+    {
+      "name": "开跑前「视频理解」有主模型（否则留空这一步无从对比）",
+      "ok": true,
+      "detail": {
+        "primary_model_id": 9,
+        "fallback_model_id": null
+      }
+    },
+    {
+      "name": "视频理解卡有「指定模型 / 留空」分段控件",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "点「留空」后该按钮进入选中态",
+      "ok": true,
+      "detail": "on"
+    },
+    {
+      "name": "留空后文案说清「不会报错但也不会有结果」",
+      "ok": true,
+      "detail": "留空后平台不做视频理解：相关步骤会显示「已跳过」，不会报错，但也不会有理解结果。想让平台来跑，就指定一个通过视频检测的模型；想交给外部 Agent，去「系统设置 → 视频理解」把执行方切成「外派」。"
+    },
+    {
+      "name": "留空后不再显示主模型选择器",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "保存后后端 primary_model_id 真的是 null",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "保存后后端承认「可以留空」且「留空会跳过步骤」",
+      "ok": true,
+      "detail": {
+        "can_leave_empty": true,
+        "empty_skips_steps": true
+      }
+    },
+    {
+      "name": "留空不算漏配：missing_work_types 里没有 video_understanding",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "状态进入 ready_with_skips 并点名 video_understanding",
+      "ok": true,
+      "detail": {
+        "stage": "ready_with_skips",
+        "skipped": [
+          "video_understanding"
+        ]
+      }
+    },
+    {
+      "name": "状态条改口说「已留空、步骤会被跳过」",
+      "ok": true,
+      "detail": "已配置，但有些步骤会跳过\n视频理解已留空，相关步骤会被跳过（不会报错，但也不会有结果）。需要结果就回「工作分配」指定模型。\n去分配"
+    },
+    {
+      "name": "徽标显示「已留空」而不是「未配置」",
+      "ok": true,
+      "detail": "已留空（会跳过）"
+    },
+    {
+      "name": "收尾把视频理解恢复成开跑前的配置",
+      "ok": true,
+      "detail": {
+        "before": {
+          "primary_model_id": 9,
+          "fallback_model_id": null
+        },
+        "put_status": 200,
+        "after": {
+          "primary_model_id": 9,
+          "fallback_model_id": null
+        }
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "base": "http://127.0.0.1:5173",
+    "counts": {
+      "queued": 0,
+      "running": 0,
+      "error": 79,
+      "done": 49,
+      "total": 128
+    },
+    "unfiltered_first_badge": "已完成",
+    "filter_bar_text": "正在看：失败·79 条\n显示全部",
+    "error_rows_shown": 79,
+    "card_titles": [
+      "文字分析",
+      "封面判类",
+      "视频理解",
+      "初筛（省钱漏斗）"
+    ],
+    "leave_empty_cards": [
+      "视频理解",
+      "初筛（省钱漏斗）"
+    ],
+    "video_understanding_hint": "真正看视频画面，结合转录输出结构化理解",
+    "leave_empty_note": "留空后平台不做视频理解：相关步骤会显示「已跳过」，不会报错，但也不会有理解结果。想让平台来跑，就指定一个通过视频检测的模型；想交给外部 Agent，去「系统设置 → 视频理解」把执行方切成「外派」。",
+    "setup_strip": "已配置，但有些步骤会跳过\n视频理解已留空，相关步骤会被跳过（不会报错，但也不会有结果）。需要结果就回「工作分配」指定模型。\n去分配",
+    "badge_after_leave_empty": "已留空（会跳过）"
+  },
+  "restore": {
+    "before": {
+      "primary_model_id": 9,
+      "fallback_model_id": null
+    },
+    "put_status": 200,
+    "after": {
+      "primary_model_id": 9,
+      "fallback_model_id": null
+    }
+  }
+}

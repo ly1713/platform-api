@@ -225,7 +225,7 @@
             <span class="proc-group-note">和「爆款拆解」各自独立，改这里不会影响拆解。</span>
           </div>
           <el-form label-width="210px" style="max-width: 680px">
-            <el-form-item label="执行方 understand_executor">
+            <el-form-item label="执行方">
               <el-radio-group v-model="und.executor">
                 <el-radio-button value="internal">平台自己跑</el-radio-button>
                 <el-radio-button value="external">外部 Agent</el-radio-button>
@@ -344,18 +344,19 @@
               <span class="proc-group-title">两级漏斗（省钱）</span>
               <span class="proc-group-note">先让便宜的小模型圈出可能有爆点的区间，云端大模型只精读入围部分。</span>
             </div>
-            <el-form-item label="启用两级漏斗 prefilter_enabled">
+            <el-form-item label="启用两级漏斗">
               <el-switch v-model="proc.prefilter_enabled" />
               <span class="detail">
                 默认关闭。需要先在「模型接入 → 工作分配」给「初筛」槽位配一个便宜模型
-                （本地 Ollama / llama.cpp 都行）。任何失败都会自动回退全文，不会让任务失败。
+                （本地 Ollama / llama.cpp 都行）；留空就等于不启用，任务照常跑，只是少了这层省钱。
+                任何失败都会自动回退全文，不会让任务失败。
               </span>
             </el-form-item>
-            <el-form-item label="启用阈值（字符） prefilter_min_chars">
+            <el-form-item label="启用阈值（字符）">
               <el-input-number v-model="proc.prefilter_min_chars" :min="0" :step="500" :precision="0" />
               <span class="detail">转录短于该长度直接送云端，初筛的固定开销不划算。</span>
             </el-form-item>
-            <el-form-item label="初筛超时（秒） prefilter_timeout_sec">
+            <el-form-item label="初筛超时（秒）">
               <el-input-number v-model="proc.prefilter_timeout_sec" :min="1" :step="10" :precision="0" />
               <span class="detail">超时即回退全文；本地小模型冷启动通常要十几秒。</span>
             </el-form-item>
@@ -401,7 +402,7 @@
         <p class="tip">自动爆款判定「阀门」+ 命中后的自动加工链。视频下载完成后，命中任一/全部阀门的才会被自动拆解。</p>
         <el-form label-width="200px" style="max-width: 720px">
           <el-divider content-position="left">谁来做拆解</el-divider>
-          <el-form-item label="执行器 executor">
+          <el-form-item label="执行器">
             <el-radio-group v-model="bd.executor">
               <el-radio-button value="external">外部 Agent</el-radio-button>
               <el-radio-button value="internal">平台自己跑</el-radio-button>

@@ -125,7 +125,12 @@ def test_setup_state_tracks_generic_provider_model_progression(client, session):
     assert state["ready"] is False
     assert state["assigned_work_types"] == ["text_analysis"]
     assert "cover_classify" in state["missing_work_types"]
-    assert "video_understanding" in state["missing_work_types"]
+    # 视频理解**不是**缺配：它可以留空（留空 = 这一步不运行，不会记成失败）。
+    # 把它算成红色缺失，等于催用户去配一个他可能根本不想要的模型。
+    assert "video_understanding" not in state["missing_work_types"]
+    assert "video_understanding" in state["leave_empty_work_types"]
+    # 但执行方默认是「平台自己跑」，留空会让理解步骤被跳过，状态条必须说出来。
+    assert "video_understanding" in state["skipped_work_types"]
 
 
 def test_setup_state_rejects_assignment_with_stale_video_capability(client, session):
@@ -664,9 +669,63 @@ def test_optional_prefilter_slot_does_not_block_ready(client, session):
     """
     from app.services.model_access_service import OPTIONAL_WORK_TYPES
 
-    assert OPTIONAL_WORK_TYPES == frozenset({"prefilter"})
+    # 视频理解也在其中：它同样可以留空（留空 = 这一步不运行）。
+    assert OPTIONAL_WORK_TYPES == frozenset({"prefilter", "video_understanding"})
 
     state = client.get("/api/model-access/assignments").json()["setup_state"]
     # 无论前面走到哪一步，prefilter 都不应出现在「必配但缺失」列表里
     assert "prefilter" not in state["missing_work_types"]
     assert "prefilter" not in state["assigned_work_types"]
+    assert "prefilter" in state["leave_empty_work_types"]
+
+
+def test_left_empty_video_slot_is_a_choice_not_a_defect(client, session):
+    """留空视频理解 = 用户选择不做，不是「配置坏了」。
+
+    执行方是「平台自己跑」时留空依然合法：理解步骤会被标成 skipped，不会炸成失败。
+    但状态不能报「全部就绪」——用户得知道那些步骤不会跑。
+    """
+    from app.core.understand_settings import get_understand_settings
+    from app.models import SystemSetting
+
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai", base_url="https://api.example.com/v1",
+        api_key_encrypted=_key(), enabled=True, config_revision=1,
+    )
+    session.add(provider)
+    session.flush()
+    text = AiModel(
+        provider_id=provider.id,
+        model_key="text-only",
+        capabilities={
+            "text": {"value": True, "source": "probe", "config_revision": 1},
+            "json": {"value": True, "source": "probe", "config_revision": 1},
+        },
+    )
+    session.add(text)
+    session.commit()
+    for work_type in ("text_analysis", "cover_classify"):
+        assert client.put(
+            f"/api/model-access/assignments/{work_type}",
+            json={"primary_model_id": text.id, "fallback_model_id": None},
+        ).status_code == 200
+    # 视频理解刻意留空（显式写入空分配，等价于用户在界面上点「留空」）
+    assert client.put(
+        "/api/model-access/assignments/video_understanding",
+        json={"primary_model_id": None, "fallback_model_id": None},
+    ).status_code == 200
+
+    state = client.get("/api/model-access/assignments").json()["setup_state"]
+    assert get_understand_settings(session)["executor"] == "internal"
+    # 不是错误、不是缺配，但也不说「全部就绪」
+    assert state["stage"] == "ready_with_skips"
+    assert state["missing_work_types"] == []
+    assert state["skipped_work_types"] == ["video_understanding"]
+    assert "video_understanding" in state["leave_empty_work_types"]
+
+    # 执行方切成「关闭」后，留空连后果都没有了，状态回到干净的 ready。
+    session.add(SystemSetting(key="understand_executor", value="off"))
+    session.commit()
+    state = client.get("/api/model-access/assignments").json()["setup_state"]
+    assert state["stage"] == "ready"
+    assert state["skipped_work_types"] == []

@@ -20,9 +20,16 @@ from app.modules import model_protocols
 
 
 WORK_TYPES = ("text_analysis", "cover_classify", "video_understanding", "prefilter")
-# 可选槽位：不属于「开箱即用必须配齐」的三个核心工作。缺它不算配置未完成——
-# 初筛是省钱手段，用户没配就自动跳过，不能因此把整个设置页显示成红色。
-OPTIONAL_WORK_TYPES = frozenset({"prefilter"})
+# 可以留空、留空即不运行的槽位。留空**永远**是用户的选择，与执行方无关：
+# - 初筛（prefilter）本来就是省钱手段，不配就把全文交给主模型；
+# - 视频理解也不是非做不可：不想花这个钱、或者想自己通过 MCP / 外部 Agent 去做，
+#   都可以不做。留空即跳过（``understand_dispatch`` 把步骤标成 skipped，不会变成
+#   一条失败），所以界面绝不能被画成红色「未配置」——那是在催用户去配一个他明确
+#   没要的模型。
+OPTIONAL_WORK_TYPES = frozenset({"prefilter", "video_understanding"})
+# 静态下限：不管当前配置怎样都必须配齐的槽位。它俩是「分析速览」「爆款拆解」的
+# 必经之路，没有独立开关能表达「我不做这个」，所以留空等于那两个功能整体不工作。
+# 真正驱动 ``ready`` 判断的是 ``required_work_types()``，这个常量只用于种类判断。
 REQUIRED_WORK_TYPES = tuple(w for w in WORK_TYPES if w not in OPTIONAL_WORK_TYPES)
 _WORK_TYPE_LABELS = {
     "text_analysis": "文字分析",
@@ -37,6 +44,97 @@ _CAPABILITY_REQUIREMENTS = {
     # 初筛只读文本、只要 JSON，用小模型即可（本地 Ollama / llama.cpp 都行）。
     "prefilter": ("text", "json"),
 }
+
+
+def platform_runs_video_understanding(db: Session) -> bool:
+    """平台当前是否会真的调用模型做视频理解（执行方是不是「平台自己跑」）。
+
+    **不**用它回答「能不能留空」——留空永远可以。它只回答「留空之后会不会有步骤被
+    跳过」，也就是界面要不要提示「这一步会不跑」。
+
+    ``external`` 时平台默认不调模型，但打开 ``internal_fallback`` 后会在外部认领次数
+    用尽时自己补跑一次；那种情况下模型仍然会被调用，所以算「会跑」。
+    """
+    from app.core.understand_settings import (
+        EXECUTOR_EXTERNAL,
+        EXECUTOR_INTERNAL,
+        get_understand_settings,
+    )
+
+    settings = get_understand_settings(db)
+    executor = settings.get("executor")
+    if executor == EXECUTOR_INTERNAL:
+        return True
+    if executor == EXECUTOR_EXTERNAL:
+        return bool(settings.get("internal_fallback"))
+    return False
+
+
+def prefilter_enabled(db: Session) -> bool:
+    """两级漏斗（初筛）是否开启。默认关闭，所以它没配模型是常态。"""
+    from app.core.process_settings import get_process_settings
+
+    return bool(get_process_settings(db).get("prefilter_enabled", False))
+
+
+def can_leave_empty(work_type: str) -> bool:
+    """这个槽位**允不允许**留空（静态判断，与任何设置无关）。
+
+    留空 = 用户选择「这一步不运行」。它和「还没配」在库里长得一样，但语义相反：
+    前者不该被自动推荐覆盖、不该被画成红色告警、也不该催着去配。
+    """
+    return work_type in OPTIONAL_WORK_TYPES
+
+
+def optional_work_types() -> frozenset[str]:
+    """留空即不运行、且**不算缺配**的槽位。
+
+    刻意不看当前设置：留空能不能做，与执行方是哪一档、漏斗开没开都无关。设置带来的
+    差别只影响「留空之后会不会真有步骤被跳过」，那由 ``skipped_work_types`` 单独回答
+    ——把它混进这里会让「选项在不在」随设置漂移，用户会以为功能时有时无。
+    """
+    return OPTIONAL_WORK_TYPES
+
+
+def required_work_types() -> tuple[str, ...]:
+    """`ready` 状态要求配齐的槽位（文字分析 + 封面判类）。
+
+    视频理解不在这里，是因为它**可以留空**：留空后 ``understand_dispatch`` 把理解
+    步骤标成 skipped，不会在 worker 里炸成一条失败。用户要的是「不做这个功能」，不是
+    「配一个永远不会被用到的模型」。
+    """
+    return REQUIRED_WORK_TYPES
+
+
+def work_type_switched_on(db: Session, work_type: str) -> bool:
+    """这个「能留空」的槽位对应的功能此刻是不是开着。
+
+    开着又没配模型 = 留空会真的让步骤跳过去，得提示；没开着又没配 = 什么都没发生。
+    """
+    if work_type == "video_understanding":
+        return platform_runs_video_understanding(db)
+    if work_type == "prefilter":
+        return prefilter_enabled(db)
+    # 必配槽位没有开关，永远算「开着」。
+    return True
+
+
+def skipped_work_types(db: Session) -> list[str]:
+    """留空了、而且会因此真的跳过步骤的槽位。
+
+    不是错误（跳过是设计好的行为，不会记成失败），但状态条不能因此报「全部就绪」：
+    用户会以为视频理解在跑，实际那些步骤一直是「已跳过」。
+    """
+    out: list[str] = []
+    for work_type in WORK_TYPES:
+        if not can_leave_empty(work_type):
+            continue
+        if assignment_configured(db, work_type):
+            continue
+        if work_type_switched_on(db, work_type):
+            out.append(work_type)
+    return out
+
 
 
 def required_capabilities(db: Session, work_type: str) -> tuple[str, ...]:
@@ -400,11 +498,20 @@ def model_access_setup_state(db: Session) -> dict:
         and providers_by_id[row.provider_id].enabled
         and provider_credential_available(providers_by_id[row.provider_id])
     ]
-    assigned_work = [work for work in REQUIRED_WORK_TYPES if assignment_configured(db, work)]
-    configured_work = [work for work in REQUIRED_WORK_TYPES if _assignment_usable(db, work)]
-    missing_work = [work for work in REQUIRED_WORK_TYPES if work not in configured_work]
+    required = required_work_types()
+    optional = optional_work_types()
+    # 「该管」的槽位 = 必配的 + 用户确实配了的。第二项是关键：一个可以留空的槽位，
+    # 用户主动指定了模型、而那个模型后来不可用了，那是真的坏了，必须报出来；反过来，
+    # 没指定就完全不该出现在缺失列表里——那只是他选择不做。
+    relevant = tuple(work for work in WORK_TYPES if work in required or assignment_configured(db, work))
+    assigned_work = [work for work in required if assignment_configured(db, work)]
+    configured_work = [work for work in relevant if _assignment_usable(db, work)]
+    # 已经留空、但会留下后果的槽位：功能开着却没配模型，步骤会被跳过。
+    # 不是错误，但状态条不能报「全部就绪」。
+    skipped_work = skipped_work_types(db)
+    missing_work = [work for work in relevant if work not in configured_work]
     unverified_work: list[str] = []
-    for work in REQUIRED_WORK_TYPES:
+    for work in relevant:
         row = resolve_assignment(db, work)
         if row is None or not row.legacy_pending_validation:
             continue
@@ -427,13 +534,17 @@ def model_access_setup_state(db: Session) -> dict:
         stage, action, title = "no_models", "import_models", "导入并检测模型"
     elif not assigned_work:
         stage, action, title = "no_assignment", "assign_work", "分配工作模型"
-    elif not all(assignment_configured(db, work) for work in REQUIRED_WORK_TYPES):
+    elif not all(assignment_configured(db, work) for work in required):
         stage, action, title = "assignment_incomplete", "assign_work", "补齐工作模型分配"
     elif missing_work:
         stage, action, title = "assignment_invalid", "assign_work", "修复不可用的工作分配"
+    elif skipped_work:
+        # 什么都没坏，但有功能开着却没配模型——那些步骤会被静默跳过。
+        # 不能报「已配置」让用户以为一切在跑。
+        stage, action, title = "ready_with_skips", "assign_work", "已配置，但有些步骤会跳过"
     else:
         stage, action, title = "ready", "verify", "模型接入已配置"
-    if stage == "ready" and unverified_work:
+    if stage in ("ready", "ready_with_skips") and unverified_work:
         # Legacy credentials remain usable for continuity, but a green state must
         # not hide that no real probe has proven these capabilities yet.
         stage, action, title = "verify_recommended", "verify", "模型可用，建议完成检测"
@@ -451,6 +562,12 @@ def model_access_setup_state(db: Session) -> dict:
         "configured_work_types": configured_work,
         "missing_work_types": missing_work,
         "unverified_work_types": unverified_work,
+        # **允许**留空的槽位（静态）。前端据此永远给出「指定模型 / 留空」两个选项，
+        # 而不是等执行方变成外派才把选项放出来。
+        "leave_empty_work_types": sorted(optional),
+        # 已经留空、且会因此真的跳过步骤的槽位（视频理解在执行方=平台自己跑时）。
+        # 不是错误，但状态条不能报「全部就绪」。
+        "skipped_work_types": skipped_work,
     }
 
 

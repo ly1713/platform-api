@@ -279,25 +279,55 @@
               <div class="hint">{{ workHint(item.work_type) }}</div>
             </div>
             <span class="grow" />
-            <span class="ui-badge" :class="item.configured ? (item.auto_configured ? 'acc' : 'ok') : 'warn'">
-              {{ item.configured ? (item.primary_configured ? (item.auto_configured ? '已自动配置' : '已手动配置') : '仅备用模型') : '未配置' }}
-            </span>
+            <span class="ui-badge" :class="assignmentBadge(item).tone">{{ assignmentBadge(item).text }}</span>
           </div>
           <div class="ui-panel-body assignment-body">
             <p v-if="item.work_type === 'video_understanding'" class="vision-hint">
               仅列出通过「视频序列检测」的模型：要能按时间顺序读到画面变化，还要读出画面里的文字。只做低清抽帧或只能读图片的模型检测不通过。
             </p>
-            <label>主模型</label>
-            <el-select v-model="draft[item.work_type].primary_model_id" clearable placeholder="选择主模型" style="width: 100%">
-            <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id" />
-            </el-select>
-            <label>备用模型（可选）</label>
-            <el-select v-model="draft[item.work_type].fallback_model_id" clearable placeholder="不用备用模型" style="width: 100%">
-              <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id" />
-            </el-select>
-            <p class="hint" v-if="item.work_type === 'video_understanding'">主模型失败时自动尝试备用模型；两个都必须具备视觉能力。</p>
-            <p class="hint" v-else>主模型失败时自动尝试备用模型，失败原因会保留。</p>
-            <p v-if="item.work_type === 'video_understanding' && !candidates(item.work_type).length" class="vision-empty">
+            <!-- 留空是一种正式选择，不是漏配：选「留空」= 这一步不运行，既不会
+                 去调模型，也不会被记成失败。 -->
+            <div v-if="canLeaveEmpty(item)" class="leave-empty">
+              <span class="ui-seg">
+                <button
+                  :class="{ on: !isEmpty(item.work_type) }"
+                  @click="useModel(item.work_type)"
+                >指定模型</button>
+                <button
+                  :class="{ on: isEmpty(item.work_type) }"
+                  @click="leaveEmpty(item.work_type)"
+                >留空（不运行）</button>
+              </span>
+              <span class="leave-empty-note">
+                {{ isEmpty(item.work_type) ? emptyReason(item) : '选好模型后保存即生效。' }}
+              </span>
+            </div>
+            <template v-if="!isEmpty(item.work_type) || !canLeaveEmpty(item)">
+              <label>主模型</label>
+              <el-select
+                v-model="draft[item.work_type].primary_model_id"
+                clearable
+                :placeholder="emptyHint(item)"
+                style="width: 100%"
+              >
+                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id" />
+              </el-select>
+              <label>备用模型（可选）</label>
+              <el-select
+                v-model="draft[item.work_type].fallback_model_id"
+                clearable
+                placeholder="不用备用模型"
+                style="width: 100%"
+              >
+                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id" />
+              </el-select>
+              <p v-if="item.work_type === 'video_understanding'" class="hint">主模型失败时自动尝试备用模型；两个都必须具备视觉能力。</p>
+              <p v-else class="hint">主模型失败时自动尝试备用模型，失败原因会保留。</p>
+            </template>
+            <p
+              v-if="item.work_type === 'video_understanding' && !isEmpty(item.work_type) && !candidates(item.work_type).length"
+              class="vision-empty"
+            >
               暂无通过视频检测的模型。请先在「已导入模型」中接入模型并点「检测」；检测会用一段带文字的三色序列视频验证它是否真的按时间读视频。
             </p>
             <div v-if="item.legacy_pending_validation" class="legacy-assignment">
@@ -712,14 +742,83 @@ const draft = reactive<Record<string, { primary_model_id: number | null; fallbac
   video_understanding: { primary_model_id: null, fallback_model_id: null },
 })
 
+// 「留空」是用户在表单上做的显式选择。数据库里留空只表现为「没有主模型」，
+// 和「还没配」长得一样；所以这个选择必须在前端单独记一份，否则用户点了「留空」，
+// 重载后表单又会跳回「指定模型」。
+const emptyChoice = reactive<Record<string, boolean>>({})
+
+// 每个槽位都必须有中文名：后端 WORK_TYPES 里还有一个可选的「初筛」，漏写它
+// 会让工作分配页第四张卡的主标题直接显示英文 work_type。
 const workNames: Record<string, string> = {
   text_analysis: '文字分析',
   cover_classify: '封面判类',
   video_understanding: '视频理解',
+  prefilter: '初筛（省钱漏斗）',
 }
 
 function workTitle(type: string) {
   return workNames[type] || type
+}
+
+/** 这个槽位**允不允许**留空（留空 = 用户选择这一步不运行）。与执行方无关。 */
+function canLeaveEmpty(item: AssignmentOut) {
+  return Boolean(item.can_leave_empty)
+}
+
+/** 留空之后有没有后果：有后果时说明文字要讲清「哪些步骤会因此不跑」。 */
+function emptyHasConsequence(item: AssignmentOut) {
+  return canLeaveEmpty(item) && Boolean(item.empty_skips_steps)
+}
+
+/** 表单上当前是否处于「留空」——看用户的选择，而不是看草稿里恰好没有模型。 */
+function isEmpty(workType: string) {
+  return Boolean(emptyChoice[workType])
+}
+
+/** 「指定模型 / 留空」切到「留空」：清空两个槽位，保存后这一步就不运行。 */
+function leaveEmpty(workType: string) {
+  emptyChoice[workType] = true
+  draft[workType].primary_model_id = null
+  draft[workType].fallback_model_id = null
+}
+
+/** 切回「指定模型」：只把选择器放出来，不擅自替用户填一个模型。 */
+function useModel(workType: string) {
+  emptyChoice[workType] = false
+}
+
+function emptyHint(item: AssignmentOut) {
+  return item.optional ? '留空 = 这一步不运行' : '选择主模型'
+}
+
+/** 留空意味着什么：说清「谁会因此不跑」「去哪里改回来」，不留一句空话。 */
+function emptyReason(item: AssignmentOut) {
+  if (item.work_type === 'prefilter') {
+    return '初筛只是省钱手段：留空就跳过，直接让主模型读全文，不会报错。'
+  }
+  if (item.work_type === 'video_understanding') {
+    // 有后果 = 执行方是「平台自己跑」。这时留空依然合法，但用户必须知道
+    // 理解步骤会变成「已跳过」，而不是以为平台偷偷帮他跑了。
+    if (emptyHasConsequence(item)) {
+      return '留空后平台不做视频理解：相关步骤会显示「已跳过」，不会报错，但也不会有理解结果。想让平台来跑，就指定一个通过视频检测的模型；想交给外部 Agent，去「系统设置 → 视频理解」把执行方切成「外派」。'
+    }
+    return '当前执行方不是「平台自己跑」，平台不会调用这里配置的模型，所以留空完全没影响。'
+  }
+  return ''
+}
+
+/** 卡片右上角的徽标：留空是「已留空」，不是红色「未配置」。 */
+function assignmentBadge(item: AssignmentOut) {
+  if (item.configured) {
+    if (item.auto_configured) return { tone: 'acc', text: '已自动配置' }
+    if (!item.primary_configured) return { tone: 'warn', text: '仅备用模型' }
+    return { tone: 'ok', text: '已手动配置' }
+  }
+  if (!canLeaveEmpty(item)) return { tone: 'warn', text: '未配置' }
+  // 留空是用户的选择，但「这一步会跳过去」比「已留空」更要紧，所以用警告色区分。
+  return emptyHasConsequence(item)
+    ? { tone: 'warn', text: '已留空（会跳过）' }
+    : { tone: '', text: '已留空（不运行）' }
 }
 
 function missingWorkText(state: any) {
@@ -735,6 +834,9 @@ function setupHint(state: any) {
   if (state.stage === 'assignment_incomplete') return `还没有分配：${missingWorkText(state)}。补齐后才能运行这些工作。`
   if (state.stage === 'assignment_invalid') return `以下工作的已分配模型当前不可用：${missingWorkText(state)}。请修复或改用已通过检测的模型。`
   if (state.stage === 'verify_recommended') return `旧版配置可继续运行，但以下工作尚未实测：${(state.unverified_work_types || []).map(workTitle).join('、')}。建议检测一次能力。`
+  if (state.stage === 'ready_with_skips') {
+    return `${(state.skipped_work_types || []).map(workTitle).join('、')}已留空，相关步骤会被跳过（不会报错，但也不会有结果）。需要结果就回「工作分配」指定模型。`
+  }
   return '供应商、模型和工作分配都已就绪。'
 }
 
@@ -761,6 +863,7 @@ function runSetupAction(action: string) {
 function workHint(type: string) {
   if (type === 'text_analysis') return '读文字，不需要看画面。分析速览（摘要 + 标签）与爆款拆解都走这里；拆解吃的是转录和视频理解的结论，所以值得分配一个更强的模型'
   if (type === 'cover_classify') return '读文字，也能看封面图，输出分类结果'
+  if (type === 'prefilter') return '便宜的模型先读一遍转录，判断这条值不值得往下走；不值得就不花主模型的钱'
   return '真正看视频画面，结合转录输出结构化理解'
 }
 
@@ -880,6 +983,9 @@ async function loadAll(options: { syncDrafts?: boolean } = {}) {
           primary_model_id: item.primary_model_id,
           fallback_model_id: item.fallback_model_id,
         }
+        // 关键：一个「本来就该有模型」的槽位空着，是漏配；一个「允许留空」的槽位
+        // 空着，才是用户的选择。数据库里两者长得一样，只能按后端给的 optional 判。
+        emptyChoice[item.work_type] = !item.primary_model_id && Boolean(item.optional)
       }
     }
   } finally {
@@ -1175,14 +1281,12 @@ async function loginXingsuan() {
 }
 
 // 三个核心槽位里还有空的（或缺主模型）才值得发一次自动分配请求。
-const missingAssignment = computed(() => {
-  const filled = new Set(
-    (assignments.value || [])
-      .filter((row: any) => row.primary_model_id)
-      .map((row: any) => row.work_type),
-  )
-  return ['text_analysis', 'cover_classify', 'video_understanding'].some((work) => !filled.has(work))
-})
+// 只有「必须配、且确实空着」的槽位才值得发一次自动分配请求。留空即不运行的槽位
+// （执行方为外派/关闭时的视频理解、初筛）不算空槽——替用户补一个模型等于替他做了
+// 一个他明确没做的选择，还会在每次打开页面时记一条审计。
+const missingAssignment = computed(() =>
+  (assignments.value || []).some((row: any) => !row.primary_model_id && !row.optional),
+)
 
 /** 探测跑完（或用户中途回来）时补齐空槽位；后端可重放，所以轮询和收尾都调它。 */
 async function assignDiagnose() {
@@ -1476,6 +1580,7 @@ async function saveAssignment(workType: string) {
   await apiCall('update_assignment_api_model_access_assignments__work_type__put', { work_type: workType }, {
     body: draft[workType],
   })
+  ElMessage.success(isEmpty(workType) ? '已留空：这一步不会运行' : '已保存模型分配')
   await loadAll()
 }
 
@@ -1742,6 +1847,13 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 .assignment-body { display: flex; flex-direction: column; gap: 9px; }
 .assignment-body label { margin-top: 6px; font-size: var(--fs-sm); color: var(--muted); }
 .assignment-body .hint { margin: 2px 0 8px; line-height: 1.5; }
+/* 「指定模型 / 留空（不运行）」这一行：分段按钮贴着说明文字，窄屏自动换行 */
+.leave-empty { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+.leave-empty-note {
+  flex: 1 1 160px; min-width: 0;
+  font-size: var(--fs-sm); color: var(--muted); line-height: 1.5;
+}
+.leave-empty-note.warn { color: var(--warn, #b7791f); }
 .step-body { display: flex; flex-direction: column; gap: 10px; }
 .step-body label { font-size: var(--fs-sm); color: var(--muted); }
 .provider-list { display: flex; flex-direction: column; gap: 10px; min-height: 80px; }

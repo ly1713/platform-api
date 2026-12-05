@@ -52,9 +52,23 @@
     </section>
 
     <section class="ui-panel" v-loading="loading">
+      <!-- 筛选结果条：点上面的状态卡到底发生了什么，必须在这里说清楚。
+           只靠卡片边框加粗看不出来（尤其当某个状态有几百条、列表又只显示前 100 条时，
+           切换后画面几乎一样），所以把「正在看什么、有多少条」写成一行字。 -->
+      <div v-if="filter" class="pq-filter-bar">
+        <span class="pq-filter-what">
+          正在看：<b>{{ filterLabel }}</b>
+          <span class="pq-filter-sep">·</span>
+          <span class="pq-filter-count">
+            {{ jobs.length }} 条<template v-if="filterTotal > jobs.length"> / 共 {{ filterTotal }} 条（只显示最新的 {{ jobs.length }} 条）</template>
+          </span>
+        </span>
+        <button class="ui-btn sm" @click="setFilter('')">显示全部</button>
+      </div>
+
       <div v-if="!loading && !jobs.length" class="ui-empty">
-        <div class="big">{{ filter ? '该状态下没有任务' : '队列是空的' }}</div>
-        <p>{{ filter ? '换个筛选条件看看，或点上方「全部」。' : '发起采集、同步或加工后，任务会按顺序出现在这里。' }}</p>
+        <div class="big">{{ filter ? `没有「${filterLabel}」的任务` : '队列是空的' }}</div>
+        <p>{{ filter ? '换个筛选条件看看，或点「显示全部」。' : '发起采集、同步或加工后，任务会按顺序出现在这里。' }}</p>
       </div>
 
       <!-- 任务卡片：用人话说清「在加工什么、进行到哪、排了多久」 -->
@@ -208,9 +222,23 @@ const summaryCards = computed(() => [
 ])
 
 function setFilter(v: string) {
-  filter.value = v
+  // 再点一次当前卡片 = 取消筛选。以前点「排队中」再点一次毫无反应，
+  // 想回到全部只能去点「全部」那张，容易被当成「按钮坏了」。
+  filter.value = filter.value === v && v !== '' ? '' : v
   load()
 }
+
+/** 当前筛选的名字，用于结果条与空状态文案——不要只显示一个 `error` 之类的裸值。 */
+const filterLabel = computed(() => {
+  const card = summaryCards.value.find((s) => s.k === filter.value)
+  return card?.label || filter.value
+})
+
+/** 该状态在全量里的条数（列表只取前 100 条，两者可能不等）。 */
+const filterTotal = computed(() => {
+  const card = summaryCards.value.find((s) => s.k === filter.value)
+  return card?.n ?? 0
+})
 
 const TYPE_TEXT: Record<string, string> = {
   download: '下载素材', transcribe: '语音转文字', analyze: 'AI 分析', understand_video: '视频理解',
@@ -370,14 +398,52 @@ onUnmounted(() => {
   transition: transform .12s ease-out, box-shadow .12s ease-out;
 }
 .pq-stat:hover { transform: translate(-1px, -1px); }
-.pq-stat.on { box-shadow: var(--shadow-2); border-width: 2px; }
+/* 选中的那张卡必须一眼看出来。以前只把描边从 1px 变 2px、阴影加厚，
+   在满屏都是粗黑边框的 Bauhaus 主题里等于没变——用户点了以为没反应。
+   所以改成反色填充（墨底白字），这是主题里最强的对比，不依赖细线差别。 */
+.pq-stat.on {
+  background: var(--ink);
+  color: var(--surface);
+  border-width: 2px;
+  box-shadow: var(--shadow-2);
+  transform: translate(-1px, -1px);
+}
+.pq-stat.on::after {
+  content: '▾';
+  position: absolute;
+  right: 6px;
+  bottom: 2px;
+  font-size: 10px;
+  color: var(--accent);
+}
+.pq-stat { position: relative; }
 .pq-stat-n { font-size: 24px; font-weight: 750; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .pq-stat-l { font-size: var(--fs-sm); color: var(--muted); }
 .pq-stat.warn .pq-stat-n { color: var(--warn-strong, var(--warn)); }
 .pq-stat.run .pq-stat-n { color: var(--accent-2); }
 .pq-stat.bad .pq-stat-n { color: var(--danger); }
 .pq-stat.ok .pq-stat-n { color: var(--ok); }
-.pq-stat.on .pq-stat-l { color: var(--ink); }
+.pq-stat.on .pq-stat-l { color: var(--surface); }
+/* 反色后原来的语义色（红/黄/绿）在墨底上会发黑，选中态统一提亮到浅色。 */
+.pq-stat.on .pq-stat-n { color: var(--surface); }
+.pq-stat.on.warn .pq-stat-n { color: var(--warn-soft, var(--surface)); }
+.pq-stat.on.bad .pq-stat-n { color: color-mix(in oklab, var(--danger) 40%, var(--surface)); }
+.pq-stat.on.ok .pq-stat-n { color: color-mix(in oklab, var(--ok) 40%, var(--surface)); }
+.pq-stat.on.run .pq-stat-n { color: color-mix(in oklab, var(--accent-2) 35%, var(--surface)); }
+.pq-filter-bar {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 2px;
+  border-left: 3px solid var(--accent);
+  background: var(--surface-2);
+  font-size: var(--fs-sm); color: var(--ink-2);
+}
+.pq-filter-what { min-width: 0; }
+.pq-filter-what b { color: var(--ink); }
+/* 标题和条数之间必须有可见分隔：两个 inline 元素贴在一起会渲染成「失败79 条」，
+   把状态名和数字糊成一串，反而看不出到底筛了什么。 */
+.pq-filter-sep { margin: 0 7px; color: var(--line); }
+.pq-filter-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pq-filter-bar .ui-btn { margin-left: auto; }
 .pq-auto { margin-left: auto; align-self: center; display: flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--muted); }
 
 /* AI 运行时段提示条 */

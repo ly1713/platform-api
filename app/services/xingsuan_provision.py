@@ -26,9 +26,9 @@ from app.core import crypto
 from app.models import AiModel, AiProvider, ModelAssignment
 from app.modules import xingsuan_account
 from app.services.model_access_service import (
-    REQUIRED_WORK_TYPES,
     model_can_serve,
     required_capabilities,
+    required_work_types,
 )
 
 logger = logging.getLogger("platform.xingsuan")
@@ -297,7 +297,9 @@ def assign_after_probe(db: Session) -> list[str]:
     if not models:
         return []
     filled: list[str] = []
-    for work_type in REQUIRED_WORK_TYPES:
+    # 当前必配清单，而不是写死的三个槽位：视频理解在执行方为外派/关闭时属于
+    # 「留空即不运行」，自动补一个模型等于替用户做了他明确没要的选择。
+    for work_type in required_work_types():
         assignment = db.scalar(select(ModelAssignment).where(ModelAssignment.work_type == work_type))
         if assignment is not None and assignment.primary_model_id is not None:
             continue

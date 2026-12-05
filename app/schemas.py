@@ -1047,6 +1047,12 @@ class SetupStateOut(BaseModel):
     configured_work_types: list[str] = []
     missing_work_types: list[str] = []
     unverified_work_types: list[str] = []
+    # **允许**留空的槽位（静态）：前端永远给出「指定模型 / 留空」两个选项，
+    # 不因为执行方暂时是外派才把选项放出来。
+    leave_empty_work_types: list[str] = []
+    # 已经留空、且会因此真的跳过步骤的槽位（视频理解在执行方=平台自己跑时）。
+    # 不是错误，但状态条不能报「全部就绪」。
+    skipped_work_types: list[str] = []
 
 
 class AssignmentOut(BaseModel):
@@ -1059,6 +1065,12 @@ class AssignmentOut(BaseModel):
     legacy_pending_validation: bool = False
     configured: bool = False
     primary_configured: bool = False
+    # 能不能留空：与执行方无关，界面永远给出「指定模型 / 留空」两个选项。
+    can_leave_empty: bool = False
+    # 留空会不会真的跳过步骤（功能开着却没配模型）。true 时界面必须把后果说清。
+    empty_skips_steps: bool = False
+    # 留空即不运行：这个槽位空着是「用户的选择」，不是「配置缺失」。
+    optional: bool = False
     required_capabilities: list[str] = []
 
 

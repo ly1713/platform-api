@@ -46,10 +46,10 @@
         <el-option label="已完成" value="done" />
         <el-option label="失败" value="error" />
       </el-select>
-      <!-- 排序：全部倒序，默认最新（本次入库顺序） -->
+      <!-- 排序：全部倒序，默认「按发布时间」（作品发布先后，不是入库先后） -->
       <el-select v-model="filters.sort" size="small" style="width: 150px" @change="reloadFromFirstPage">
-        <el-option label="最新（默认）" value="latest" />
-        <el-option label="按发布时间" value="published_at" />
+        <el-option label="按发布时间（默认）" value="published_at" />
+        <el-option label="按入库时间" value="latest" />
         <el-option label="按同步时间" value="synced_at" />
         <el-option label="按点赞数" value="like_count" />
       </el-select>
@@ -679,7 +679,7 @@ const filters = reactive({
   transcribe_status: '',
   content_type: '',
   category: '',
-  sort: 'latest',
+  sort: 'published_at',
 })
 const accounts = ref<Array<{ id: number; platform: string; display_name: string }>>([])
 const filteredAccounts = computed(() =>

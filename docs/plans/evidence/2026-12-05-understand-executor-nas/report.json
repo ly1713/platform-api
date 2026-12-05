@@ -1,0 +1,236 @@
+{
+  "passed": true,
+  "base": "http://192.168.2.4:9100",
+  "checks": [
+    {
+      "name": "NAS 运行的是 v1.0.23",
+      "ok": true,
+      "detail": "v1.0.23"
+    },
+    {
+      "name": "数据库在同步状态（0037 已应用）",
+      "ok": true,
+      "detail": {
+        "revision": "0037",
+        "head": "0037"
+      }
+    },
+    {
+      "name": "设置页有「谁来做视频理解」分组",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "执行方有三个选项",
+      "ok": true,
+      "detail": {
+        "count": 3
+      }
+    },
+    {
+      "name": "点「关闭」保存后后端真的变成 off",
+      "ok": true,
+      "detail": {
+        "executor": "off",
+        "internal_fallback": false,
+        "claim_lease_min": 30,
+        "max_attempts": 3
+      }
+    },
+    {
+      "name": "拿到一条已下载完成的真实素材",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "第 1 次触发：步骤是 skipped 而不是 error",
+      "ok": true,
+      "detail": {
+        "attempt": 1,
+        "http": 200,
+        "response": {
+          "job_id": null,
+          "status": null,
+          "run_id": 396,
+          "tier": "advanced",
+          "ai_schedule_held": false,
+          "ai_next_open_at": null,
+          "skipped": "executor_off"
+        },
+        "step_status": "skipped",
+        "skip_reason": "executor_off",
+        "jobs_count": 0,
+        "understand_status": "skipped",
+        "error": ""
+      }
+    },
+    {
+      "name": "第 1 次触发：原因码是 executor_off（不是空的、也不是模型问题）",
+      "ok": true,
+      "detail": "executor_off"
+    },
+    {
+      "name": "第 1 次触发：没有新建 understand_video 任务",
+      "ok": true,
+      "detail": {
+        "before": 0,
+        "after": 0
+      }
+    },
+    {
+      "name": "第 1 次触发：素材层也是 skipped（不是排队中）",
+      "ok": true,
+      "detail": "skipped"
+    },
+    {
+      "name": "第 1 次触发：没有污染共享错误位",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "第 2 次触发：重复执行后任务数仍然不动（净变化为零）",
+      "ok": true,
+      "detail": {
+        "run1": 0,
+        "run2": 0
+      }
+    },
+    {
+      "name": "第 2 次触发：仍是 skipped，状态没有漂移",
+      "ok": true,
+      "detail": {
+        "attempt": 2,
+        "http": 200,
+        "response": {
+          "job_id": null,
+          "status": null,
+          "run_id": 398,
+          "tier": "advanced",
+          "ai_schedule_held": false,
+          "ai_next_open_at": null,
+          "skipped": "executor_off"
+        },
+        "step_status": "skipped",
+        "skip_reason": "executor_off",
+        "jobs_count": 0,
+        "understand_status": "skipped",
+        "error": ""
+      }
+    },
+    {
+      "name": "全库 understand_video 失败数没有新增（292 不涨）",
+      "ok": true,
+      "detail": {
+        "before": 292,
+        "after": 292
+      }
+    },
+    {
+      "name": "能在素材库里打开这条素材的详情",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "详情里出现「视频理解」这一格",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "跳过用中性色（虚线、非红色告警）",
+      "ok": true,
+      "detail": {
+        "cls": "wf-step mute",
+        "text": "视频理解\n已跳过\n视频理解已在设置里关闭",
+        "borderStyle": "dashed",
+        "color": "oklch(0.52 0.014 62)"
+      }
+    },
+    {
+      "name": "显示了「已跳过」",
+      "ok": true,
+      "detail": "视频理解\n已跳过\n视频理解已在设置里关闭"
+    },
+    {
+      "name": "用一句人话说清原因",
+      "ok": true,
+      "detail": "视频理解\n已跳过\n视频理解已在设置里关闭"
+    },
+    {
+      "name": "收尾把执行方恢复成 internal（与升级前一致）",
+      "ok": true,
+      "detail": "internal"
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "known_open_defects": [],
+  "version": {
+    "app_version": "v1.0.23",
+    "git_commit": "80409f82994791d92cbc28d31e36c1ff493cf769",
+    "build_time": "2026-12-05T02:21:39Z",
+    "version_source": "release_image",
+    "db_revision": "0037",
+    "db_head": "0037",
+    "db_in_sync": true
+  },
+  "target": {
+    "asset_id": 9266,
+    "title": "Agent，如何与企业业务接轨？ 在今年6月SAP NOW AI Tour Beijing，我和SAP大中华地区总裁原欣",
+    "understand_status_before": "skipped",
+    "understand_jobs_before": 0,
+    "understand_error_total_before": 292,
+    "runs": [
+      {
+        "attempt": 1,
+        "http": 200,
+        "response": {
+          "job_id": null,
+          "status": null,
+          "run_id": 396,
+          "tier": "advanced",
+          "ai_schedule_held": false,
+          "ai_next_open_at": null,
+          "skipped": "executor_off"
+        },
+        "step_status": "skipped",
+        "skip_reason": "executor_off",
+        "jobs_count": 0,
+        "understand_status": "skipped",
+        "error": ""
+      },
+      {
+        "attempt": 2,
+        "http": 200,
+        "response": {
+          "job_id": null,
+          "status": null,
+          "run_id": 398,
+          "tier": "advanced",
+          "ai_schedule_held": false,
+          "ai_next_open_at": null,
+          "skipped": "executor_off"
+        },
+        "step_status": "skipped",
+        "skip_reason": "executor_off",
+        "jobs_count": 0,
+        "understand_status": "skipped",
+        "error": ""
+      }
+    ],
+    "understand_error_total_after": 292,
+    "skip_ui": {
+      "cls": "wf-step mute",
+      "text": "视频理解\n已跳过\n视频理解已在设置里关闭",
+      "borderStyle": "dashed",
+      "color": "oklch(0.52 0.014 62)"
+    }
+  },
+  "executor_before": "internal",
+  "executor_after": "internal",
+  "console_errors_attributed_to_known_defect": {
+    "count": 0,
+    "reason": "UI-14 历史本地头像 /api/media/avatars/{id} 被远端代理 422（开放缺陷，非本次改动）"
+  },
+  "blocking_console_errors": []
+}

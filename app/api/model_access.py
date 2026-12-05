@@ -31,12 +31,15 @@ from app.modules import model_protocols
 from app.services import model_probe
 from app.services.legacy_llm_migration import legacy_migration_status
 from app.services.model_access_service import (
-    REQUIRED_WORK_TYPES,
     WORK_TYPES,
+    can_leave_empty,
     capabilities_of,
     model_access_setup_state,
     model_can_serve,
+    optional_work_types,
     required_capabilities,
+    required_work_types,
+    work_type_switched_on,
 )
 
 router = APIRouter(prefix="/api/model-access", tags=["model-access"])
@@ -826,9 +829,11 @@ async def xingsuan_login(
     # 能力已经有了（哪怕来自能力表），槽位就该填上；否则「登录一次就配好」不成立。
     assign_after_probe(db)
     # assign_after_probe 只填空槽位，已配好的不会出现在返回值里，所以直接查库里实况。
+    # 用当前必配清单：「留空即不运行」的槽位（比如执行方为外派时的视频理解）不该被
+    # 报成「待分配」，否则用户会以为登录失败。
     unfilled = [
         work
-        for work in REQUIRED_WORK_TYPES
+        for work in required_work_types()
         if db.scalar(
             select(ModelAssignment.primary_model_id).where(ModelAssignment.work_type == work)
         )
@@ -850,7 +855,7 @@ async def xingsuan_login(
         # 开关打开时按各模型声明的项回填，和真正排队的 spec 一致。
         probe_requested=result.probe_requested if auto_probe else {},
         # 分配刚在下面跑完，回填真实结果，而不是永远报三个「待分配」。
-        assign_pending=[work for work in REQUIRED_WORK_TYPES if work in unfilled],
+        assign_pending=unfilled,
         key_created=bool(bucket.get("_key_created")),
     )
 
@@ -1155,6 +1160,7 @@ def list_assignments(
     actor=Depends(require_admin_or_scope("read", "operate", "admin")),
 ):
     started = time.time()
+    optional = optional_work_types()
     out = []
     for work_type in WORK_TYPES:
         row = db.scalar(select(ModelAssignment).where(ModelAssignment.work_type == work_type))
@@ -1171,6 +1177,14 @@ def list_assignments(
                 "legacy_pending_validation": bool(row.legacy_pending_validation) if row else False,
                 "configured": bool(row and (row.primary_model_id or row.fallback_model_id)),
                 "primary_configured": bool(row and row.primary_model_id),
+                # 能不能留空：与执行方无关，前端永远给出「指定模型 / 留空」两个选项。
+                "can_leave_empty": can_leave_empty(work_type),
+                # 留空之后会不会真的跳过步骤（功能开着却没模型）。true 时界面要把话说清，
+                # 不能让用户以为「已留空 = 一切照常」。
+                "empty_skips_steps": can_leave_empty(work_type)
+                and work_type_switched_on(db, work_type),
+                # 留空且无后果：只用来区分红色的「未配置」和灰色的「已留空（不运行）」。
+                "optional": work_type in optional,
                 "required_capabilities": list(required_capabilities(db, work_type)),
             }
         )
@@ -1230,9 +1244,10 @@ def recommend_assignments(
 ):
     started = time.time()
     models = db.scalars(select(AiModel).where(AiModel.enabled.is_(True)).order_by(AiModel.id)).all()
-    # 只自动推荐三个核心槽位。初筛默认要的是**便宜的本地小模型**，把它自动指到
-    # 云端大模型上等于「为了省钱反而多花钱」，必须由用户自己指定。
-    for work_type in REQUIRED_WORK_TYPES:
+    # 只自动推荐当前必配的槽位。初筛默认要的是**便宜的本地小模型**，把它自动指到
+    # 云端大模型上等于「为了省钱反而多花钱」，必须由用户自己指定；视频理解在执行方
+    # 为外派/关闭时也同理——用户明确说了平台不跑，就不该给他自动填一个模型。
+    for work_type in required_work_types():
         assignment = db.scalar(select(ModelAssignment).where(ModelAssignment.work_type == work_type))
         if assignment is not None and assignment.primary_model_id is not None:
             continue

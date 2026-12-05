@@ -328,6 +328,12 @@ def _caps(value=True, *, revision=1, image=False, video=False):
 
 
 def test_assign_after_probe_fills_empty_slots(client, session):
+    """只自动补**必配**槽位；视频理解留空，由用户自己决定要不要跑。
+
+    视频理解可以留空（留空 = 这一步不运行），自动给它塞一个模型等于替用户做了他明确
+    没要的选择——而且视频理解是最贵的一步（要压片 + 调视觉模型）。所以默认不填，
+    用户想要就自己去「工作分配」指定。
+    """
     provider, rows = _provider_with_models(
         session,
         {
@@ -336,13 +342,14 @@ def test_assign_after_probe_fills_empty_slots(client, session):
         },
     )
     filled = xingsuan_provision.assign_after_probe(session)
-    assert set(filled) == {"text_analysis", "cover_classify", "video_understanding"}
+    assert set(filled) == {"text_analysis", "cover_classify"}
     session.expire_all()
     by_work = {
-        row.work_type: row.primary_model_id for row in session.scalars(select(ModelAssignment)).all()
+        row.work_type: (row.primary_model_id, row.auto_configured)
+        for row in session.scalars(select(ModelAssignment)).all()
     }
-    assert by_work["video_understanding"] == rows["video-model"].id
-    assert by_work["text_analysis"] == rows["text-only"].id
+    assert "video_understanding" not in by_work
+    assert by_work["text_analysis"] == (rows["text-only"].id, True)
 
 
 def test_assign_after_probe_never_overwrites_manual_choice(client, session):
@@ -369,8 +376,11 @@ def test_assign_endpoint_reports_progress_and_setup_state(client, session):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["probing"] is False
-    assert set(body["filled_work_types"]) == {"text_analysis", "cover_classify", "video_understanding"}
-    assert body["setup_state"]["stage"] == "ready"
+    assert set(body["filled_work_types"]) == {"text_analysis", "cover_classify"}
+    # 视频理解留空 = 用户没要这一步，所以不是「未就绪」，也不是「缺配」。
+    assert body["setup_state"]["stage"] == "ready_with_skips"
+    assert body["setup_state"]["missing_work_types"] == []
+    assert body["setup_state"]["skipped_work_types"] == ["video_understanding"]
 
 
 # ---------------------------------------------------------------- 安全
