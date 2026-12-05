@@ -597,6 +597,25 @@ class BreakdownSettingsUpdateOut(BaseModel):
     settings: BreakdownSettingsOut
 
 
+class UnderstandSettingsOut(BaseModel):
+    """视频理解的执行器配置。
+
+    与 ``BreakdownSettingsOut`` 分开，理由不是「字段不同」，而是**两个功能可以各自配置**：
+    合进一个响应会让前端拿拆解的值当理解的默认，用户改一处、另一处跟着变。
+    """
+
+    # ``internal``（平台自己跑）/ ``external``（外派给 Agent）/ ``off``（不运行）。
+    executor: str = "internal"
+    internal_fallback: bool = False
+    claim_lease_min: int = 30
+    max_attempts: int = 3
+
+
+class UnderstandSettingsUpdateOut(BaseModel):
+    ok: bool = True
+    settings: UnderstandSettingsOut
+
+
 class SyncSettingsOut(BaseModel):
     interval_min_minutes: int
     interval_max_minutes: int
@@ -810,6 +829,9 @@ class AssetWorkflowStep(BaseModel):
     job_id: int | None = None
     attempts: int = 0
     error: str = ""
+    # 稳定原因码（如 ``no_assignment`` / ``executor_off`` / ``blocked_by``），前端按码
+    # 翻译成「去配模型」这类可操作的话，而不是自己去猜 error 文案的含义。
+    skip_reason: str = ""
     started_at: str | None = None
     finished_at: str | None = None
 

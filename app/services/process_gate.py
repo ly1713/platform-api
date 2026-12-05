@@ -283,7 +283,8 @@ def enqueue_process_jobs(
             asset.understand_status = "pending"
         elif "understand_video" in result.skipped_steps:
             # 平台明确跳过时不写 pending：写了就是「显示排队中但队列里什么都没有」，
-            # 用户会一直等一个永远不会开始的加工。留空让前端按步骤状态说话。
-            asset.understand_status = ""
+            # 用户会一直等一个永远不会开始的加工。写 ``skipped`` 而不是留空：留空在
+            # 界面上读作「还没开始」，用户看不出是自己关的还是缺配置。
+            asset.understand_status = "skipped"
     db.commit()
     return created

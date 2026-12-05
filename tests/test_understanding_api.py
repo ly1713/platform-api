@@ -260,6 +260,55 @@ def test_post_process_unknown_asset(client):
     assert client.post("/api/assets/999999/process", json={"tier": "advanced"}).status_code == 404
 
 
+def test_post_process_reports_skip_without_crashing(client, _engine):
+    """没配模型时点「视频理解」：200 + 0 job + 素材状态 skipped + 原因码。
+
+    这条守的是一个真实的 500：``_understand_skip_out`` 要读 ``PipelineStep`` 才能拿到
+    落库的原因码，但它当时没把 ``PipelineStep`` 从 ``app.models`` 导入 —— 只要走到
+    「跳过」这条分支就 ``NameError``。而**跳过正是没配模型时的默认路径**，也就是
+    用户最常踩的那条。原有测试全都先 ``seed_usable_models`` 让理解真的跑起来，
+    于是谁也没经过这里。
+    """
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import ContentItem, MediaAsset, Transcript
+
+    Session = sessionmaker(bind=_engine)
+    db = Session()
+    # 不能用 _seed_asset：它会配好模型，「跳过」分支就永远走不到。
+    c = ContentItem(account_id=1, platform="douyin", external_id="aw-skip", content_type="video", title="t")
+    db.add(c)
+    db.flush()
+    a = MediaAsset(
+        content_id=c.id,
+        relative_path="douyin/a/skip",
+        video_file="v.mp4",
+        download_status="done",
+        transcribe_status="done",
+    )
+    db.add(a)
+    db.flush()
+    # 转录已存在：理解才是「ready」从而走到闸门。没有转录时它停在 waiting_prerequisite，
+    # 根本到不了跳过分支，这条测试就白写了。
+    db.add(Transcript(asset_id=a.id, full_text="已有的转录", language="zh", model="base"))
+    db.commit()
+    asset_id = a.id
+    db.close()
+
+    r = client.post(f"/api/assets/{asset_id}/process", json={"tier": "advanced"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    # 跳过要如实说出来，并且**不能**报成失败。
+    assert body["job_id"] is None
+    assert body["skipped"], body
+    assert "error" not in body
+
+    db = Session()
+    assert _jobs(db, "understand_video") == []
+    assert db.get(MediaAsset, asset_id).understand_status == "skipped"
+    db.close()
+
+
 def test_post_process_force_category_validated(client, _engine):
     from sqlalchemy.orm import sessionmaker
 

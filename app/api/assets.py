@@ -32,6 +32,7 @@ from app.models import (
     ContentItem,
     ContentMetricSnapshot,
     MediaAsset,
+    PipelineStep,
     Transcript,
     VideoUnderstanding,
     ViralBreakdown,
@@ -53,7 +54,7 @@ def _ai_schedule_hold(db: Session) -> dict:
 
 
 def _understand_skip_out(db: Session, asset: MediaAsset, result) -> dict | None:
-    """把「平台跳过了理解」如实回给前端，并把素材状态改回未开始。
+    """把「平台跳过了理解」如实回给前端，并把素材状态标成 ``skipped``。
 
     写 ``understand_status="pending"`` 的前提是**真的排进队列**了。跳过的情形下写
     pending，界面就会显示「排队中」直到用户永远等下去——NAS 上实测过 277 条这种。
@@ -68,9 +69,10 @@ def _understand_skip_out(db: Session, asset: MediaAsset, result) -> dict | None:
         .limit(1)
     )
     reason = (row.skip_reason if row is not None else "") or "skipped"
-    # 素材层状态与步骤层保持一致：之前已在 pending 的（例如门控写过）要撤掉。
-    if asset.understand_status == "pending":
-        asset.understand_status = ""
+    # 素材层与步骤层说同一件事。写 pending 会让界面显示「排队中」直到用户永远等下去
+    # （NAS 上实测过 277 条这种）；写 ``skipped`` 而不是留空，是因为留空在界面上读作
+    # 「还没开始」——用户看不出是自己关的、还是缺配置。
+    asset.understand_status = "skipped"
     return {"skipped": reason, "hint": setup_hint(db, Decision(SKIP, reason))}
 
 
