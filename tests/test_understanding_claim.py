@@ -227,6 +227,7 @@ def test_reconcile_releases_then_errors_when_exhausted(session):
 
 def test_reconcile_falls_back_only_when_user_enabled_it(session):
     """兜底要显式打开：它是再压一次片（实测 313 秒），默认兜底等于悄悄烧算力。"""
+    from app.models import JobQueue
     from app.services.understanding_claim import claim_understanding, reconcile_claims
 
     _set(session, "understand_max_attempts", "1")
@@ -236,4 +237,7 @@ def test_reconcile_falls_back_only_when_user_enabled_it(session):
     out = reconcile_claims(session, now=claim.lease_until + timedelta(minutes=1))
     assert out["fallback"] == 1
     session.refresh(step)
-    assert step.status == "ready"
+    # 兜底必须真的落成 job：只把状态改成 ready 而不入队，会一直停在「等下一次
+    # settle」，而那一刻可能永远不来（没有新的入队请求）。
+    assert step.status == "queued"
+    assert session.query(JobQueue).filter_by(job_type="understand_video").count() == 1

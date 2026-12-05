@@ -15,6 +15,7 @@ import logging
 import random
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import events, queue
@@ -626,7 +627,14 @@ async def handle_refresh_metrics(db: Session, payload: dict) -> None:
 
 
 async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
-    """高级档视频理解：判类 → 类型专属提示词 → 调 vision → 写 VideoUnderstanding。"""
+    """高级档视频理解：判类 → 类型专属提示词 → 调 vision → 写 VideoUnderstanding。
+
+    外派模式下这个 job 本来不该存在（``understand_dispatch.decide`` 返回 external 时
+    ``workflow_engine`` 只把步骤标成 external、不入队）。但手动 ``force`` 重跑、兜底
+    路径、或改造前遗留的历史 job 仍可能落到这里，所以按开关二次分流：不跑模型，只把
+    步骤重新标成待外部处理。少了这道闸，用户以为交给了外部 agent，平台却偷偷花了一次
+    大模型钱，而两边都不知道对方做了什么。
+    """
     from app.services.understand_service import (
         UnderstandInputError,
         VideoTooLarge,
@@ -638,6 +646,15 @@ async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
         return
+
+    if not payload.get("fallback") and not _is_fallback_job(db, asset_id):
+        from app.core.understand_settings import EXECUTOR_EXTERNAL, get_understand_settings
+
+        if get_understand_settings(db)["executor"] == EXECUTOR_EXTERNAL:
+            _park_understand_external(db, asset_id)
+            db.commit()
+            return
+
     try:
         await run_understand(
             db,
@@ -656,6 +673,52 @@ async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
     except ModelConfigError as exc:
         # 配置可修复但不是瞬时故障；自动重试只会制造三倍失败与告警。
         raise queue.NonRetryableJobError(str(exc)) from exc
+
+
+def _is_fallback_job(db: Session, asset_id: int) -> bool:
+    """这个 job 是不是「外部没交作业 → 用户开了兜底 → 改由平台跑」的那一次。
+
+    判据是步骤上的 ``FALLBACK_ERROR_PREFIX`` 标记（由 ``mark_step_internal`` 写入），
+    而不是 payload：兜底 job 是回收流程正常入队的，入队点没有 payload 可加。
+    """
+    from app.models import PipelineRun, PipelineStep
+    from app.services.workflow_engine import FALLBACK_ERROR_PREFIX
+
+    step = db.scalar(
+        select(PipelineStep)
+        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
+        .where(PipelineRun.asset_id == asset_id, PipelineStep.step == "understand_video")
+    )
+    return bool(step is not None and (step.error or "").startswith(FALLBACK_ERROR_PREFIX))
+
+
+def _park_understand_external(db: Session, asset_id: int) -> None:
+    """把一条理解步骤退回「等外部 agent」，并保证队列里没有残留 job。
+
+    只改步骤状态不够：contract 里的 run 可能是靠这个 job 推进的，job 完成后
+    ``complete_job`` 会再去写一次步骤状态，把它从 external 覆盖成 done。所以这里先把
+    关联的 job 摘掉（``job_id=None``），让 job 收尾时找不到它。
+    """
+    from app.domain.workflow import StepState
+    from app.models import PipelineRun, PipelineStep
+
+    step = db.scalar(
+        select(PipelineStep)
+        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
+        .where(PipelineRun.asset_id == asset_id, PipelineStep.step == "understand_video")
+    )
+    if step is None:
+        return
+    step.status = StepState.EXTERNAL.value
+    step.job_id = None
+    step.error = ""
+    step.skip_reason = ""
+    step.finished_at = None
+    asset = db.get(MediaAsset, asset_id)
+    if asset is not None:
+        # 产物状态回到「未产出」：置成 pending 会让前端显示「正在理解」，
+        # 而实际在等人来接。
+        asset.understand_status = ""
 
 
 async def handle_breakdown(db: Session, payload: dict, job=None) -> None:

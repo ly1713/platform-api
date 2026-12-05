@@ -215,6 +215,18 @@ async def _janitor() -> None:
                     "拆解租约回收 released=%s exhausted=%s fallback=%s",
                     claims["released"], claims["exhausted"], claims["fallback"],
                 )
+            # 视频理解同理：外派后失联的素材也必须有人回收，否则「等外部 Agent」
+            # 会变成一条永久状态，用户既看不出问题也没有下一步按钮。
+            from app.services.understanding_claim import (
+                reconcile_claims as reconcile_understand,
+            )
+
+            uclaims = reconcile_understand(db)
+            if any(uclaims.values()):
+                logger.info(
+                    "理解租约回收 released=%s exhausted=%s fallback=%s",
+                    uclaims["released"], uclaims["exhausted"], uclaims["fallback"],
+                )
             from app.services.foundation import purge_old_task_logs
 
             # 无任务时也要留下存活证据：诊断页用最后心跳判断“worker 在但空闲”

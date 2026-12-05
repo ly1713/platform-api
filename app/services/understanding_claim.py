@@ -149,17 +149,21 @@ def report_understanding(
     *,
     agent_name: str = "",
     now: datetime | None = None,
+    rejected: list[str] | None = None,
 ) -> VideoUnderstanding:
     """外部回传理解结果：校验租约 → 归一化 → 落库 → 放行下游。
 
     ``produced_by`` 记「谁产出的」，``contract_version`` 记「按哪版契约产出的」。
     同一条素材可能先后走过内部/外部两条路径，不记就解释不了「这次的结论为什么和上次
     不一样」。``produced_by`` 为空表示「本次改造之前的报告，由平台内部产出」。
+
+    ``rejected`` 由调用方提供时，逐条收集被丢弃的条目：外部只有这一份反馈可以自纠，
+    只回一句「格式不对」等于让它盲改。
     """
     claim = verify_lease(db, asset_id, lease_token, now=now)
     # 归一化在契约层：内部链路与外部回传必须走同一套校验，否则同一份非法输入会出现
     # 「内部被拒、外部入库」这种无从解释的分歧。
-    normalized = normalize_result(payload)
+    normalized = normalize_result(payload, rejected=rejected)
 
     row = db.scalar(select(VideoUnderstanding).where(VideoUnderstanding.asset_id == asset_id))
     if row is None:
@@ -174,7 +178,7 @@ def report_understanding(
     row.contract_version = UNDERSTAND_CONTRACT_VERSION
     row.model = (agent_name or claim.agent_name or "external")[:200]
 
-    # 步骤推进：让 workfflow 的 §"阻塞在等理解"的下游（拆解）继续。
+    # 步骤推进：让阻塞在「等理解」上的下游（拆解）继续。
     step = _external_step(db, asset_id)
     if step is not None:
         step.status = StepState.DONE.value
@@ -261,8 +265,15 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
         reason = f"外部 agent「{agent}」认领 {attempts} 次均未回传视频理解"
         if settings.get("internal_fallback"):
             from app.services.understand_dispatch import mark_step_internal
+            from app.services.workflow_engine import _queue_ready_steps
 
             mark_step_internal(db, step, reason=reason)
+            # 只改状态不落 job 的话，步骤会停在 ready 直到下一次有人跑 _settle——而
+            # 那一刻可能永远不会来（没有新的入队请求）。兜底的意义是「接得住」，所以
+            # 这里直接把 job 建出来交给正常队列。
+            run = db.get(PipelineRun, step.run_id)
+            if run is not None:
+                _queue_ready_steps(db, run)
             out["fallback"] += 1
             db.commit()
             continue

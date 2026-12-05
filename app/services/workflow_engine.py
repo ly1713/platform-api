@@ -48,6 +48,13 @@ from app.models import (
 logger = logging.getLogger("platform.workflow")
 
 PROCESS_PRIORITY = 120
+
+# 「这一步改由平台跑」的标记，写在 ``pipeline_step.error`` 前缀上。
+# 用它而不是新增一个状态值：这是一个**临时豁免**（下一次 settle 后 error 会被正常
+# 覆盖掉），而状态值是永久枚举，为一个瞬态加一个状态会让状态机多出一个谁都不认识
+# 的格子。常量同时被 ``understand_dispatch.mark_step_internal`` 与
+# ``understanding_claim.reconcile_claims`` 使用。
+FALLBACK_ERROR_PREFIX = "fallback:"
 _ACTIVE_RUN_STATES = (RunState.WAITING.value, RunState.QUEUED.value, RunState.RUNNING.value)
 _ACTIVE_STEP_STATES = (
     StepState.WAITING_PREREQUISITE.value,
@@ -281,8 +288,16 @@ def _mark_skipped(row: PipelineStep, reason: str) -> None:
 
 
 def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:
-    """``understand_video`` 入队前的唯一判定点。返回 True 表示这行走完了（跳过/外派）。"""
+    """``understand_video`` 入队前的唯一判定点。返回 True 表示这行走完了（跳过/外派）。
+
+    兜底豁免：``row.error`` 以 ``FALLBACK_ERROR_PREFIX`` 开头表示「外部没交作业，用户
+    打开了兜底，这一步要改由平台跑」。没有这个豁免，兜底会把步骤判回 external——刚把
+    它从「等外部」救回来的动作立刻又被推回去，兜底等于不存在。
+    """
     from app.services.understand_dispatch import EXTERNAL, SKIP, decide
+
+    if (row.error or "").startswith(FALLBACK_ERROR_PREFIX):
+        return False
 
     decision = decide(db, run.asset_id)
     if decision.kind == SKIP:

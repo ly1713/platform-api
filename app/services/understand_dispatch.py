@@ -163,12 +163,17 @@ def mark_step_internal(db: Session, step, *, reason: str = "") -> None:
     只有用户在设置里显式打开 ``internal_fallback`` 才会走到这里。它必须是**显式**的：
     视频理解的兜底要再压一次片（实测 18 分钟压到 15MB 需 313 秒），默认兜底等于在外
     部没接上时悄悄烧算力。
+
+    ``error`` 带上 ``FALLBACK_ERROR_PREFIX``：否则紧接着调用的 ``_queue_ready_steps``
+    会再跑一次判定，此刻设置仍是 external，于是把它原路推回 external——兜底白做。
+    这个标记也让 ``handle_understand_video`` 认出「要平台跑」，不会二次分流。
     """
     from app.domain.workflow import StepState
+    from app.services.workflow_engine import FALLBACK_ERROR_PREFIX
 
     step.status = StepState.READY.value
     step.skip_reason = ""
-    step.error = reason[:512]
+    step.error = f"{FALLBACK_ERROR_PREFIX}{reason}"[:512]
     step.finished_at = None
 
 
