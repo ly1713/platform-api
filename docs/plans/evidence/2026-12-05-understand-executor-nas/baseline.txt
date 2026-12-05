@@ -1,0 +1,16 @@
+job_error|封面判类没有配置可用模型|158
+job_error|未配置大模型 Base URL（在系统设置里填）|119
+job_error|视频理解调用失败，且没有可用备用模型|15
+jobs_total|292
+assets|pending|9253
+assets|error|13
+vu|13
+step|waiting_prerequisite|207
+step|error|173
+assignments|video_understanding|1
+assignments|text_analysis|1
+assignments|cover_classify|1
+ERROR:  relation "app_meta" does not exist
+LINE 9: select 'version|'||app_version from app_meta order by 1 desc...
+                                            ^
+{"app_version":"v1.0.22","git_commit":"be94599d9f92a95eef0a30d65787f511f12ae353","build_time":"2026-12-04T09:02:44Z","version_source":"release_image","db_revision":"0036","db_head":"0036","db_in_sync":true}
