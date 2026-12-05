@@ -23,7 +23,7 @@ from app.core import security
 from app.core.archive_avatar import ArchiveAvatarInvalid, resolve_archive_avatar
 from app.core.queue import enqueue
 from app.core import storage
-from app.core.egress import is_public_image_url
+from app.core.egress import EgressContentTypeBlocked, is_public_image_url
 from app.db import get_db
 from app import schemas
 from app.models import (
@@ -582,7 +582,10 @@ def _read_cached_cover(asset_id: int) -> tuple[str, bytes] | None:
         body = (_cover_cache_dir() / data["file"]).read_bytes()
         # Validate pre-existing cache entries too; older builds only trusted
         # the remote Content-Type and may have cached HTML/SVG bytes.
-        from app.core.egress import EgressContentTypeBlocked, validate_image_bytes
+        # ``EgressContentTypeBlocked`` 必须在**模块级**导入：写在 try 里，下面那个
+        # ``except`` 子句求值时它还是个未绑定的局部名，于是每次走到这里都
+        # ``UnboundLocalError`` → 有封面缓存的素材全部 500。
+        from app.core.egress import validate_image_bytes
 
         return validate_image_bytes(
             body, str(data.get("type") or ""), allow_missing_type=True

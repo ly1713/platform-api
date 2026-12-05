@@ -220,3 +220,108 @@ def test_cover_proxy_rejects_private_url_without_connecting(client, session, tmp
     response = client.get(f"/api/assets/{asset.id}/cover")
     assert response.status_code == 422
     assert "不允许访问" in response.json()["detail"]
+
+
+def test_cover_proxy_serves_valid_cached_bytes(client, session, tmp_path, monkeypatch):
+    """有封面缓存的素材必须能出图，而不是 500。
+
+    这条守的是一个真实的 ``UnboundLocalError``：``_read_cached_cover`` 把
+    ``EgressContentTypeBlocked`` 的 import 写在 ``try`` 里面，下面那个 ``except``
+    子句求值时它还是未绑定的局部名 → **凡是有封面缓存的素材一律 500**。
+    只测「远端私网被拒」永远碰不到这段：那条路径根本走不到缓存读取。
+    """
+    from app.models import ContentItem, MediaAsset
+    import app.api.assets as assets_mod
+
+    cache_dir = tmp_path / "cover-cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(assets_mod, "_cover_cache_dir", lambda: cache_dir)
+
+    content = ContentItem(account_id=1, platform="douyin", external_id="cached-cover")
+    session.add(content)
+    session.flush()
+    asset = MediaAsset(content_id=content.id)
+    session.add(asset)
+    session.commit()
+
+    # 1×1 PNG：签名可识别、声明类型合法，是缓存里正常会有的东西。
+    png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+        b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    (cache_dir / f"{asset.id}.bin").write_bytes(png)
+    (cache_dir / f"{asset.id}.json").write_text(
+        '{"file": "%d.bin", "type": "image/png"}' % asset.id, "utf-8"
+    )
+
+    response = client.get(f"/api/assets/{asset.id}/cover")
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("image/")
+    assert response.content == png
+
+
+def test_cover_proxy_ignores_poisoned_cache(client, session, tmp_path, monkeypatch):
+    """历史缓存里伪装成图片的 HTML 必须被丢弃（回退去远端取，而不是回传脚本）。"""
+    from app.models import ContentItem, MediaAsset
+    import app.api.assets as assets_mod
+
+    cache_dir = tmp_path / "cover-cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(assets_mod, "_cover_cache_dir", lambda: cache_dir)
+
+    content = ContentItem(
+        account_id=1, platform="douyin", external_id="poisoned-cover",
+        cover_url="http://127.0.0.1/private.jpg",
+    )
+    session.add(content)
+    session.flush()
+    asset = MediaAsset(content_id=content.id)
+    session.add(asset)
+    session.commit()
+
+    (cache_dir / f"{asset.id}.bin").write_bytes(b"<svg><script>alert(1)</script></svg>")
+    (cache_dir / f"{asset.id}.json").write_text(
+        '{"file": "%d.bin", "type": "image/svg+xml"}' % asset.id, "utf-8"
+    )
+
+    response = client.get(f"/api/assets/{asset.id}/cover")
+    # 缓存被丢弃 → 回落到远端取图；这里远端是私网，所以是 422 而不是 500，
+    # 也不是把那段脚本原样吐出去。
+    assert response.status_code == 422, response.text
+    assert b"script" not in response.content
+
+
+def test_cover_proxy_survives_truncated_cache(client, session, tmp_path, monkeypatch):
+    """缓存只有元数据、文件被清掉时：回落到远端，不能 500。
+
+    这才是 ``UnboundLocalError`` 的触发条件——``except`` 子句只有在 ``try`` 里
+    **真的抛了异常**时才会求值。上面那条「正常缓存」用例走的是正常返回分支，
+    ``except`` 元组整段不执行，所以它抓不到这个 bug。
+    """
+    from app.models import ContentItem, MediaAsset
+    import app.api.assets as assets_mod
+
+    cache_dir = tmp_path / "cover-cache"
+    cache_dir.mkdir()
+    monkeypatch.setattr(assets_mod, "_cover_cache_dir", lambda: cache_dir)
+
+    content = ContentItem(
+        account_id=1, platform="douyin", external_id="truncated-cover",
+        cover_url="http://127.0.0.1/private.jpg",
+    )
+    session.add(content)
+    session.flush()
+    asset = MediaAsset(content_id=content.id)
+    session.add(asset)
+    session.commit()
+
+    # 元数据在、data 文件不在 → read_bytes() 抛 FileNotFoundError（OSError）。
+    (cache_dir / f"{asset.id}.json").write_text(
+        '{"file": "%d.bin", "type": "image/jpeg"}' % asset.id, "utf-8"
+    )
+
+    response = client.get(f"/api/assets/{asset.id}/cover")
+    # 坏缓存被吞、回落远端；远端是私网 → 422。关键是有**确定的业务码**，
+    # 而不是 UnboundLocalError 冒出的 500。
+    assert response.status_code == 422, response.text
