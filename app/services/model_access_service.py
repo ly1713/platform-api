@@ -583,10 +583,18 @@ def model_access_setup_state(db: Session) -> dict:
         ):
             unverified_work.append(work)
 
-    # 每个槽位都是用户**主动**留空（点过「留空」，不是「还没配」）：这是一份完整的
-    # 配置选择，不是空配置。判据必须是 ``left_empty`` 标记而不是「分配为空」——
-    # 后者会把刚装好、什么都没做的新用户也算成「全留空」，于是跳过引导。
-    everything_left_empty = all(is_left_empty(db, work) for work in WORK_TYPES) and not assigned_work
+    # 用户把所有槽位都留空了：这是一份完整的配置选择，不是空配置。
+    #
+    # 判据是「一个槽位都没配模型」＋「至少点过一个留空」，**不是**「四个槽位都有
+    # 留空行」。后者在真实库上不成立：只在界面上点过三个槽位的人，第四个
+    # （``prefilter``）根本没有 ``model_assignment`` 行，``is_left_empty`` 自然是
+    # False，于是「全留空」永远判不成立、页面继续催他去「分配工作模型」——正是他
+    # 明确拒绝的那件事。2026-12-06 在 NAS 上实测算出来的 stage 是 ``no_assignment``。
+    #
+    # 仍要求「至少有一个留空标记」，否则刚装好、什么都没做的新用户（零行）会被算成
+    # 「全留空」而跳过引导。
+    any_left_empty = any(is_left_empty(db, work) for work in WORK_TYPES)
+    everything_left_empty = any_left_empty and not assigned_work
 
     if everything_left_empty:
         # 纯做同步/素材库的用户不该看到红色告警：他明确说了不要任何加工模型。

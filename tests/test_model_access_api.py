@@ -760,6 +760,37 @@ def test_leaving_every_slot_empty_is_a_complete_choice(client, session):
     }
 
 
+def test_all_left_empty_works_when_some_slots_have_no_row_at_all(client, session):
+    """只点过三个槽位留空（第四个在库里根本没行）也必须算「全留空」。
+
+    真实库就是这样：界面上用户只对「文字分析 / 封面判类 / 视频理解」点过留空，
+    ``prefilter`` 从来没碰过，于是 ``model_assignment`` 里压根没有那一行。
+    按「四个槽位都要有留空记录」判定的话，这个最常见的真实情况永远判不成立，
+    页面继续催他「分配工作模型」——正是他明确拒绝的事。2026-12-06 NAS 实测踩到。
+    """
+    for work_type in ("text_analysis", "cover_classify", "video_understanding"):
+        assert client.put(
+            f"/api/model-access/assignments/{work_type}",
+            json={"primary_model_id": None, "fallback_model_id": None},
+        ).status_code == 200
+    # prefilter 一次都没碰过，库里没有它的 model_assignment 行。
+    assert session.scalar(
+        select(ModelAssignment).where(ModelAssignment.work_type == "prefilter")
+    ) is None
+
+    state = client.get("/api/model-access/assignments").json()["setup_state"]
+    assert state["stage"] == "ready_with_skips", state
+    assert state["title"] == "已配置，所有加工步骤都留空"
+
+
+def test_fresh_install_with_no_rows_is_not_mistaken_for_all_left_empty(client, session):
+    """反向守卫：刚装好、一行都没有，不能被当成「全留空」而跳过引导。"""
+    assert session.query(ModelAssignment).count() == 0
+    state = client.get("/api/model-access/assignments").json()["setup_state"]
+    assert state["stage"] == "no_provider"
+    assert state["title"] != "已配置，所有加工步骤都留空"
+
+
 def test_left_empty_choice_survives_reload_and_auto_assign(client, session):
     """「留空」要被记住，且自动配置不许把它填回去。
 
