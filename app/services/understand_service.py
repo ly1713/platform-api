@@ -190,12 +190,18 @@ async def _classify_category(
         reason = result.get("reason") or ""
         return cat, conf, reason
     except Exception as exc:
-        # A missing/disabled/incapable model is not a transient classification
-        # miss: retrying the rest of the pipeline with the generic template
-        # would hide the configuration defect and report a successful run.
-        from app.services.model_access_service import ModelConfigError
+        # 配置缺失分两种，语义相反，不能一刀切抛错：
+        # - 用户**主动留空**判类（没配模型就是他的选择）→ 降级成通用模板，
+        #   视频理解照常跑。把整条理解判成失败，等于用「没配一个可选模型」
+        #   惩罚一个他明确要做的功能。
+        # - 配了但那个模型停用/能力不够 → 是真坏了，必须抛出来，不能用一个
+        #   绿色的「跑完了」把它盖住。
+        from app.services.model_access_service import ModelConfigError, is_left_empty
 
         if isinstance(exc, ModelConfigError):
+            if is_left_empty(db, "cover_classify"):
+                logger.info("封面判类已留空，理解降级为通用模板")
+                return "other", 0.0, "封面判类已留空，使用通用模板"
             raise
         logger.warning("判类失败，回退 other: %s", exc)
         return "other", 0.0, f"判类失败，回退通用：{exc}"

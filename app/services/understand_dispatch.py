@@ -55,14 +55,10 @@ EXTERNAL = "external"
 # 改这些值是破坏性变更（历史行会解释不了），只能加新的。
 REASON_EXECUTOR_OFF = "executor_off"
 REASON_NO_ASSIGNMENT = "no_assignment"
+REASON_LEFT_EMPTY = "left_empty"
 REASON_NO_BASE_URL = "no_base_url"
 REASON_MODEL_UNUSABLE = "model_unusable"
 REASON_BLOCKED_BY = "blocked_by"
-
-# 理解这一步真正会用到的工作槽位。**不是只有 video_understanding**：
-# ``understand_service.run_understand`` 先判类（``cover_classify``），再按类型走视频
-# 理解主链。少了任何一个，这次调用都必然失败——只是死在第几步不同。
-REQUIRED_SLOTS: tuple[str, ...] = ("video_understanding", "cover_classify")
 
 
 @dataclass(frozen=True)
@@ -89,19 +85,21 @@ class _SlotState:
     slot: str
     assigned: bool
     usable: bool
+    left_empty: bool = False
 
 
 def required_slots(db: Session) -> tuple[str, ...]:
-    """本次理解真正会走的槽位——随判类开关动态收缩。
+    """本次理解**必须**有可用模型的槽位：只有 ``video_understanding``。
 
-    ``classify_enabled=False`` 时理解不做判类（类型统一记 other，走通用模板），此时
-    ``cover_classify`` 的模型配置与本次调用无关。把固定元组写死会让「关掉判类」的用户
-    仍然被拦一道，理由还是他刚刚主动关掉的东西。
+    四个槽位都允许留空，所以「必须」只能指「这一步本身用到的那个」：没有
+    ``video_understanding`` 就没有理解。
+
+    ``cover_classify`` 刻意不在里面。判类是「先猜类型、再选专属提示词」的优化，
+    猜不出来完全可以退回通用模板继续跑（``_classify_category`` 已按此降级）。
+    把它列成硬前置会让「用户主动留空判类」直接把整个视频理解跳过——用他明确不要的
+    那个可选项，惩罚他明确要的这个功能。
     """
-    settings = get_process_settings(db)
-    if settings.get("classify_enabled", True):
-        return REQUIRED_SLOTS
-    return tuple(slot for slot in REQUIRED_SLOTS if slot != "cover_classify")
+    return ("video_understanding",)
 
 
 def _slot_state(db: Session, slot: str) -> _SlotState:
@@ -110,11 +108,14 @@ def _slot_state(db: Session, slot: str) -> _SlotState:
         assignment_configured,
     )
 
+    from app.services.model_access_service import is_left_empty
+
     assigned = assignment_configured(db, slot)
     return _SlotState(
         slot=slot,
         assigned=assigned,
         usable=bool(assigned and _assignment_usable(db, slot)),
+        left_empty=is_left_empty(db, slot),
     )
 
 
@@ -135,21 +136,27 @@ def decide(db: Session, asset_id: int) -> Decision:
     if executor == EXECUTOR_EXTERNAL:
         return Decision(EXTERNAL)
 
-    # ③ 内部执行，但某个必需槽位没有可用模型：这是「还没配好」，跳过而不是报错。
-    #    逐个槽位查而不是只查主槽位，是因为视频理解必然先判类：只配了
-    #    video_understanding 的机器会在 158 条上失败得一模一样。
+    # ③ 内部执行，但硬性槽位没有可用模型：跳过而不是报错。
+    #    三种原因分开给码，因为该做的事完全不同：
+    #    - 用户主动留空：他明确说了不做，界面不该催他去配；
+    #    - 从没配过：要去「模型接入」分配；
+    #    - 配了但不可用（停用/能力不够）：要去修那一条。
     for slot in required_slots(db):
         state = _slot_state(db, slot)
         if state.usable:
             continue
-        reason = (
-            REASON_NO_ASSIGNMENT if not state.assigned else REASON_MODEL_UNUSABLE
-        )
+        if state.left_empty:
+            reason = REASON_LEFT_EMPTY
+        elif not state.assigned:
+            reason = REASON_NO_ASSIGNMENT
+        else:
+            reason = REASON_MODEL_UNUSABLE
         logger.debug(
-            "understand skipped asset=%s slot=%s assigned=%s reason=%s",
+            "understand skipped asset=%s slot=%s assigned=%s left_empty=%s reason=%s",
             asset_id,
             slot,
             state.assigned,
+            state.left_empty,
             reason,
         )
         return Decision(SKIP, reason, slot)
@@ -186,6 +193,8 @@ def setup_hint(db: Session, decision: Decision) -> str:
     from app.services.model_access_service import _WORK_TYPE_LABELS
 
     label = _WORK_TYPE_LABELS.get(decision.slot, decision.slot)
+    if decision.reason == REASON_LEFT_EMPTY:
+        return f"{label}已留空，这一步不运行（去「模型接入」分配就会跑）"
     if decision.reason == REASON_NO_ASSIGNMENT:
         return f"{label}没有分配模型，已跳过（去「模型接入」分配）"
     return f"{label}的模型当前不可用，已跳过（去「模型接入」修复）"

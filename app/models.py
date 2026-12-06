@@ -852,7 +852,7 @@ class AiModel(Base):
 
 
 class ModelAssignment(Base):
-    """三个固定工作槽位的主备模型。"""
+    """固定工作槽位的主备模型，以及「用户显式留空」这份选择本身。"""
 
     __tablename__ = "model_assignment"
 
@@ -866,6 +866,10 @@ class ModelAssignment(Base):
     )
     auto_configured: Mapped[bool] = mapped_column(Boolean, default=False)
     legacy_pending_validation: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 用户点过「留空」。没有这一列时，「主动选择不运行」与「还没顾上配」在库里
+    # 完全一样（都是 primary_model_id 为空），于是自动推荐/星算自动配置会把用户
+    # 明确不要的模型又填回去。留空**必须**能被记住，否则它就不是一个选择。
+    left_empty: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 

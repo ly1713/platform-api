@@ -193,7 +193,11 @@ def test_closed_schedule_does_not_block_downloads(client, session, monkeypatch):
     """时段关闭 AI 时，下载任务照常执行；AI 任务保持 queued。"""
     from app.core import ai_schedule
     from app.models import JobQueue, MediaAsset, ContentItem
+    from conftest import seed_usable_models
 
+    # analyze 依赖 text_analysis 槽位；没配模型时步骤会被标成 skipped 而不是入队，
+    # 那样就测不到「AI 时间窗外领不到」了。
+    seed_usable_models(session)
     client.put(
         "/api/system/ai-schedule",
         json={

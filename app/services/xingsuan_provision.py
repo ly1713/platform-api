@@ -26,9 +26,9 @@ from app.core import crypto
 from app.models import AiModel, AiProvider, ModelAssignment
 from app.modules import xingsuan_account
 from app.services.model_access_service import (
+    auto_assign_work_types,
     model_can_serve,
     required_capabilities,
-    required_work_types,
 )
 
 logger = logging.getLogger("platform.xingsuan")
@@ -297,11 +297,14 @@ def assign_after_probe(db: Session) -> list[str]:
     if not models:
         return []
     filled: list[str] = []
-    # 当前必配清单，而不是写死的三个槽位：视频理解在执行方为外派/关闭时属于
-    # 「留空即不运行」，自动补一个模型等于替用户做了他明确没要的选择。
-    for work_type in required_work_types():
+    # 只补纯文本的两个槽位。视频理解与初筛刻意不自动填：前者贵且可外派，后者要的是
+    # 便宜的本地小模型——替用户填上等于在他没开口时开始计费。
+    for work_type in auto_assign_work_types():
         assignment = db.scalar(select(ModelAssignment).where(ModelAssignment.work_type == work_type))
         if assignment is not None and assignment.primary_model_id is not None:
+            continue
+        # 用户点过「留空」就别填回去：那是一个明确的选择，不是疏漏。
+        if assignment is not None and assignment.left_empty:
             continue
         required = required_capabilities(db, work_type)
         chosen = None

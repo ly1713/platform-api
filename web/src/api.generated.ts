@@ -398,6 +398,7 @@ export interface AssignmentOut {
   "legacy_pending_validation"?: boolean
   "configured"?: boolean
   "primary_configured"?: boolean
+  "left_empty"?: boolean
   "can_leave_empty"?: boolean
   "empty_skips_steps"?: boolean
   "optional"?: boolean
@@ -1423,6 +1424,7 @@ export interface SetupStateOut {
   "unverified_work_types"?: string[]
   "leave_empty_work_types"?: string[]
   "skipped_work_types"?: string[]
+  "left_empty_work_types"?: string[]
 }
 
 /** SkillCrawlTaskUpdateBody */

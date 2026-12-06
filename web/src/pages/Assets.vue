@@ -903,14 +903,27 @@ function sStatus(v: string) { return procStatusText[v] ?? (v || '—') }
 // 空字符串是守卫，不是遗漏：``skip_reason`` 只在 skipped 时非空。
 const SKIP_REASON_TEXT: Record<string, string> = {
   executor_off: '视频理解已在设置里关闭',
+  left_empty: '模型已留空，这一步不运行',
   no_assignment: '没有分配模型',
   no_base_url: '模型供应商没填地址',
   model_unusable: '已分配的模型当前不可用',
+}
+const WORK_TYPE_LABELS: Record<string, string> = {
+  text_analysis: '文字分析', cover_classify: '封面判类',
+  video_understanding: '视频理解', prefilter: '初筛模型',
 }
 function skipReasonText(reason: string) {
   if (!reason) return ''
   if (reason.startsWith('blocked_by:')) {
     return `前置「${stepLabel(reason.slice('blocked_by:'.length))}」被跳过`
+  }
+  // 「指定槽位缺模型」的码带槽位名（``slot:text_analysis:left_empty``）：
+  // 同一句「已留空」挂在不同槽位上，用户要能一眼看出该去改哪一行。
+  if (reason.startsWith('slot:')) {
+    const [, slot, why] = reason.split(':')
+    const label = WORK_TYPE_LABELS[slot] || slot
+    const what = why === 'left_empty' ? '已留空' : '没有分配模型'
+    return `${label}${what}，这一步不运行`
   }
   return SKIP_REASON_TEXT[reason] || reason
 }

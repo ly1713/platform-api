@@ -96,23 +96,36 @@ def test_decide_skips_when_primary_slot_missing(session):
     assert decision.slot == "video_understanding"
 
 
-def test_decide_skips_when_cover_classify_slot_missing(session):
-    """只配了主槽位也要跳过：理解必然先判类，缺它一定死在第二步。
+def test_missing_cover_classify_does_not_block_understanding(session):
+    """判类槽位没配不该拦住视频理解：它只是「选专属提示词」的优化。
 
-    NAS 上 158 条失败正是这个形状（缺 cover_classify，而非缺 video_understanding）。
+    这里曾经断言「缺 cover_classify 就跳过整个理解」。那是旧语义——四个槽位里
+    有两个被当成硬前置。现在留空是用户的合法选择：判类猜不出来就走通用模板
+    （``_classify_category`` 已按此降级），不理解整个功能。
+
+    仍然**要求** ``video_understanding``：没有它就没有理解本身。
     """
+    from app.services.understand_dispatch import RUN, decide
+
+    seed_usable_models(session, work_types=("video_understanding",))
+    _content, asset = _asset(session)
+    decision = decide(session, asset.id)
+    assert decision.kind == RUN
+
+
+def test_missing_video_slot_still_skips_and_names_the_slot(session):
+    """主槽位没配仍然跳过，并指出是哪个槽位（前端据此给「去配置模型」）。"""
     from app.services.understand_dispatch import (
         REASON_NO_ASSIGNMENT,
         SKIP,
         decide,
     )
 
-    seed_usable_models(session, work_types=("video_understanding",))
     _content, asset = _asset(session)
     decision = decide(session, asset.id)
     assert decision.kind == SKIP
     assert decision.reason == REASON_NO_ASSIGNMENT
-    assert decision.slot == "cover_classify"
+    assert decision.slot == "video_understanding"
 
 
 def test_classify_disabled_drops_the_second_slot_requirement(session):

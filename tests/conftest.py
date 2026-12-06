@@ -110,12 +110,18 @@ def session(_engine):
         db.close()
 
 
-def seed_usable_models(db, work_types=("video_understanding", "cover_classify")):
+def seed_usable_models(
+    db, work_types=("video_understanding", "cover_classify", "text_analysis")
+):
     """给这些工作类型配上「现在真的能用」的主模型。
 
-    视频理解入队前会先判定槽位是否可用（见 app/services/understand_dispatch.py）：
-    未配置时步骤会被跳过而不是入队。所以任何**断言"理解真的跑起来了"**的测试都必须
-    先调这个函数——否则它测的是"跳过"路径，断言会莫名其妙地失败。
+    入队前会先判定槽位是否可用（见 ``understand_dispatch`` 与 ``workflow_engine``
+    的模型槽位闸门）：未配置时步骤会被标成 ``skipped`` 而不是入队。所以任何
+    **断言加工真的跑起来了**的测试都必须先调这个函数——否则它测的是"跳过"路径，
+    断言会莫名其妙地失败。
+
+    默认值包含 ``text_analysis``：``analyze`` 与 ``breakdown`` 都依赖它，少了它
+    这两个步骤现在会被跳过（它们是「可留空」的，留空即不运行）。
     """
     from app.core.crypto import encrypt_credential
     from app.models import AiModel, AiProvider, ModelAssignment

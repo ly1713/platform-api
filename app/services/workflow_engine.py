@@ -314,6 +314,42 @@ def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> 
     return False
 
 
+# 每个步骤直接依赖的模型槽位。``transcribe`` 走本地 faster-whisper，不需要模型分配。
+_STEP_MODEL_SLOT: dict[str, str] = {
+    "analyze": "text_analysis",
+    "breakdown": "text_analysis",
+    # ``understand_video`` 有自己更细的闸门（见 ``_apply_understand_gate``），
+    # 它要区分「没配」「配了不可用」「外派」三种情况，这里不重复判定。
+}
+
+
+def _apply_model_slot_gate(db: Session, row: PipelineStep) -> bool:
+    """``analyze`` / ``breakdown`` 入队前的模型槽位闸门。返回 True 表示这行走完了。
+
+    这两个步骤过去是硬依赖：槽位没模型时照旧入队，于是 worker 里抛
+    ``ModelConfigError``，被记成一条**失败任务**并触发重试与告警。但「我没配文字
+    分析模型」是用户的选择，不是运行故障——它应该表现为「已跳过」，和视频理解
+    留空时的行为一致。
+
+    只在这两种情况下跳过：
+    - 槽位被用户**显式留空**（``left_empty``）：他明确说了不做；
+    - 槽位根本没有分配：那也一样是「没打算做」。
+
+    配了模型但那个模型停用/能力不够**不在这里兜**：那是真坏了，必须变成可见的
+    失败，让人去修，不能用一个绿色的「已跳过」把它盖住。
+    """
+    slot = _STEP_MODEL_SLOT.get(row.step)
+    if slot is None:
+        return False
+    from app.services.model_access_service import assignment_configured, is_left_empty
+
+    if assignment_configured(db, slot):
+        return False
+    reason = "left_empty" if is_left_empty(db, slot) else "no_assignment"
+    _mark_skipped(row, f"slot:{slot}:{reason}")
+    return True
+
+
 def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     queued: list[PipelineStep] = []
@@ -322,6 +358,9 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
         if row.status != StepState.READY.value:
             continue
         if row.step == "understand_video" and _apply_understand_gate(db, run, row):
+            changed = True
+            continue
+        if _apply_model_slot_gate(db, row):
             changed = True
             continue
         spec = require_step(row.step)

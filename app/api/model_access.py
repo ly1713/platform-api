@@ -32,13 +32,13 @@ from app.services import model_probe
 from app.services.legacy_llm_migration import legacy_migration_status
 from app.services.model_access_service import (
     WORK_TYPES,
+    auto_assign_work_types,
     can_leave_empty,
     capabilities_of,
     model_access_setup_state,
     model_can_serve,
     optional_work_types,
     required_capabilities,
-    required_work_types,
     work_type_switched_on,
 )
 
@@ -829,15 +829,18 @@ async def xingsuan_login(
     # 能力已经有了（哪怕来自能力表），槽位就该填上；否则「登录一次就配好」不成立。
     assign_after_probe(db)
     # assign_after_probe 只填空槽位，已配好的不会出现在返回值里，所以直接查库里实况。
-    # 用当前必配清单：「留空即不运行」的槽位（比如执行方为外派时的视频理解）不该被
-    # 报成「待分配」，否则用户会以为登录失败。
+    # 统计口径是「自动填充清单里还空着、且用户没主动留空的」：把两个可留空槽位报成
+    # 「待分配」会让用户以为登录失败；把用户主动留空的报成待分配则是推翻他的选择。
     unfilled = [
         work
-        for work in required_work_types()
+        for work in auto_assign_work_types()
         if db.scalar(
             select(ModelAssignment.primary_model_id).where(ModelAssignment.work_type == work)
         )
         is None
+        and not db.scalar(
+            select(ModelAssignment.left_empty).where(ModelAssignment.work_type == work)
+        )
     ]
     return schemas.XingsuanLoginOut(
         status="ok",
@@ -1177,6 +1180,9 @@ def list_assignments(
                 "legacy_pending_validation": bool(row.legacy_pending_validation) if row else False,
                 "configured": bool(row and (row.primary_model_id or row.fallback_model_id)),
                 "primary_configured": bool(row and row.primary_model_id),
+                # 用户点过「留空」。与「还没配」区分开：前者是选择，后者是待办。
+                # 自动推荐与星算自动配置都看这一位，绝不覆盖用户明确的选择。
+                "left_empty": bool(row.left_empty) if row else False,
                 # 能不能留空：与执行方无关，前端永远给出「指定模型 / 留空」两个选项。
                 "can_leave_empty": can_leave_empty(work_type),
                 # 留空之后会不会真的跳过步骤（功能开着却没模型）。true 时界面要把话说清，
@@ -1232,6 +1238,12 @@ def update_assignment(
     assignment.fallback_model_id = body.fallback_model_id
     assignment.auto_configured = False
     assignment.legacy_pending_validation = False
+    # 两个槽位都清空 = 用户选了「留空」，这是一份要记住的选择；只要填了任何一个，
+    # 就不再是留空。没有这一次写入，自动推荐与星算自动配置会在下次后台任务里
+    # 把用户刚清掉的模型又填回来。
+    assignment.left_empty = (
+        body.primary_model_id is None and body.fallback_model_id is None
+    )
     db.commit()
     _api_log(db, actor, "model_access.update_assignment", "ok", started)
     return {"ok": True}
@@ -1244,12 +1256,15 @@ def recommend_assignments(
 ):
     started = time.time()
     models = db.scalars(select(AiModel).where(AiModel.enabled.is_(True)).order_by(AiModel.id)).all()
-    # 只自动推荐当前必配的槽位。初筛默认要的是**便宜的本地小模型**，把它自动指到
-    # 云端大模型上等于「为了省钱反而多花钱」，必须由用户自己指定；视频理解在执行方
-    # 为外派/关闭时也同理——用户明确说了平台不跑，就不该给他自动填一个模型。
-    for work_type in required_work_types():
+    # 只自动推荐纯文本的两个槽位。初筛默认要的是**便宜的本地小模型**，把它自动指到
+    # 云端大模型上等于「为了省钱反而多花钱」；视频理解贵且有外派这条路——都不该在
+    # 用户没开口时替他填一个可能开始计费的模型。
+    for work_type in auto_assign_work_types():
         assignment = db.scalar(select(ModelAssignment).where(ModelAssignment.work_type == work_type))
         if assignment is not None and assignment.primary_model_id is not None:
+            continue
+        # 用户点过「留空」就别填回去：那是一个明确的选择，不是疏漏。
+        if assignment is not None and assignment.left_empty:
             continue
         required = required_capabilities(db, work_type)
         chosen = None

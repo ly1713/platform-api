@@ -800,9 +800,18 @@ function emptyReason(item: AssignmentOut) {
     // 有后果 = 执行方是「平台自己跑」。这时留空依然合法，但用户必须知道
     // 理解步骤会变成「已跳过」，而不是以为平台偷偷帮他跑了。
     if (emptyHasConsequence(item)) {
-      return '留空后平台不做视频理解：相关步骤会显示「已跳过」，不会报错，但也不会有理解结果。想让平台来跑，就指定一个通过视频检测的模型；想交给外部 Agent，去「系统设置 → 视频理解」把执行方切成「外派」。'
+      return '留空后平台不做视频理解：「视频理解」步骤会显示「已跳过」，不会报错，但也不会有理解结果；依赖它的爆款拆解会一起跳过。想让平台来跑，就指定一个通过视频检测的模型；想交给外部 Agent，去「系统设置 → 视频理解」把执行方切成「外派」。'
     }
     return '当前执行方不是「平台自己跑」，平台不会调用这里配置的模型，所以留空完全没影响。'
+  }
+  if (item.work_type === 'text_analysis') {
+    return '留空后平台不做文字分析：「分析速览」和「爆款拆解」都会显示「已跳过」，不会报错，但也不会产出摘要、标签和拆解报告。素材同步、下载、转录、视频理解照常工作。'
+  }
+  if (item.work_type === 'cover_classify') {
+    if (emptyHasConsequence(item)) {
+      return '留空后视频理解不再判类：类型统一记为「其他」并用通用模板，理解本身照常产出，只是少了按类型定制的提示词。想更准就指定一个模型。'
+    }
+    return '判类已关闭，平台不会调用这里配置的模型，所以留空完全没影响。'
   }
   return ''
 }
@@ -861,8 +870,8 @@ function runSetupAction(action: string) {
 }
 
 function workHint(type: string) {
-  if (type === 'text_analysis') return '读文字，不需要看画面。分析速览（摘要 + 标签）与爆款拆解都走这里；拆解吃的是转录和视频理解的结论，所以值得分配一个更强的模型'
-  if (type === 'cover_classify') return '读文字，也能看封面图，输出分类结果'
+  if (type === 'text_analysis') return '读文字，不需要看画面。分析速览（摘要 + 标签）与爆款拆解都走这里；拆解吃的是转录和视频理解的结论，所以值得分配一个更强的模型。留空则这两个功能都不产出'
+  if (type === 'cover_classify') return '读文字，也能看封面图，输出分类结果。留空则视频理解不判类、统一用通用模板，理解本身仍会产出'
   if (type === 'prefilter') return '便宜的模型先读一遍转录，判断这条值不值得往下走；不值得就不花主模型的钱'
   return '真正看视频画面，结合转录输出结构化理解'
 }
@@ -983,9 +992,10 @@ async function loadAll(options: { syncDrafts?: boolean } = {}) {
           primary_model_id: item.primary_model_id,
           fallback_model_id: item.fallback_model_id,
         }
-        // 关键：一个「本来就该有模型」的槽位空着，是漏配；一个「允许留空」的槽位
-        // 空着，才是用户的选择。数据库里两者长得一样，只能按后端给的 optional 判。
-        emptyChoice[item.work_type] = !item.primary_model_id && Boolean(item.optional)
+        // 「留空」是用户的选择，现在由后端记着（``left_empty``），不再靠前端猜。
+        // 只看「有没有主模型」是不行的：那会把「还没配」也画成「已留空」，
+        // 用户重载页面后会发现自己的选择被系统替他做了。
+        emptyChoice[item.work_type] = Boolean(item.left_empty)
       }
     }
   } finally {

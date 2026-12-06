@@ -135,6 +135,11 @@ async def test_auto_analyze_only_enqueues_after_transcribe(session, monkeypatch)
 def test_maybe_chain_analyze_enqueues_when_transcript_done(session):
     from app.services.auto_process import maybe_chain_analyze
 
+    # analyze 依赖 text_analysis 槽位；没配模型时它会被标成 skipped（留空即不运行）。
+    # 这里测的是「转录就绪后会不会登记分析」，所以先把模型配齐。
+    from conftest import seed_usable_models
+
+    seed_usable_models(session)
     _acc, _sub, c = _setup(session, auto_transcribe=False, auto_analyze=True)
     asset = MediaAsset(content_id=c.id, download_status="done", transcribe_status="done")
     session.add(asset)

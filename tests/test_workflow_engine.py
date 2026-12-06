@@ -174,6 +174,9 @@ def test_existing_results_are_reused_for_prerequisites(session):
     from app.services.workflow_engine import register_workflow
 
     content, asset = _asset(session)
+    # 拆解依赖 text_analysis 槽位：没配模型时它会被标成 skipped（留空即不运行），
+    # 那样测的就不是「复用已有结果」了。
+    seed_usable_models(session)
     session.add(Transcript(asset_id=asset.id, full_text="已有转录", language="zh", model="base"))
     session.add(
         VideoUnderstanding(
@@ -198,6 +201,7 @@ def test_existing_target_is_not_rebilled_without_force(session):
     from app.services.workflow_engine import register_workflow
 
     _content, asset = _asset(session)
+    seed_usable_models(session)
     session.add(Transcript(asset_id=asset.id, full_text="已有转录", language="zh", model="base"))
     session.add(
         VideoUnderstanding(

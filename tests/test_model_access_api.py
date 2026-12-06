@@ -121,16 +121,19 @@ def test_setup_state_tracks_generic_provider_model_progression(client, session):
         json={"primary_model_id": model.id, "fallback_model_id": None},
     )
     state = client.get("/api/model-access/assignments").json()["setup_state"]
-    assert state["stage"] == "assignment_incomplete"
     assert state["ready"] is False
     assert state["assigned_work_types"] == ["text_analysis"]
-    assert "cover_classify" in state["missing_work_types"]
-    # 视频理解**不是**缺配：它可以留空（留空 = 这一步不运行，不会记成失败）。
-    # 把它算成红色缺失，等于催用户去配一个他可能根本不想要的模型。
-    assert "video_understanding" not in state["missing_work_types"]
-    assert "video_understanding" in state["leave_empty_work_types"]
-    # 但执行方默认是「平台自己跑」，留空会让理解步骤被跳过，状态条必须说出来。
+    # 四个槽位全部可留空：没配的**都不**算缺配，只算「这一步会跳过」。
+    # 把它们画成红色缺失，等于催用户去配他明确没要的模型。
+    assert state["missing_work_types"] == []
+    assert set(state["leave_empty_work_types"]) == {
+        "text_analysis", "cover_classify", "video_understanding", "prefilter",
+    }
+    # 执行方默认是「平台自己跑」、判类默认开着：这两处留空会让步骤跳过，必须说出来。
     assert "video_understanding" in state["skipped_work_types"]
+    assert "cover_classify" in state["skipped_work_types"]
+    # 初筛默认关着：留空没有后果，不该被报成会跳过。
+    assert "prefilter" not in state["skipped_work_types"]
 
 
 def test_setup_state_rejects_assignment_with_stale_video_capability(client, session):
@@ -661,22 +664,24 @@ def test_changing_model_protocol_marks_capabilities_stale(client, session):
     assert "协议" in caps["text"]["detail"]
 
 
-def test_optional_prefilter_slot_does_not_block_ready(client, session):
-    """初筛是可选的省钱手段：没配它不算「配置未完成」。
+def test_every_slot_can_be_left_empty(client, session):
+    """**四个槽位全部**允许留空：留空即那一步不运行，不算「配置未完成」。
 
-    如果把它算进必配槽位，用户一装好平台就会看到「分配不完整」的红色状态，
-    而这实际上只是没开一个默认关闭的可选功能。
+    曾经只有初筛和视频理解可留空，文字分析与封面判类被强制必配。那意味着
+    「所有模型都能留空」这句话是不成立的——用户配到一半停下，看到的是红色的
+    「分配不完整」。现在留空是每个槽位都有的合法选择。
     """
-    from app.services.model_access_service import OPTIONAL_WORK_TYPES
+    from app.services.model_access_service import OPTIONAL_WORK_TYPES, WORK_TYPES
 
-    # 视频理解也在其中：它同样可以留空（留空 = 这一步不运行）。
-    assert OPTIONAL_WORK_TYPES == frozenset({"prefilter", "video_understanding"})
+    assert OPTIONAL_WORK_TYPES == frozenset(WORK_TYPES)
+    assert set(WORK_TYPES) == {
+        "text_analysis", "cover_classify", "video_understanding", "prefilter",
+    }
 
     state = client.get("/api/model-access/assignments").json()["setup_state"]
-    # 无论前面走到哪一步，prefilter 都不应出现在「必配但缺失」列表里
-    assert "prefilter" not in state["missing_work_types"]
-    assert "prefilter" not in state["assigned_work_types"]
-    assert "prefilter" in state["leave_empty_work_types"]
+    # 一个都没配，但它们是「可留空」，不该出现在「必配但缺失」列表里。
+    assert state["missing_work_types"] == []
+    assert set(state["leave_empty_work_types"]) == set(WORK_TYPES)
 
 
 def test_left_empty_video_slot_is_a_choice_not_a_defect(client, session):
@@ -729,3 +734,105 @@ def test_left_empty_video_slot_is_a_choice_not_a_defect(client, session):
     state = client.get("/api/model-access/assignments").json()["setup_state"]
     assert state["stage"] == "ready"
     assert state["skipped_work_types"] == []
+
+
+# ---------------------------------------------------------------- 四个槽位全部可留空
+def test_leaving_every_slot_empty_is_a_complete_choice(client, session):
+    """四个槽位全部留空，是一份**完整**的配置，不是「什么都没配」。
+
+    曾经只有初筛与视频理解可留空。现在文字分析与封面判类也能留空，于是出现了
+    一种以前不存在的新状态：用户一个模型都不要。它必须报 ``ready_with_skips``
+    而不是红色的「导入并检测模型」——后者会催他配一堆他明确不要的东西。
+    """
+    for work_type in ("text_analysis", "cover_classify", "video_understanding", "prefilter"):
+        assert client.put(
+            f"/api/model-access/assignments/{work_type}",
+            json={"primary_model_id": None, "fallback_model_id": None},
+        ).status_code == 200
+
+    state = client.get("/api/model-access/assignments").json()["setup_state"]
+    assert state["stage"] == "ready_with_skips"
+    assert state["title"] == "已配置，所有加工步骤都留空"
+    assert state["ready"] is False  # 不谎报「全部就绪」：步骤确实会跳过
+    assert state["missing_work_types"] == []
+    assert set(state["left_empty_work_types"]) == {
+        "text_analysis", "cover_classify", "video_understanding", "prefilter",
+    }
+
+
+def test_left_empty_choice_survives_reload_and_auto_assign(client, session):
+    """「留空」要被记住，且自动配置不许把它填回去。
+
+    没有 ``left_empty`` 这一位时，留空与「还没配」在库里长得一样，于是星算登录后的
+    自动配置会把用户刚清掉的槽位重新填上——他的选择被后台任务悄悄推翻了。
+    """
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai", base_url="https://api.example.com/v1",
+        api_key_encrypted=_key(), enabled=True, config_revision=1,
+    )
+    session.add(provider)
+    session.flush()
+    caps = {
+        "text": {"value": True, "source": "probe", "config_revision": 1},
+        "json": {"value": True, "source": "probe", "config_revision": 1},
+    }
+    session.add(AiModel(provider_id=provider.id, model_key="m", capabilities=caps))
+    session.commit()
+
+    assert client.put(
+        "/api/model-access/assignments/text_analysis",
+        json={"primary_model_id": None, "fallback_model_id": None},
+    ).status_code == 200
+
+    listed = {
+        row["work_type"]: row
+        for row in client.get("/api/model-access/assignments").json()["assignments"]
+    }
+    assert listed["text_analysis"]["left_empty"] is True
+    # 指定了模型的槽位不是「留空」。
+    assert listed["video_understanding"]["left_empty"] is False
+
+    from app.services.xingsuan_provision import assign_after_probe
+
+    assign_after_probe(session)
+    session.expire_all()
+    row = session.scalar(
+        select(ModelAssignment).where(ModelAssignment.work_type == "text_analysis")
+    )
+    assert row.primary_model_id is None, "自动配置把用户明确留空的槽位填回去了"
+    assert row.left_empty is True
+
+
+def test_assigning_a_model_clears_the_left_empty_choice(client, session):
+    """从「留空」切回「指定模型」后，不能再被当成留空。"""
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai", base_url="https://api.example.com/v1",
+        api_key_encrypted=_key(), enabled=True, config_revision=1,
+    )
+    session.add(provider)
+    session.flush()
+    model = AiModel(
+        provider_id=provider.id,
+        model_key="m",
+        capabilities={
+            "text": {"value": True, "source": "probe", "config_revision": 1},
+            "json": {"value": True, "source": "probe", "config_revision": 1},
+        },
+    )
+    session.add(model)
+    session.commit()
+
+    client.put(
+        "/api/model-access/assignments/text_analysis",
+        json={"primary_model_id": None, "fallback_model_id": None},
+    )
+    assert client.put(
+        "/api/model-access/assignments/text_analysis",
+        json={"primary_model_id": model.id, "fallback_model_id": None},
+    ).status_code == 200
+    session.expire_all()
+    row = session.scalar(
+        select(ModelAssignment).where(ModelAssignment.work_type == "text_analysis")
+    )
+    assert row.primary_model_id == model.id
+    assert row.left_empty is False
