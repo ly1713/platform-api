@@ -1,0 +1,378 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "模型表渲染出行",
+      "ok": true,
+      "detail": {
+        "rows": 35
+      }
+    },
+    {
+      "name": "每一行都有厂商标志容器（不出现「有行没锚点」）",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "能识别的模型都画出了图形或字母标记",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "至少有一批厂商画出官方图形",
+      "ok": true,
+      "detail": 25
+    },
+    {
+      "name": "认不出厂商的模型留白，不挂错商标",
+      "ok": true,
+      "detail": [
+        "omni"
+      ]
+    },
+    {
+      "name": "图形是单色墨线（所有标志填充色一致）",
+      "ok": true,
+      "detail": [
+        "oklch(0.52 0.014 62)"
+      ]
+    },
+    {
+      "name": "模型名没有被图标挤到被截断",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "标志左边界全表对齐",
+      "ok": true,
+      "detail": [
+        309
+      ]
+    },
+    {
+      "name": "模型名左边界全表对齐",
+      "ok": true,
+      "detail": [
+        347
+      ]
+    },
+    {
+      "name": "每行标志尺寸一致（网格对齐，44 行不参差）",
+      "ok": true,
+      "detail": [
+        28
+      ]
+    },
+    {
+      "name": "图形标志带厂商名 title（无障碍/悬停可读）",
+      "ok": true,
+      "detail": [
+        "Anthropic",
+        "ByteDance",
+        "DeepSeek",
+        "Google",
+        "MiniMax",
+        "Moonshot",
+        "Qwen"
+      ]
+    },
+    {
+      "name": "图形标志够大（≥28px 才认得出细节）",
+      "ok": true,
+      "detail": [
+        28
+      ]
+    },
+    {
+      "name": "字母标记字号够大（≥12px）",
+      "ok": true,
+      "detail": [
+        14
+      ]
+    },
+    {
+      "name": "字母标记和图形标记同样占地（同列不参差）",
+      "ok": true,
+      "detail": {
+        "letter": [
+          [
+            28,
+            28
+          ]
+        ],
+        "glyph": [
+          [
+            28,
+            28
+          ]
+        ]
+      }
+    },
+    {
+      "name": "工作分配卡片渲染出来",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "下拉展开了选项",
+      "ok": true,
+      "detail": 32
+    },
+    {
+      "name": "每个下拉选项都带标志",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "至少一张卡片显示了「当前生效」",
+      "ok": true,
+      "detail": 3
+    },
+    {
+      "name": "「当前生效」标签里有厂商标志",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "标签文字是「当前生效」而不是别的措辞",
+      "ok": true,
+      "detail": [
+        "当前生效",
+        "当前生效",
+        "当前生效"
+      ]
+    },
+    {
+      "name": "主/备用不同边框区分（备是虚线）",
+      "ok": true,
+      "detail": [
+        [
+          "文字分析",
+          "主",
+          "solid"
+        ],
+        [
+          "文字分析",
+          "备",
+          "dashed"
+        ],
+        [
+          "封面判类",
+          "主",
+          "solid"
+        ],
+        [
+          "视频理解",
+          "主",
+          "solid"
+        ],
+        [
+          "视频理解",
+          "备",
+          "dashed"
+        ]
+      ]
+    },
+    {
+      "name": "在下拉里点一个模型并保存，后端真的换成了它",
+      "ok": true,
+      "detail": {
+        "picked": "claude-sonnet-5-5",
+        "before": "claude-opus-5",
+        "after": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "name": "保存后「当前生效」标签跟着换成新模型",
+      "ok": true,
+      "detail": {
+        "work": "文字分析",
+        "label": "当前生效",
+        "chips": [
+          {
+            "name": "claude-sonnet-5-5",
+            "role": "主",
+            "hasGlyph": true,
+            "hasLetter": "",
+            "borderStyle": "solid",
+            "onLeft": true,
+            "vmFirst": true
+          },
+          {
+            "name": "gpt-5.5",
+            "role": "备",
+            "hasGlyph": false,
+            "hasLetter": "O",
+            "borderStyle": "dashed",
+            "onLeft": true,
+            "vmFirst": true
+          }
+        ]
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "known_open_defects": [],
+  "target": {
+    "table_rows": 35,
+    "glyph_rows": 25,
+    "letter_rows": 9,
+    "dropdown_options": 32,
+    "assignment_cards": [
+      {
+        "work": "文字分析",
+        "label": "当前生效",
+        "chips": [
+          {
+            "name": "claude-opus-5",
+            "role": "主",
+            "hasGlyph": true,
+            "hasLetter": "",
+            "borderStyle": "solid",
+            "onLeft": true,
+            "vmFirst": true
+          },
+          {
+            "name": "gpt-5.5",
+            "role": "备",
+            "hasGlyph": false,
+            "hasLetter": "O",
+            "borderStyle": "dashed",
+            "onLeft": true,
+            "vmFirst": true
+          }
+        ]
+      },
+      {
+        "work": "封面判类",
+        "label": "当前生效",
+        "chips": [
+          {
+            "name": "deepseek-r2",
+            "role": "主",
+            "hasGlyph": true,
+            "hasLetter": "",
+            "borderStyle": "solid",
+            "onLeft": true,
+            "vmFirst": true
+          }
+        ]
+      },
+      {
+        "work": "视频理解",
+        "label": "当前生效",
+        "chips": [
+          {
+            "name": "gemini-4-hydrogen",
+            "role": "主",
+            "hasGlyph": true,
+            "hasLetter": "",
+            "borderStyle": "solid",
+            "onLeft": true,
+            "vmFirst": true
+          },
+          {
+            "name": "qwen3.8-vl",
+            "role": "备",
+            "hasGlyph": true,
+            "hasLetter": "",
+            "borderStyle": "dashed",
+            "onLeft": true,
+            "vmFirst": true
+          }
+        ]
+      },
+      {
+        "work": "初筛（省钱漏斗）",
+        "label": "",
+        "chips": []
+      }
+    ],
+    "chip_roles": [
+      [
+        "文字分析",
+        "主",
+        "solid"
+      ],
+      [
+        "文字分析",
+        "备",
+        "dashed"
+      ],
+      [
+        "封面判类",
+        "主",
+        "solid"
+      ],
+      [
+        "视频理解",
+        "主",
+        "solid"
+      ],
+      [
+        "视频理解",
+        "备",
+        "dashed"
+      ]
+    ],
+    "save_roundtrip": {
+      "picked": "claude-sonnet-5-5",
+      "before": "claude-opus-5",
+      "after": "claude-sonnet-5-5"
+    },
+    "chip_after_save": {
+      "work": "文字分析",
+      "label": "当前生效",
+      "chips": [
+        {
+          "name": "claude-sonnet-5-5",
+          "role": "主",
+          "hasGlyph": true,
+          "hasLetter": "",
+          "borderStyle": "solid",
+          "onLeft": true,
+          "vmFirst": true
+        },
+        {
+          "name": "gpt-5.5",
+          "role": "备",
+          "hasGlyph": false,
+          "hasLetter": "O",
+          "borderStyle": "dashed",
+          "onLeft": true,
+          "vmFirst": true
+        }
+      ]
+    }
+  },
+  "console_errors_attributed_to_known_defect": {
+    "count": 0,
+    "reason": "UI-14 历史本地头像 /api/media/avatars/{id} 被远端代理 422（开放缺陷，非本次改动）"
+  },
+  "blocking_console_errors": [],
+  "environment": {
+    "instance": "隔离实例（独立 SQLite /tmp，PLATFORM_SERVE_FRONTEND=false）+ Vite dev :5199 代理",
+    "browser": "Playwright Chromium 1243，真实鼠标事件驱动（点 tab / 点下拉 / 点选项 / 点保存）",
+    "seed": "3 个供应商 / 35 个模型，覆盖 7 家有 CC0 图形 + 4 家字母标记 + 1 个未知（omni）",
+    "note": "本报告不含 NAS，只验证前端渲染与保存回路；厂商清单与 NAS 真实 44 个 key 同源映射。"
+  },
+  "defects_found_and_fixed": [
+    {
+      "id": "标志在 22px 下认不出",
+      "detail": "1:1 像素截图实测：22px 时 DeepSeek 鲸鱼、MiniMax M、Moonshot K 糊成墨点；表行高 81px，改 28px 不占额外空间。",
+      "fix": "表格内 VendorMark 尺寸 md(22px) → lg(28px)；验收加「图形 ≥28px」一条。"
+    },
+    {
+      "id": "字母标记缩成 6.9px",
+      "detail": ".vm-mark 用 em 字号，28px 盒子里只算出 6.9px，字母看不见，与图形标记视觉重量差一倍。",
+      "fix": "改为 --vm-mark-size 按档位给绝对值（sm 8 / md 11 / lg 14）；字母标记撑满盒子并与图形同尺寸；验收加「字母 ≥12px」与「两种标记同占地」两条。"
+    },
+    {
+      "id": ".model-name 类名冲突",
+      "detail": "模型表新单元格与模型导入弹窗里的 span 同名，弹窗的 overflow-wrap:anywhere 会作用到表格。",
+      "fix": "表格侧改名 .model-cell / .model-cell-text。"
+    }
+  ]
+}

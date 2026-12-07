@@ -19,6 +19,7 @@
     "axios": "^1.7.9",
     "echarts": "^6.1.0",
     "element-plus": "^2.9.0",
+    "simple-icons": "16.40.0",
     "vue": "^3.5.13",
     "vue-echarts": "^8.3.1",
     "vue-router": "^4.5.0"

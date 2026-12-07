@@ -197,8 +197,18 @@
             <template v-for="row in models" :key="row.id">
               <tr class="clickable" @click="toggleExpand(row.id)">
                 <td>
-                  <div class="strong">{{ row.display_name || row.model_key }}</div>
-                  <div class="mono dim">{{ row.model_key }}</div>
+                  <!-- 厂商标志放在模型名前：44 行两行文字时，左列是唯一能扫读的锚点，
+                       一列图标扫过去就知道哪几家在用，不必逐行读 model_key。
+                       尺寸用 lg（28px）而不是默认的 22px：22px 下 DeepSeek 的鲸鱼、
+                       MiniMax 的 M、Moonshot 的 K 会糊成一团墨点（1:1 像素实测），
+                       28px 才认得出。行高 81px，放大不占额外空间。 -->
+                  <div class="model-cell">
+                    <VendorMark :model-key="row.model_key" size="lg" />
+                    <div class="model-cell-text">
+                      <div class="strong">{{ row.display_name || row.model_key }}</div>
+                      <div class="mono dim">{{ row.model_key }}</div>
+                    </div>
+                  </div>
                 </td>
                 <td>{{ row.provider_name }}</td>
                 <td>
@@ -310,7 +320,12 @@
                 :placeholder="emptyHint(item)"
                 style="width: 100%"
               >
-                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id" />
+                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id">
+                  <span class="opt-row">
+                    <VendorMark :model-key="m.model_key" size="sm" :quiet="false" />
+                    <span>{{ modelLabel(m) }}</span>
+                  </span>
+                </el-option>
               </el-select>
               <label>备用模型（可选）</label>
               <el-select
@@ -319,10 +334,25 @@
                 placeholder="不用备用模型"
                 style="width: 100%"
               >
-                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id" />
+                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id">
+                  <span class="opt-row">
+                    <VendorMark :model-key="m.model_key" size="sm" :quiet="false" />
+                    <span>{{ modelLabel(m) }}</span>
+                  </span>
+                </el-option>
               </el-select>
               <p v-if="item.work_type === 'video_understanding'" class="hint">主模型失败时自动尝试备用模型；两个都必须具备视觉能力。</p>
               <p v-else class="hint">主模型失败时自动尝试备用模型，失败原因会保留。</p>
+              <!-- 当前生效的模型带厂商标志：「视频理解用的是 Gemini」这种信息
+                   以前只能靠读模型名猜，读名字正是这里出错代价最大的一步。 -->
+              <div v-if="savedModels(item).length" class="saved-models">
+                <span class="saved-label">当前生效</span>
+                <span v-for="m in savedModels(item)" :key="m.id" class="saved-chip" :class="m.role">
+                  <VendorMark :model-key="m.model_key" size="sm" :quiet="false" />
+                  <span class="saved-name">{{ m.name }}</span>
+                  <span class="saved-role">{{ m.role === 'primary' ? '主' : '备' }}</span>
+                </span>
+              </div>
             </template>
             <p
               v-if="item.work_type === 'video_understanding' && !isEmpty(item.work_type) && !candidates(item.work_type).length"
@@ -656,6 +686,7 @@ import { apiCall, apiCallWithMeta } from '../api'
 import type { ModelOut, AssignmentOut, SetupStateOut, LegacyMigrationOut } from '../api.generated'
 import { formatDateTime } from '../utils/time'
 import PagedBar from '../components/PagedBar.vue'
+import VendorMark from '../components/VendorMark.vue'
 
 const XINGSUAN_HOME = 'https://xsai5.xyz'
 // 钱包页就是星算的「余额 + 充值」页：充值按钮点开的是它自己的充值弹窗。
@@ -1015,6 +1046,34 @@ function candidates(workType: string) {
 
 function modelLabel(model: any) {
   return model.display_name || model.model_key
+}
+
+/**
+ * 卡片里「当前生效」的两个模型（主 / 备）。
+ *
+ * 读的是**已保存**的 `item.primary_model`，不是上面那两个下拉的编辑态：
+ * 这一块回答的是「这一步现在实际会调谁」，如果跟着未保存的选择变，就会在用户
+ * 还没点保存时先撒谎。
+ */
+function savedModels(item: AssignmentOut) {
+  const out: { id: number; model_key: string; name: string; role: 'primary' | 'fallback' }[] = []
+  if (item.primary_model) {
+    out.push({
+      id: item.primary_model.id,
+      model_key: item.primary_model.model_key,
+      name: modelLabel(item.primary_model),
+      role: 'primary',
+    })
+  }
+  if (item.fallback_model) {
+    out.push({
+      id: item.fallback_model.id,
+      model_key: item.fallback_model.model_key,
+      name: modelLabel(item.fallback_model),
+      role: 'fallback',
+    })
+  }
+  return out
 }
 
 function toggleExpand(id: number) {
@@ -1872,6 +1931,28 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   border: 1px solid var(--line); background: var(--surface-2);
 }
 .provider-logo { flex: none; width: 28px; height: 28px; display: block; border: 1px solid var(--line); object-fit: contain; }
+/* 模型名与厂商标志：标志定宽，文字块吃掉剩余宽度并可省略，长 model_key 不会把
+   表格撑破（44 行里有 qwen3.8-27b-uncensored 这种很长的 key）。 */
+.model-cell { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.model-cell-text { min-width: 0; }
+.model-cell-text .strong,
+.model-cell-text .dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 下拉选项里的标志：40 多个模型平铺时，图形比一串名字更快认出「这是哪家」。 */
+.opt-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.opt-row > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+/* 当前生效模型：贴着提示语下面一行，不用卡片（卡片里再套卡片是错的），
+   用一条细线分隔 + 小圆角为零的方章式标签，延续印刷感的直角风格。 */
+.saved-models { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.saved-label { font-size: var(--fs-xs); color: var(--muted); letter-spacing: .02em; }
+.saved-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 2px 7px 2px 5px; min-width: 0;
+  border: 1px solid var(--line-soft); background: var(--surface-2);
+  color: var(--ink-2); font-size: var(--fs-sm);
+}
+.saved-chip.fallback { border-style: dashed; }
+.saved-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 210px; }
+.saved-role { font-size: var(--fs-xs); color: var(--muted); flex: none; }
 .provider-main { min-width: 0; flex: 1; }
 .provider-main > div:first-child { display: flex; align-items: center; gap: 8px; }
 .provider-main .hint { margin-top: 3px; }
