@@ -440,14 +440,61 @@
               </tr>
               <tr v-if="expandedCalls.has(row.id)" class="detail-row">
                 <td colspan="8">
+                  <!-- 展开区只回答两个问题：「这次调用花了多少」「出错时到底错在哪」。
+                       供应商原始报文不上来——它动辄八百多字，铺开就是一整屏
+                       （实测 862 字 JSON 在 339px 列里撑出 402px 高，整行 648px，
+                       900px 的屏直接被一条记录占满）。原始报文留在「原始数据」里，
+                       要看的时候再展开。 -->
                   <div class="call-detail">
-                    <div><b>调用分组</b><span class="mono">{{ row.attempt_group_id }}</span></div>
-                    <div><b>操作</b>{{ row.operation || '—' }}</div>
-                    <div><b>HTTP 状态</b>{{ row.http_status ?? '—' }}</div>
-                    <div><b>任务 ID</b>{{ row.job_id ?? '—' }}</div>
-                    <div><b>错误分类</b>{{ row.error_class || '无' }}</div>
-                    <div><b>结束时间</b>{{ row.finished_at ? fmt(row.finished_at) : '尚未完成' }}</div>
-                    <div><b>Usage</b><span class="mono">{{ usageText(row.usage) }}</span></div>
+                    <div class="call-scan">
+                      <!-- 左栏：token 用量。三档数字并排，只保留输入/输出两个「花在哪」，
+                           总计作为最右的合计，缓存与推理是子集只做脚注，不单独占数字位。 -->
+                      <div class="call-usage" v-if="callUsage(row).length">
+                        <div v-for="u in callUsage(row)" :key="u.key" class="call-metric">
+                          <span class="call-metric-label">{{ u.label }}</span>
+                          <span class="call-metric-value">{{ formatTokens(u.value) }}</span>
+                          <span v-if="u.hint" class="call-metric-hint">{{ u.hint }}</span>
+                        </div>
+                      </div>
+                      <span v-else class="call-usage-missing">
+                        这次调用没返回用量{{ row.status === 'error' ? '（失败调用通常没有）' : '（上游未给）' }}
+                      </span>
+
+                      <!-- 右栏：事实 + 取证。事实成对排列，取证默认收起。 -->
+                      <div class="call-side">
+                        <dl class="call-facts">
+                          <div><dt>耗时</dt><dd>{{ fmtDuration(row.duration_ms) }}</dd></div>
+                          <div><dt>HTTP</dt><dd>{{ row.http_status ?? '—' }}</dd></div>
+                          <div><dt>操作</dt><dd>{{ row.operation || '—' }}</dd></div>
+                          <div><dt>结束</dt><dd>{{ row.finished_at ? fmt(row.finished_at) : '尚未完成' }}</dd></div>
+                          <div v-if="row.error_class"><dt>错误分类</dt><dd>{{ row.error_class }}</dd></div>
+                          <div><dt>分组</dt><dd class="mono">{{ row.attempt_group_id }}</dd></div>
+                          <div v-if="row.job_id"><dt>任务</dt><dd class="mono">#{{ row.job_id }}</dd></div>
+                        </dl>
+
+                        <!-- 取证层：原始 usage 报文。默认收起，需要复核计费时才打开。
+                             用原生 details 而不是 el-collapse：后者没在 main.ts 里注册，
+                             按需引入的工程里直接写标签等于渲染一个未知元素，折叠失效、
+                             原文照样铺满（实测就是这样）。details 零依赖、语义正确。 -->
+                        <details v-if="hasRawUsage(row)" class="call-raw-block">
+                          <summary>原始计费用量<span class="call-raw-len">{{ rawUsageLength(row) }} 字</span></summary>
+                          <pre class="call-raw">{{ rawUsageText(row) }}</pre>
+                        </details>
+                      </div>
+                    </div>
+
+                    <!-- 失败时先把结论说清，再让人决定要不要读全文。 -->
+                    <div v-if="row.error_message" class="call-failure">
+                      <div class="call-failure-head">
+                        <span class="call-failure-tag">报错</span>
+                        <span class="call-failure-headline">{{ errorHeadline(row.error_message) }}</span>
+                      </div>
+                      <details v-if="row.error_message.length > 80" class="call-raw-block">
+                        <summary>查看完整报错<span class="call-raw-len">{{ row.error_message.length }} 字</span></summary>
+                        <pre class="call-raw">{{ row.error_message }}</pre>
+                      </details>
+                    </div>
+
                     <div class="call-group" v-if="groupCalls(row)?.length">
                       <b>同一次业务调用</b>
                       <div class="call-group-row" v-for="item in groupCalls(row)" :key="item.id">
@@ -457,8 +504,6 @@
                         <span class="hint">{{ item.error_class || '无错误分类' }}</span>
                       </div>
                     </div>
-                    <div class="call-error" v-if="row.error_message"><b>原始报错</b><pre>{{ row.error_message }}</pre></div>
-                    <div class="call-error" v-else><b>原始报错</b><span>无</span></div>
                   </div>
                 </td>
               </tr>
@@ -685,6 +730,7 @@ import { TopRight, View, WarningFilled } from '@element-plus/icons-vue'
 import { apiCall, apiCallWithMeta } from '../api'
 import type { ModelOut, AssignmentOut, SetupStateOut, LegacyMigrationOut } from '../api.generated'
 import { formatDateTime } from '../utils/time'
+import { normalizeUsage, formatTokens, errorHeadline } from '../utils/usage'
 import PagedBar from '../components/PagedBar.vue'
 import VendorMark from '../components/VendorMark.vue'
 
@@ -1170,9 +1216,23 @@ function fmtDuration(value: number) {
   return `${(value / 1000).toFixed(value < 10000 ? 1 : 0)} s`
 }
 
-function usageText(usage: any) {
-  if (!usage || !Object.keys(usage).length) return '无'
-  return JSON.stringify(usage)
+/** 归一化后的 token 用量（总计 / 输入 / 输出 + 缓存与推理提示）。 */
+function callUsage(row: any) {
+  return normalizeUsage(row?.usage)
+}
+
+/** 有没有原始 usage 报文可看：空对象不算，免得折叠块点开是一片空白。 */
+function hasRawUsage(row: any) {
+  const u = row?.usage
+  return Boolean(u && typeof u === 'object' && Object.keys(u).length)
+}
+
+function rawUsageText(row: any) {
+  return JSON.stringify(row?.usage ?? {}, null, 2)
+}
+
+function rawUsageLength(row: any) {
+  return rawUsageText(row).length
 }
 
 async function openProviders() {
@@ -1885,21 +1945,94 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 .model-detail b { color: var(--ink-2); margin-right: 8px; }
 .protocol-pick { display: flex; align-items: center; gap: 8px; }
 .protocol-pick label { color: var(--ink-2); }
-.call-detail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 24px; font-size: var(--fs-sm); color: var(--muted); }
-.call-detail > div { min-width: 0; }
-.call-detail b { display: block; color: var(--ink-2); margin-bottom: 2px; }
-.call-detail .mono { overflow-wrap: anywhere; }
-.call-error { grid-column: 1 / -1; }
-.call-group { grid-column: 1 / -1; }
+/* 展开区：先给结论，再给证据。
+   旧版把供应商原始报文当正文铺进来，862 字的 JSON 在 339px 列里撑出 402px，
+   整条记录 648px，900px 的屏被一条调用占满。现在扫读层固定在一屏之内，
+   原始报文收进折叠块。 */
+.call-detail { display: grid; gap: var(--sp-3); font-size: var(--fs-sm); color: var(--muted); padding: 2px 0 4px; }
+
+/* 扫读层：左栏数字，右栏事实。两栏各自吃满宽度，不再把内容都堆在左边
+   留出右边一大片空白（那是「没排完」的观感，不是留白）。 */
+.call-scan {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: var(--sp-6);
+  align-items: start;
+}
+.call-usage { display: flex; align-items: baseline; gap: var(--sp-5); flex-wrap: wrap; }
+.call-metric { display: inline-flex; align-items: baseline; gap: 6px; }
+.call-metric-label { font-size: var(--fs-xs); color: var(--muted); letter-spacing: .02em; }
+/* 数字用等宽 + 大一号：它是这一块的主信息，不该和标签一样重。 */
+.call-metric-value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xl);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  letter-spacing: -.01em;
+}
+.call-metric-hint { font-size: var(--fs-xs); color: var(--muted); }
+.call-usage-missing { font-size: var(--fs-sm); color: var(--muted); }
+
+.call-side { display: grid; gap: 2px; min-width: 0; }
+
+/* 事实用 dl：标签与值成对，比「标签换行+值」省一半高度。 */
+.call-facts {
+  display: flex; flex-wrap: wrap; gap: 3px var(--sp-5);
+  margin: 0; padding: 0;
+  font-size: var(--fs-sm);
+}
+.call-facts > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.call-facts dt { color: var(--muted); font-size: var(--fs-xs); flex: none; }
+.call-facts dd { margin: 0; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
+.call-facts dd.mono { font-size: var(--fs-xs); }
+
+/* 失败：一整句结论在前，全文在后。 */
+.call-failure {
+  border: 1px solid color-mix(in oklab, var(--danger) 32%, var(--line-soft));
+  background: var(--danger-soft);
+  padding: 8px 10px;
+}
+.call-failure-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.call-failure-tag {
+  flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--danger);
+  letter-spacing: .04em;
+}
+.call-failure-headline { color: var(--ink); overflow-wrap: anywhere; line-height: 1.5; }
+/* 报错块里的「查看完整报错」是这个块的一部分，不是下面新起的一块：
+   去掉分隔线、收紧上边距，避免它看起来像报错正文的延续。 */
+.call-failure details.call-raw-block { border-top: 0; margin-top: 2px; }
+.call-failure details.call-raw-block > summary { padding: 2px 0 0; color: var(--danger); }
+
+.call-group b { display: block; color: var(--ink-2); margin-bottom: 2px; }
 .call-group-row {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   padding: 7px 0; border-top: 1px solid var(--line-soft);
 }
-.call-error pre {
+
+/* 折叠的取证块：默认只占一行标题，展开后才是等宽原文。 */
+.call-raw-block { border-top: 1px solid var(--line-soft); }
+/* 两栏在窄屏叠成一栏：数字在上、事实在下，比左右各挤一半好读。 */
+@media (max-width: 860px) { .call-scan { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); } }
+.call-raw-block > summary {
+  display: flex; align-items: baseline; gap: 8px;
+  padding: 7px 0; cursor: pointer; color: var(--ink-2);
+  font-size: var(--fs-sm); list-style: none;
+}
+/* 自己画三角：默认的 ▶ 在不同字号下位置会飘，而且和全站硬边风格不搭。 */
+.call-raw-block > summary::-webkit-details-marker { display: none; }
+.call-raw-block > summary::before {
+  content: '+'; flex: none; width: 10px;
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--muted);
+}
+.call-raw-block[open] > summary::before { content: '−'; }
+.call-raw-block > summary:hover { color: var(--ink); }
+.call-raw-len { font-size: var(--fs-xs); color: var(--muted); font-family: var(--font-mono); }
+.call-raw {
   margin: 0; padding: 10px 12px; border: 1px solid var(--line-soft);
   background: var(--surface); color: var(--ink); font-family: var(--font-mono);
-  font-size: var(--fs-sm); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 260px; overflow: auto;
+  font-size: var(--fs-xs); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 240px; overflow: auto;
 }
 .call-pager { justify-content: center; }
 .call-filters :deep(.el-select),
@@ -2044,6 +2177,4 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   .vision-strip { grid-template-columns: auto minmax(0, 1fr); }
   .vision-note { grid-column: 2; white-space: normal; }
 }
-@media (max-width: 900px) { .call-detail { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 620px) { .call-detail { grid-template-columns: 1fr; } }
 </style>

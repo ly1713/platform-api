@@ -1,0 +1,318 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "调用记录渲染出来",
+      "ok": true,
+      "detail": 12
+    },
+    {
+      "name": "折叠态每行 ≤ 90px（主行没被内容撑开）",
+      "ok": true,
+      "detail": [
+        65,
+        65,
+        65,
+        65,
+        65,
+        65,
+        65,
+        65,
+        65,
+        65,
+        65,
+        65
+      ]
+    },
+    {
+      "name": "一屏至少装得下 8 条折叠记录",
+      "ok": true,
+      "detail": 13
+    },
+    {
+      "name": "展开后能读到详情块",
+      "ok": true,
+      "detail": {
+        "height": 84,
+        "viewportH": 900,
+        "metrics": [
+          {
+            "label": "总计",
+            "value": "31k",
+            "hint": ""
+          },
+          {
+            "label": "输入",
+            "value": "28k",
+            "hint": ""
+          },
+          {
+            "label": "输出",
+            "value": "2.2k",
+            "hint": "含推理 1.1k"
+          }
+        ],
+        "facts": [
+          "耗时=67 s",
+          "HTTP=200",
+          "操作=understand_video",
+          "结束=2026/12/7 06:56:10",
+          "分组=g7"
+        ],
+        "hasFailure": false,
+        "headline": "",
+        "details": [
+          {
+            "summary": "原始计费用量\n1193 字",
+            "open": false,
+            "preVisible": false
+          }
+        ],
+        "detailScrollW": 1066,
+        "detailClientW": 1066,
+        "rawUsageChars": 0
+      }
+    },
+    {
+      "name": "展开整行 ≤ 240px（旧版 648px，不再占满整屏）",
+      "ok": true,
+      "detail": {
+        "height": 84,
+        "viewportH": 900
+      }
+    },
+    {
+      "name": "展开后整行不超过视口的三分之一",
+      "ok": true,
+      "detail": 0.09333333333333334
+    },
+    {
+      "name": "token 用量以「总计/输入/输出」呈现，不是原始 JSON",
+      "ok": true,
+      "detail": [
+        {
+          "label": "总计",
+          "value": "31k",
+          "hint": ""
+        },
+        {
+          "label": "输入",
+          "value": "28k",
+          "hint": ""
+        },
+        {
+          "label": "输出",
+          "value": "2.2k",
+          "hint": "含推理 1.1k"
+        }
+      ]
+    },
+    {
+      "name": "原始计费用量默认收起（用户看不见）",
+      "ok": true,
+      "detail": [
+        {
+          "summary": "原始计费用量\n1193 字",
+          "open": false,
+          "preVisible": false
+        }
+      ]
+    },
+    {
+      "name": "原始报文/完整报错给了可点开的入口",
+      "ok": true,
+      "detail": [
+        "原始计费用量\n1193 字"
+      ]
+    },
+    {
+      "name": "展开区没有横向溢出",
+      "ok": true,
+      "detail": {
+        "scrollW": 1066,
+        "clientW": 1066
+      }
+    },
+    {
+      "name": "点折叠块标题，原文真的展开",
+      "ok": true,
+      "detail": {
+        "before": false,
+        "after": true,
+        "open": true
+      }
+    },
+    {
+      "name": "失败记录给出报错结论",
+      "ok": true,
+      "detail": "上游 HTTP 502：[api_error] The origin web server did not return…"
+    },
+    {
+      "name": "报错结论是一句话而不是原文全铺",
+      "ok": true,
+      "detail": 61
+    },
+    {
+      "name": "390px 下整页没有横向溢出",
+      "ok": true,
+      "detail": {
+        "rowH": 118,
+        "docOverflowX": 0,
+        "detailOverflowX": 0
+      }
+    },
+    {
+      "name": "390px 下展开区自身没有横向溢出",
+      "ok": true,
+      "detail": {
+        "rowH": 118,
+        "docOverflowX": 0,
+        "detailOverflowX": 0
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "collapsed_heights": [
+      65,
+      65,
+      65,
+      65,
+      65,
+      65,
+      65,
+      65,
+      65,
+      65,
+      65,
+      65
+    ],
+    "rows_per_screen": 13,
+    "widest_usage_row_index": 4,
+    "widest_usage_chars": 1193,
+    "expanded": {
+      "height": 84,
+      "viewportH": 900,
+      "metrics": [
+        {
+          "label": "总计",
+          "value": "31k",
+          "hint": ""
+        },
+        {
+          "label": "输入",
+          "value": "28k",
+          "hint": ""
+        },
+        {
+          "label": "输出",
+          "value": "2.2k",
+          "hint": "含推理 1.1k"
+        }
+      ],
+      "facts": [
+        "耗时=67 s",
+        "HTTP=200",
+        "操作=understand_video",
+        "结束=2026/12/7 06:56:10",
+        "分组=g7"
+      ],
+      "hasFailure": false,
+      "headline": "",
+      "details": [
+        {
+          "summary": "原始计费用量\n1193 字",
+          "open": false,
+          "preVisible": false
+        }
+      ],
+      "detailScrollW": 1066,
+      "detailClientW": 1066,
+      "rawUsageChars": 0
+    },
+    "details_toggle": {
+      "before": false,
+      "after": true,
+      "open": true
+    },
+    "failed": {
+      "height": 176,
+      "viewportH": 900,
+      "metrics": [
+        {
+          "label": "总计",
+          "value": "31k",
+          "hint": ""
+        },
+        {
+          "label": "输入",
+          "value": "28k",
+          "hint": ""
+        },
+        {
+          "label": "输出",
+          "value": "2.2k",
+          "hint": "含推理 1.1k"
+        }
+      ],
+      "facts": [
+        "耗时=66 s",
+        "HTTP=502",
+        "操作=understand_video",
+        "结束=2026/12/7 06:56:10",
+        "错误分类=server",
+        "分组=g6"
+      ],
+      "hasFailure": true,
+      "headline": "上游 HTTP 502：[api_error] The origin web server did not return…",
+      "details": [
+        {
+          "summary": "原始计费用量\n1193 字",
+          "open": false,
+          "preVisible": false
+        },
+        {
+          "summary": "查看完整报错\n452 字",
+          "open": false,
+          "preVisible": false
+        }
+      ],
+      "detailScrollW": 1066,
+      "detailClientW": 1066,
+      "rawUsageChars": 0
+    },
+    "narrow": {
+      "rowH": 118,
+      "docOverflowX": 0,
+      "detailOverflowX": 0
+    }
+  },
+  "environment": {
+    "browser": "Chromium (Playwright, 1440x900 与 390x844 两档)",
+    "frontend": "vite dev :5201 (VITE_API_TARGET=http://127.0.0.1:9346)",
+    "api": "uvicorn :9346, PLATFORM_DATABASE_URL=sqlite:////tmp/audit/db.sqlite, PLATFORM_SERVE_FRONTEND=false",
+    "input": "真实鼠标事件（CDP Input 域）；折叠块用真实 click 验证 open 状态，不用 JS 改 v-model",
+    "data": "12 条调用记录，usage/error_message 字段长度与格式取自 NAS 生产真实报文（最长 usage 923 字 / 报错 202 字）",
+    "script": "scripts/acceptance_call_audit_density.py",
+    "note": "隔离实例，不是 NAS 生产；NAS 真实数据上的验收尚未跑过"
+  },
+  "problem": {
+    "symptom": "用户真机看到「调用审计页面一条内容占据一整块屏幕」",
+    "measured_before": {
+      "collapsed_row_px": 65,
+      "expanded_row_px": 648,
+      "viewport_px": 900,
+      "culprit": "供应商原始计费报文 JSON 862 字，塞进 339px 宽的网格列，单这一格就 402px 高",
+      "second": "报错原文 452 字直接铺开，占 94px"
+    },
+    "root_cause": "把上游原始报文当展示内容。usage 是供应商原样返回的 JSON，生产里有 8 种键组合（OpenAI prompt/completion 589 条、Gemini billing_usage 套壳 72 条、Anthropic input/output 31 条、缓存命中 32 条等），直接 JSON.stringify 铺到界面既不可读又吃掉整屏"
+  },
+  "design": {
+    "principle": "展开区只回答两个问题：这次调用花了多少 / 出错时到底错在哪。原始报文降到取证层。",
+    "structure": "左侧 token 用量（总计/输入/输出，缓存与推理作为子集脚注）+ 右侧事实键值对与折叠的原始数据",
+    "normalization": "web/src/utils/usage.ts 把 8 种上游形态归一成 3 个数；认不出的形态返回空数组，不编数字",
+    "collapse": "原生 <details>（el-collapse 未在 main.ts 按需注册，直接写标签等于渲染未知元素，折叠失效——实测踩过）"
+  }
+}
