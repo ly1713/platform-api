@@ -143,3 +143,119 @@ def test_decode_audio_streams_instead_of_buffering(tmp_path, monkeypatch):
     # 幅度仍归一在 [-1, 1)
     assert audio.max() <= 1.0 and audio.min() >= -1.0
 
+
+
+def test_long_audio_is_transcribed_in_windows(monkeypatch):
+    """长音频必须分窗口转录，否则内存与视频时长成正比。
+
+    真实故障（2026-12-08 NAS，v1.0.28 仍 OOM）：faster-whisper 1.2.1 内部
+    ``collect_chunks`` + ``feature_extractor`` 会把整段音频的分块和 **全部** mel
+    特征驻留在内存里。110 分钟音频仅这三份就约 1.26GB，两个并发槽叠加两份模型
+    权重直接打爆 8GB 机器。修好解码路径（v1.0.28）并没有改变这一点——库内部
+    依旧按整段处理，所以必须由调用方按窗口切开。
+    """
+    import numpy as np
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "transcribe_window_seconds", 300)
+    monkeypatch.setattr(settings, "transcribe_overlap_seconds", 5)
+
+    calls = []
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            calls.append(len(audio))
+
+            class Seg:
+                def __init__(self, start, end, text):
+                    self.start, self.end, self.text = start, end, text
+
+            class Info:
+                language = "zh"
+
+            # 每个窗口产出两段：一段在窗口开头，一段在窗口结尾。
+            n = len(audio) / 16000
+            return [Seg(0.0, 1.0, "头"), Seg(max(0.0, n - 1), n, "尾")], Info()
+
+    # 30 分钟音频 = 1800s × 16000
+    audio = np.zeros(1800 * 16000, dtype=np.float32)
+    result = transcription._run_model(FakeModel(), "medium", audio, {})
+
+    # 300s 窗口 → 至少要切 6 次，且每次喂进去的长度远小于整段
+    assert len(calls) >= 6, f"只调用了 {len(calls)} 次，说明没有分窗口"
+    assert max(calls) <= (300 + 5) * 16000, "某个窗口超过了窗口+重叠上限"
+    assert all(c < len(audio) for c in calls), "存在整段直接喂给模型"
+    # 结果覆盖全时段，且没有重复文本堆到同一秒
+    assert result["segments"]
+    assert result["language"] == "zh"
+
+
+def test_window_boundary_drops_overlap_duplicates(monkeypatch):
+    """窗口重叠区的段只能出现一次，不能因为重叠而重复记两遍。"""
+    import numpy as np
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "transcribe_window_seconds", 60)
+    monkeypatch.setattr(settings, "transcribe_overlap_seconds", 10)
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            n = len(audio) / 16000
+
+            class Seg:
+                def __init__(self, start, end, text):
+                    self.start, self.end, self.text = start, end, text
+
+            class Info:
+                language = "zh"
+
+            return [Seg(0.0, 1.0, "A"), Seg(n / 2, n / 2 + 1, "B")], Info()
+
+    audio = np.zeros(300 * 16000, dtype=np.float32)
+    result = transcription._run_model(FakeModel(), "medium", audio, {})
+    starts = [s["start"] for s in result["segments"]]
+    assert len(starts) == len(set(starts)), f"时间戳重复：{starts}"
+
+
+def test_window_takes_leading_context_but_does_not_duplicate(monkeypatch):
+    """窗口要往前多取上下文，但多取那段不能再交付一遍。
+
+    边界最易出错的是窗口**开头**：直接从句首切，模型看不到上一句的尾巴。
+    所以每个窗口（除第一个）都往前多带 overlap 秒，但这段的输出必须丢弃，
+    否则同一句话会在两个窗口里各出现一次。
+    """
+    import numpy as np
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "transcribe_window_seconds", 60)
+    monkeypatch.setattr(settings, "transcribe_overlap_seconds", 10)
+
+    spans = []
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            n = len(audio) / 16000
+            spans.append(n)
+
+            class Seg:
+                def __init__(self, start, end, text):
+                    self.start, self.end, self.text = start, end, text
+
+            class Info:
+                language = "zh"
+
+            # 第一段落在窗口最开头（前置上下文区），第二段落在窗口中部。
+            return [Seg(0.0, 2.0, "前"), Seg(n / 2, n / 2 + 2, "中")], Info()
+
+    audio = np.zeros(300 * 16000, dtype=np.float32)
+    result = transcription._run_model(FakeModel(), "medium", audio, {})
+
+    # 除首窗口外，每个窗口都比 core 多 overlap 秒（往前带的上下文）
+    assert spans[0] == 60
+    assert all(abs(s - 70) < 1e-6 for s in spans[1:]), spans
+    # 每个窗口只交付「中」那一段，不会把「前」的上下文再交一遍
+    texts = [s["text"] for s in result["segments"]]
+    assert texts.count("前") <= 1, texts

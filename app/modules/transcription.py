@@ -26,6 +26,24 @@ _model_key: tuple | None = None
 # 用普通 Lock 而非 asyncio.Lock：调用方跑在 asyncio.to_thread 的线程里。
 _model_lock = threading.Lock()
 
+_infer_lock = threading.Lock()
+_infer_sem: threading.Semaphore | None = None
+
+
+def _infer_slots() -> threading.Semaphore:
+    """限制同时进行的 whisper 推理数（默认 1）。
+
+    8 核机器上 medium/int8 自己就会吃掉所有核，两个槽同时推理不是「并行」而是
+    「互相拖慢 + 内存翻倍」。2026-12-08 NAS 实测：两个 110 分钟视频同时转录，
+    主机 swap 用了 2.9/4GB，反而比单跑更慢（单任务 421 分钟）。串行既省内存也更快。
+    """
+    global _infer_sem
+    if _infer_sem is None:
+        with _infer_lock:
+            if _infer_sem is None:
+                _infer_sem = threading.Semaphore(max(1, settings.transcribe_parallel))
+    return _infer_sem
+
 
 def _resolve_device(device: str) -> tuple[str, str]:
     """auto 时探测有无 CUDA，返回 (device, compute_type)。"""
@@ -120,8 +138,12 @@ def _decode_audio(media_path: str) -> "np.ndarray":
         raise RuntimeError("解码音频失败: " + " | ".join(tail))
     if not chunks:
         raise RuntimeError("解码音频失败: ffmpeg 没有输出音频数据（该文件可能没有音轨）")
+    # 拼接后**原地**归一：`audio = audio / 32768.0` 会再复制一整份。
+    # 110 分钟音频此处是 422MB，多一次除法就多 422MB，是两个槽被打爆的最后一根稻草。
     audio = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
-    return audio / 32768.0
+    del chunks
+    np.divide(audio, 32768.0, out=audio)
+    return audio
 
 
 def _transcribe_sync(media_path: str, options: dict) -> dict:
@@ -134,17 +156,84 @@ def _transcribe_sync(media_path: str, options: dict) -> dict:
 
 
 def _run_model(model, model_name: str, audio, options: dict) -> dict:
-    segments, info = model.transcribe(
-        audio,
-        language=options.get("language"),
-        word_timestamps=options.get("word_timestamps", False),
-        vad_filter=options.get("vad_filter", True),
-    )
-    seg_list = []
-    texts = []
-    for seg in segments:
-        seg_list.append({"start": round(seg.start, 2), "end": round(seg.end, 2), "text": seg.text.strip()})
-        texts.append(seg.text.strip())
+    """转录整段音频。长音频按窗口切开逐个送进模型。
+
+    **为什么不能整段直接喂**（2026-12-08 NAS，v1.0.28 仍 OOM 的真根因）：
+    faster-whisper 1.2.1 的 ``transcribe`` 内部做三件与音频等长的事——
+    ``collect_chunks`` 把整段切成块列表（一份完整拷贝）、
+    ``feature_extractor`` 对**全部**块算 mel 特征并存成 list、
+    再把这些特征一次性喂给 CTranslate2。110 分钟音频（6600s）实测：
+    音频 422MB + 分块 422MB + 特征 ~420MB ≈ 1.26GB，**与视频长短成正比**。
+    两个槽同时跑再加两份模型权重，8GB 机器必然被内核 OOM 杀掉。
+
+    按窗口切开后，库内部那三份只与窗口长度有关，与视频总长脱钩。
+    代价是窗口边界处的上下文损失——用较短的重叠区补偿，并丢弃重叠段以避免重复文本。
+    """
+    window = max(60, settings.transcribe_window_seconds)
+    overlap = max(0, min(settings.transcribe_overlap_seconds, window // 2))
+    sample_rate = 16000
+    step = window * sample_rate
+    pad = overlap * sample_rate
+
+    total = len(audio)
+    if total <= step + pad:
+        # 短视频（含绝大多数素材）走单次路径，行为和以前完全一致。
+        return _run_window(model, model_name, audio, options, offset=0.0)
+
+    seg_list: list[dict] = []
+    texts: list[str] = []
+    language = ""
+    pos = 0
+    while pos < total:
+        # 窗口往**前**多取 overlap 秒作为上下文：边界最易出错的地方是「窗口开头」，
+        # 直接从句首切会让模型看不到上一句的尾巴。多给的这段只用于理解，
+        # 其输出落在 [pos, pos+window) 之外，下面按时间戳丢弃，不会重复转录。
+        lead = min(pad, pos)
+        chunk = audio[pos - lead : pos + step]
+        piece = _run_window(
+            model, model_name, chunk, options, offset=(pos - lead) / sample_rate
+        )
+        language = language or piece["language"]
+        start_s = pos / sample_rate
+        cutoff = start_s + window
+        is_last = pos + step >= total
+        for seg in piece["segments"]:
+            # 前置上下文区的输出丢弃（已由上一窗口交付），保证每段只出现一次。
+            if seg["start"] < start_s:
+                continue
+            if seg["start"] >= cutoff and not is_last:
+                continue
+            seg_list.append(seg)
+            texts.append(seg["text"])
+        pos += step
+    return {
+        "language": language or "unknown",
+        "model": model_name,
+        "segments": seg_list,
+        "full_text": "\n".join(texts),
+    }
+
+
+def _run_window(model, model_name: str, audio, options: dict, *, offset: float) -> dict:
+    """在单个窗口上跑一次 ``transcribe``，并把时间戳平移回全局坐标。"""
+    with _infer_slots():
+        segments, info = model.transcribe(
+            audio,
+            language=options.get("language"),
+            word_timestamps=options.get("word_timestamps", False),
+            vad_filter=options.get("vad_filter", True),
+        )
+        seg_list = []
+        texts = []
+        for seg in segments:
+            seg_list.append(
+                {
+                    "start": round(seg.start + offset, 2),
+                    "end": round(seg.end + offset, 2),
+                    "text": seg.text.strip(),
+                }
+            )
+            texts.append(seg.text.strip())
     return {
         "language": info.language,
         "model": model_name,

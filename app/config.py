@@ -137,6 +137,15 @@ class Settings(BaseSettings):
     qr_chrome_profile_dir: Path | None = None
     # worker 并发槽数（下载/转录重活，单机几十条/天，低并发即可）
     worker_concurrency: int = 2
+    # 同时进行的 whisper 推理数。与 worker 槽位分开配置：转录任务可以排队领在槽里，
+    # 但真正的推理要串行，否则 8 核机器上两个 medium 模型互相拖慢、内存翻倍。
+    transcribe_parallel: int = 1
+    # 长音频按窗口切开转录（秒），以及窗口间重叠（秒）。
+    # faster-whisper 内部会把整段音频的分块与 mel 特征全部驻留内存，与视频时长成正比：
+    # 110 分钟音频约 1.26GB/任务（2026-12-08 NAS OOM 事故的根因）。切成窗口后，
+    # 库内部那几份只与窗口长度相关，与视频总长脱钩。
+    transcribe_window_seconds: int = 300
+    transcribe_overlap_seconds: int = 5
     # 连续下载之间的最小间隔（秒）。抖音/CDN 对密集直链请求敏感，批量同步会一次入队
     # 几十条下载，必须拉开间隔（照抄抖小云在下载循环里的 Task.Delay）。
     # 保守档：抖小云是 random(1,4)s，我们取更慢的 4~10s，宁可慢也不触发风控。
