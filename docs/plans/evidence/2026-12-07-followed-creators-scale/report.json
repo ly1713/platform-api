@@ -1,0 +1,108 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "列表渲染的博主数明显超过旧的 200 上限（≥300）",
+      "ok": true,
+      "detail": {
+        "cards": 477
+      }
+    },
+    {
+      "name": "「跟踪中」计数与实际渲染的卡片数一致",
+      "ok": true,
+      "detail": {
+        "badge": "跟踪中 477",
+        "cards": 477
+      }
+    },
+    {
+      "name": "列表最后一位博主名字非空",
+      "ok": true,
+      "detail": "X"
+    },
+    {
+      "name": "能搜索到第 477 位博主（旧版此人不在库里）",
+      "ok": true,
+      "detail": {
+        "query": "X",
+        "found": 380
+      }
+    },
+    {
+      "name": "归档箱里仍有已归档的博主（刷新没有把他们复活到主列表）",
+      "ok": true,
+      "detail": {
+        "archived": 34
+      }
+    },
+    {
+      "name": "390px 下整页没有横向溢出",
+      "ok": true,
+      "detail": {
+        "cards": 477,
+        "trackBadge": "跟踪中 477",
+        "firstCard": "逐",
+        "lastCard": "X",
+        "grid": {
+          "y": 619,
+          "h": 121116
+        },
+        "empty": null,
+        "vh": 844,
+        "docH": 121765,
+        "docOverflowX": 0
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "initial": {
+      "cards": 477,
+      "trackBadge": "跟踪中 477",
+      "firstCard": "逐",
+      "lastCard": "X",
+      "grid": {
+        "y": 357,
+        "h": 42785
+      },
+      "empty": null,
+      "vh": 900,
+      "docH": 43173,
+      "docOverflowX": 0
+    },
+    "last_name": "X",
+    "after_search": {
+      "cards": 380,
+      "trackBadge": "跟踪中 477",
+      "firstCard": "逐",
+      "lastCard": "X",
+      "grid": {
+        "y": 357,
+        "h": 34191
+      },
+      "empty": null,
+      "vh": 900,
+      "docH": 34578,
+      "docOverflowX": 0
+    },
+    "archive_text": "归档\n34\n关闭\n⌕\nr\nruoyi-ai开源团队\n粉丝 1,916·归档于 12/06 11:39\n复原\n快\n快乐\n粉丝 73·归档于 12/06 11:39\n复原\n坚\n坚挺的糖果\n粉丝 113·归档于 12/06 11:37\n复原\n小\n小耿汉堡\n粉丝 29.7万·归档于 12/05 16:33\n复原\n夭\n夭夭\n粉丝 901·归档于 12/05 16:33\n复原\nl\nliangdon\n粉丝 135·归档于 12/05 16:32\n复原\n泓\n泓儒OPC_刘铭帅\n粉丝 11·归档于 12/05 16:32\n复原\n花\n花花呀\n粉丝 99·归档于 12/05 16:32\n复原\n洋\n洋哥房产本地推 Ad\n粉丝 1,430·归档于 12/05 16:32\n复原\n猴\n猴子不捞月亮\n粉丝 136·归档于 12/05 16:32\n复原\n志\n志晧在泓儒opc\n粉丝 171·归档于 12/05 16:32\n复",
+    "archived_count": 34,
+    "narrow": {
+      "cards": 477,
+      "trackBadge": "跟踪中 477",
+      "firstCard": "逐",
+      "lastCard": "X",
+      "grid": {
+        "y": 619,
+        "h": 121116
+      },
+      "empty": null,
+      "vh": 844,
+      "docH": 121765,
+      "docOverflowX": 0
+    }
+  }
+}

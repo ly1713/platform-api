@@ -13,12 +13,17 @@
         ? '从平台拉取「我关注的人」。关注列表默认开始跟踪；某个博主名下视频要单独手动开启'
         : '小红书 / 知乎暂不支持自动导入关注列表，请用「新建跟踪」手动填写博主 ID'">
         <button class="ui-btn" :loading="refreshing" :disabled="!currentAccount || !canImportFollowings" @click="refresh(false)">
-          {{ refreshing ? '拉取中…' : '导入我的关注' }}
+          {{ refreshing ? `拉取中 ${refreshElapsed}s…` : '导入我的关注' }}
         </button>
       </el-tooltip>
       <el-tooltip content="忽略缓存立即重拉（仍受平台风控冷却限制，请勿频繁点击）">
         <button class="ui-btn" :disabled="refreshing || !currentAccount || !canImportFollowings" @click="refresh(true)">强制刷新</button>
       </el-tooltip>
+      <!-- 关注几百人时一次全量拉取是分钟级的（每页 20 条 + 页间 2~10s 等待）。
+           不给这句话，用户会以为卡死；给一句，就知道该等而不是去连点。 -->
+      <span v-if="refreshing" class="refresh-hint">
+        正在逐页拉取关注列表（每页 20 条，已等待 {{ refreshElapsed }} 秒）。关注越多越慢，请勿重复点击。
+      </span>
       <span class="grow" />
       <span class="ui-badge">跟踪中 {{ accountRows.length }}</span>
       <span class="ui-badge ok">已开启 {{ enabledCount }}</span>
@@ -564,6 +569,11 @@ const accounts = ref<Account[]>([])
 const rows = ref<TrackRow[]>([])
 const loading = ref(false)
 const refreshing = ref(false)
+// 刷新耗时是**分钟级**的：抖音关注列表每页固定 20 条，关注 500+ 人就要翻 20~30
+// 页，页间还有 2~10s 随机等待。原来只有一个「拉取中…」按钮文字，几分钟没有任何
+// 变化，用户只会以为卡死了然后去连点（连点会触发平台风控）。这里给出已等待秒数。
+const refreshElapsed = ref(0)
+let refreshTimer: ReturnType<typeof setInterval> | null = null
 const cooling = ref(false)
 const activePlatform = ref('douyin')
 const activeAccountId = ref('')
@@ -832,6 +842,8 @@ function switchAccount(id: string) {
 async function refresh(force: boolean) {
   if (!currentAccount.value) return
   refreshing.value = true
+  refreshElapsed.value = 0
+  refreshTimer = setInterval(() => { refreshElapsed.value += 1 }, 1000)
   try {
     const data = await apiCall('refresh_api_followed_creators_refresh_post', {}, { body: {
       account_id: currentAccount.value.id, force,
@@ -839,13 +851,20 @@ async function refresh(force: boolean) {
     cooling.value = !!data.cooling
     if (data.cooling) ElMessage({ message: '平台风控冷却中，当前展示缓存数据', type: 'warning' })
     else if (data.cached) ElMessage.info(`使用了缓存（${data.count} 位）`)
-    else ElMessage.success(`已导入 ${data.count} 位关注博主`
-      + (data.unfollowed ? `，其中 ${data.unfollowed} 位已取关并关闭同步` : ''))
+    else {
+      // 平台关注数 ≠ 列表新增数，差额必须解释清楚：归档是用户自己的决定，
+      // 刷新不会推翻它，但不说明白就成了「拉了 508 个怎么才多 474 个」的静默。
+      ElMessage.success(
+        `已导入 ${data.count} 位关注博主`
+        + (data.archived ? `，其中 ${data.archived} 位你已归档，保持归档未动` : ''),
+      )
+    }
     await load()
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.detail || '拉取失败')
   } finally {
     refreshing.value = false
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null }
   }
 }
 
@@ -1272,6 +1291,9 @@ onMounted(async () => {
 
 <style scoped>
 .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+
+/* 分钟级刷新时的一句话进度提示：中等强调，不抢按钮的视觉重量 */
+.refresh-hint { flex-basis: 100%; font-size: var(--fs-xs); color: var(--muted); }
 
 /* 账号级同步总开关已移到「账号中心」；本页每条订阅仍各自有开关。 */
 .ui-switch[disabled] { opacity: .45; cursor: not-allowed; }

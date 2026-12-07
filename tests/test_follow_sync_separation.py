@@ -70,7 +70,8 @@ def test_refresh_enables_relation_but_not_video_sync(client, session, monkeypatc
 
     acc = _account(session, platform="bilibili")
 
-    async def _list(credential, limit=200):
+    # 绑到类上 → self 占第一个位置参数；limit 必须能接收 None（refresh 显式传全量）。
+    async def _list(self, credential, limit=None):
         return [{"author_id": "1001", "author_name": "老饭骨", "avatar": "a.jpg"}]
 
     monkeypatch.setattr(BilibiliAdapter, "list_followings", _list)

@@ -748,13 +748,20 @@ class DouyinAdapter:
             return out[:limit]
         return out[:limit]
 
-    async def _list_followings(self, cookie: str, sec_user_id: str, limit: int = 50) -> list[dict]:
-        """关注列表。解析防御式：字段缺失/请求失败都只返回已拿到的部分。"""
+    async def _list_followings(self, cookie: str, sec_user_id: str, limit: int | None = 50) -> list[dict]:
+        """关注列表（精简版，供「添加订阅」弹窗选源）。解析防御式。
+
+        ``limit=None`` = 拉全；默认仍留 50，因为弹窗是给人**挑一个**用的，
+        拉 500 个纯属浪费 25 页的等待时间。真正需要「我关注的全部人」的是
+        ``list_followings``（关注列表页），两边不要混用。
+        """
         out: list[dict] = []
         offset = 0
         count = 20
+        pages = 0
         try:
-            while len(out) < limit:
+            while (limit is None or len(out) < limit) and pages < 300:
+                pages += 1
                 data = await following_list(cookie, sec_user_id, offset=str(offset), count=str(count))
                 if not data or data.get("status_code") != 0:
                     break
@@ -766,19 +773,29 @@ class DouyinAdapter:
                     if not sec_uid:
                         continue
                     out.append({"remote_id": sec_uid, "title": f.get("nickname", "")})
-                    if len(out) >= limit:
+                    if limit is not None and len(out) >= limit:
                         break
                 if not data.get("has_more"):
                     break
-                # 抖小云按服务端返回的 offset 翻页（不是自己累加）
-                offset = int(data.get("offset") or (offset + count))
+                # 抖小云按服务端返回的 offset 翻页（不是自己累加）；缺失才累加。
+                raw_nxt = data.get("offset")
+                nxt = _int_or_zero(raw_nxt) if raw_nxt not in (None, "") else offset + count
+                if nxt <= offset:      # offset 不前进 = 平台在重复同一页
+                    break
+                offset = nxt
                 await _pace()      # 翻页之间随机等待（照抄抖小云）
         except (httpx.HTTPError, ValueError):
-            return out[:limit]
-        return out[:limit]
+            pass
+        return out if limit is None else out[:limit]
 
-    async def list_followings(self, credential: dict, limit: int = 200) -> list[dict]:
+    async def list_followings(self, credential: dict, limit: int | None = None) -> list[dict]:
         """关注的博主**富列表**（供「关注博主」页）：真头像/昵称/签名/认证/主页/粉丝数。
+
+        ``limit=None``（默认）= **拉到平台说完为止**，不设人为上限。这里曾经硬编码
+        ``limit=200``，而调用方 ``followed_creators.refresh()`` 又不传参，结果是
+        关注 500+ 人的账号只入库前 200 个（线上实测：平台 total=508，库里恰好
+        200 行同一批创建），剩下的人既不报错也永远进不来。**列表取数不应有隐藏
+        上限**，要控量请由调用方显式传 limit。
 
         列表：``/aweme/v1/web/user/following/list`` 分页（offset/count）。
         关注列表响应里每个用户**自带** ``follower_count``（实测 189/200 有值），
@@ -792,8 +809,17 @@ class DouyinAdapter:
         out: list[dict] = []
         offset = 0
         count = 20
+        pages = 0
+        # 抖音关注列表**每页恒为 20 条**（count 传 50/100 实测仍只回 20），所以
+        # 拉全 500+ 人必然要翻 20~30 页，页间还有 2~10s 随机等待。停止条件必须
+        # 覆盖平台的三种抽风方式，否则不是「静默截断」就是「死循环」：
+        #   * ``has_more`` 为假 → 平台说没有了；
+        #   * ``offset`` 不前进 → 平台在重复同一页，再请求也是白打（会把自己风控掉）；
+        #   * 翻页次数兜底 —— 万一 has_more 恒真且 offset 一直涨，没有这道闸门
+        #     就是对着平台无限请求。300 页 = 6000 人，远超任何真实账号。
         try:
-            while len(out) < limit:
+            while (limit is None or len(out) < limit) and pages < 300:
+                pages += 1
                 data = await following_list(cookie, sec_user_id, offset=str(offset), count=str(count))
                 if data is None:
                     break
@@ -827,15 +853,24 @@ class DouyinAdapter:
                             "raw": f,
                         }
                     )
-                    if len(out) >= limit:
+                    if limit is not None and len(out) >= limit:
                         break
                 if not data.get("has_more"):
                     break
-                offset = int(data.get("offset") or (offset + count))
+                # 抖小云按服务端返回的 offset 翻页（不是自己累加）；响应里**没有**
+                # offset 字段时才退回累加。注意不能把"缺失"和"值为 0"混为一谈：
+                # 平台确实可能返回 offset=0 表示「下一页从这里开始」，用 falsy
+                # 判断会把它当成缺失。
+                raw_nxt = data.get("offset")
+                nxt = _int_or_zero(raw_nxt) if raw_nxt not in (None, "") else offset + count
+                # offset 不前进 = 平台在重复同一页，再请求也是死循环。
+                if nxt <= offset:
+                    break
+                offset = nxt
                 await _pace()      # 翻页之间随机等待（照抄抖小云）
         except (httpx.HTTPError, ValueError):
             pass
-        return out[:limit]
+        return out if limit is None else out[:limit]
 
     async def fetch_source(
         self, credential: dict, source_type: str, remote_id: str, limit: int, *, full: bool = False

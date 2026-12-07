@@ -45,6 +45,11 @@ router = APIRouter(
 _PLATFORMS = {"bilibili", "douyin"}
 
 # 逐条补粉丝/获赞的上限（避免关注几百人时刷新过慢；超出留 0，UI 显示 —）
+#
+# 只在 B站这类「关注列表接口不返回粉丝数」的平台才需要逐条补（每次一个请求，
+# 带 24h 缓存）。抖音的关注列表响应里每个用户**自带** follower_count，补全对
+# 它只是重复劳动，却会把上限 60 变成「第 61 个人开始粉丝数显示 —」的假缺口。
+# 因此这个上限只约束真正需要联网补的平台，不参与「拉了多少人」的判定。
 _STATS_ENRICH_CAP = 60
 
 
@@ -254,7 +259,12 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
         credential = decrypt_credential(account.credential.ciphertext)
 
         async def _fetch():
-            return await lister(credential)
+            # 显式传 ``limit=None`` = 拉全，不依赖适配器默认值。这里曾经是
+            # ``lister(credential)``：适配器默认 limit=200，于是关注 508 人的
+            # 账号只入库前 200 个（线上实测 id 1–200 同一批创建），剩下的既不
+            # 报错也永远进不来。**「取我的全部关注」是一个不允许有上限的操作**，
+            # 依赖别人给的默认值就等于把上限藏起来了。
+            return await lister(credential, limit=None)
 
         try:
             items = await fetch_cache.single_flight(cache_key, _fetch)
@@ -288,12 +298,17 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
     }
 
     count = 0
+    archived_seen = 0
     for item in items:
         author_id = str(item.get("author_id") or "").strip()
         if not author_id:
             continue
         count += 1
         sub = existing.get(author_id)
+        if sub is not None and sub.deleted_at is not None:
+            # 平台仍在关注、但用户归档过：计入「保持归档」的提示人数，
+            # 让前端能解释「拉了多少人 / 其中多少在归档里」。
+            archived_seen += 1
         if sub is None:
             # 新关注：默认**开启关注关系跟踪**（对齐抖小云：关注列表默认同步），
             # 但「同步该博主名下视频」（sync_videos）默认关闭，需要用户手动打开。
@@ -307,9 +322,19 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
             )
             db.add(sub)
         else:
-            # 之前取消关注过（软删）：平台侧仍在关注 → 复活该行，并保持用户原来的开关。
-            if sub.deleted_at is not None:
-                sub.deleted_at = None
+            # **归档是用户意图，刷新不许推翻。**
+            #
+            # 这里原来会无脑复活软删行（``sub.deleted_at = None``），理由是"平台
+            # 侧还在关注，所以不是取关"。但「归档」按钮在界面上明确写着
+            # 「归档后它不再出现在关注列表」——用户点归档就是要求它别回来。
+            # 两者的区别不是数据，而是**意图**：这条行只会在用户点归档时被软删，
+            # 平台上真取关我们从来不去动它（见函数末尾"不回收已取关的人"）。
+            # 所以「有软删时间戳」= 用户归档过，与平台是否还关注无关。
+            #
+            # 这个缺陷被"只拉前 200 个"长期掩盖：关注 500+、归档 34 个时，大部分
+            # 归档的人根本不在前 200 条里，永远遇不到。一旦取数改成拉全（本次
+            # 修复），下一次刷新就会把 33 个归档博主一次性全部拽回列表。
+            # 保持归档状态，只更新资料（昵称/头像可能变了），不动 deleted_at。
             if not sub.title:
                 sub.title = str(item.get("author_name") or author_id)
         # 顺带补一次标题（昵称可能改过）
@@ -333,7 +358,7 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
     # 原因：平台关注列表可能因为分页/风控只返回一部分，若据此判定"取关了"并关闭同步，
     # 会把用户明明开着的同步误关掉。要停止跟踪某个人，请显式「移除」。
     db.commit()
-    return {"count": count, "cached": from_cache, "cooling": cooling}
+    return {"count": count, "cached": from_cache, "cooling": cooling, "archived": archived_seen}
 
 
 class ToggleIn(BaseModel):

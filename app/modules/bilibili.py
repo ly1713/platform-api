@@ -349,8 +349,12 @@ class BilibiliAdapter:
             if f.get("mid") is not None
         ]
 
-    async def list_followings(self, credential: dict, limit: int = 200) -> list[dict]:
+    async def list_followings(self, credential: dict, limit: int | None = None) -> list[dict]:
         """关注的 UP 主**富列表**（供「关注博主」页）：真头像/昵称/签名/主页 + 粉丝数。
+
+        ``limit=None``（默认）= 拉到平台说完为止。这里和抖音适配器踩过同一个坑：
+        默认值曾硬编码 200，而调用方不传参，导致关注超过 200 人的账号只入库前
+        200 个，剩下的静默消失、不报错。取数不该有隐藏上限。
 
         - 列表：``/x/relation/followings`` 分页（pn/ps，每页 50）。
         - 粉丝：由 API 层带 24h 缓存补全（此处不逐条请求）。
@@ -365,7 +369,10 @@ class BilibiliAdapter:
         page = 1
         try:
             async with _http() as client:
-                while len(out) < limit:
+                # 页数兜底：B站正常按 total 停，但万一 total 缺失且 has_more 语义
+                # 变化，没有这道闸门就是无限翻页（412 风控敏感，等于自爆）。
+                # 100 页 × 50 = 5000 人，已远超真实账号。
+                while (limit is None or len(out) < limit) and page <= 100:
                     resp = await client.get(
                         _FOLLOWINGS,
                         params={"mid": mid, "pn": str(page), "ps": str(page_size)},
@@ -400,7 +407,7 @@ class BilibiliAdapter:
                                 "raw": f,
                             }
                         )
-                        if len(out) >= limit:
+                        if limit is not None and len(out) >= limit:
                             break
                     total = int(data.get("total") or 0)
                     # 以 total 为权威停止条件；缺 total 时靠「空页」兜底（下方 if not rows）。
@@ -411,7 +418,7 @@ class BilibiliAdapter:
         except (httpx.HTTPError, ValueError):
             pass
         # 粉丝数不在此处逐条请求（无缓存会重复打平台）：由 API 层带 24h 缓存补全。
-        return out[:limit]
+        return out if limit is None else out[:limit]
 
     async def fetch_follower_count(self, credential: dict, vmid: str) -> int:
         """单个 UP 主的粉丝数（供 API 层带缓存调用）。失败返回 0。"""

@@ -196,3 +196,158 @@ async def test_douyin_list_followings_tolerates_errors(monkeypatch):
     adapter = douyin.DouyinAdapter()
     # 网络异常降级为空列表（不抛）
     assert await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"}) == []
+
+
+# ---------------------------------------------------------------- 深分页（回归）
+
+
+def _paged_douyin(monkeypatch, *, total_pages: int, per_page: int = 20, total: int | None = None):
+    """构造一个会真翻页的抖音关注列表替身，记录翻了几页。"""
+    from app.modules import douyin
+
+    state = {"page": 0, "requests": 0}
+
+    async def fake_following_list(cookie, sec_user_id, offset="0", count="20"):
+        state["requests"] += 1
+        page = int(offset) // per_page
+        state["page"] = page
+        start = page * per_page
+        rows = [
+            {
+                "sec_uid": f"SEC{start + i}",
+                "nickname": f"博主{start + i}",
+                "follower_count": 100 + start + i,
+                "avatar_larger": {"url_list": [f"https://a/{start + i}.jpg"]},
+            }
+            for i in range(per_page)
+        ]
+        has_more = page + 1 < total_pages
+        return {
+            "status_code": 0,
+            "followings": rows,
+            "has_more": has_more,
+            "offset": start + per_page,
+            "total": total if total is not None else total_pages * per_page,
+        }
+
+    monkeypatch.setattr(douyin, "following_list", fake_following_list)
+    return douyin, state
+
+
+@pytest.mark.asyncio
+async def test_douyin_list_followings_default_is_unlimited(monkeypatch):
+    """默认（limit=None）必须拉全平台所有关注，不能被隐藏的 200 截断。
+
+    这是线上真实故障的回归：关注 508 人，库里只有 200 行同一批创建。
+    根因是适配器默认 `limit=200` + 调用方不传参。
+    """
+    douyin, state = _paged_douyin(monkeypatch, total_pages=26)   # 26 页 × 20 = 520
+    adapter = douyin.DouyinAdapter()
+
+    out = await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"})
+
+    assert len(out) == 520, "默认调用必须拉全，不能停在 200"
+    assert state["requests"] == 26, "应翻完 26 页"
+    assert out[0]["author_id"] == "SEC0"
+    assert out[-1]["author_id"] == "SEC519", "最后一页的博主也要在"
+
+
+@pytest.mark.asyncio
+async def test_douyin_list_followings_explicit_limit_still_honored(monkeypatch):
+    """显式传 limit 仍然要生效（控量能力不能被这次改动弄丢）。"""
+    douyin, state = _paged_douyin(monkeypatch, total_pages=26)
+    adapter = douyin.DouyinAdapter()
+
+    out = await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"}, limit=45)
+
+    assert len(out) == 45
+    assert state["requests"] == 3, "45 条只需翻 3 页（20+20+5）"
+
+
+@pytest.mark.asyncio
+async def test_douyin_list_followings_stops_when_offset_does_not_advance(monkeypatch):
+    """平台 offset 不前进时必须停，否则就是对平台无限请求（等于自爆风控）。"""
+    from app.modules import douyin
+
+    state = {"requests": 0}
+
+    async def stuck_offset(cookie, sec_user_id, offset="0", count="20"):
+        state["requests"] += 1
+        return {
+            "status_code": 0,
+            "followings": [{"sec_uid": "SEC_SAME", "nickname": "重复"}],
+            "has_more": True,       # 一直说有下一页
+            "offset": 0,            # 但 offset 永远不动
+            "total": 999,
+        }
+
+    monkeypatch.setattr(douyin, "following_list", stuck_offset)
+    adapter = douyin.DouyinAdapter()
+    out = await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"})
+
+    assert state["requests"] == 1, "offset 不前进，第二次请求就不该发出去"
+    assert [c["author_id"] for c in out] == ["SEC_SAME"]
+
+
+@pytest.mark.asyncio
+async def test_douyin_list_followings_has_page_cap(monkeypatch):
+    """has_more 恒真 + offset 一直涨时的页数闸门（防止无限翻页）。"""
+    from app.modules import douyin
+
+    async def endless(cookie, sec_user_id, offset="0", count="20"):
+        n = int(offset)
+        return {
+            "status_code": 0,
+            "followings": [{"sec_uid": f"S{n}", "nickname": f"n{n}"}],
+            "has_more": True,
+            "offset": n + 1,        # 每次都前进，但永远没有尽头
+            "total": 10 ** 9,
+        }
+
+    monkeypatch.setattr(douyin, "following_list", endless)
+    adapter = douyin.DouyinAdapter()
+    out = await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"})
+
+    assert len(out) == 300, "300 页闸门：不能真的无限翻下去"
+
+
+# ---------------------------------------------------------------- B站默认不限
+
+
+@pytest.mark.asyncio
+async def test_bilibili_list_followings_default_is_unlimited(monkeypatch):
+    """B站同一个坑：默认 limit 也必须是「不限」，不能停在 200。"""
+    from app.modules import bilibili
+
+    page_size = 50
+    pages_total = 6          # 6 × 50 = 300 > 200
+    state = {"requests": 0}
+
+    class _Pag:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None, cookies=None):
+            state["requests"] += 1
+            pn = int((params or {}).get("pn", 1))
+            start = (pn - 1) * page_size
+            return _FakeResp({
+                "code": 0,
+                "data": {
+                    "total": pages_total * page_size,
+                    "list": [
+                        {"mid": start + i, "uname": f"up{start + i}", "face": ""}
+                        for i in range(page_size)
+                    ],
+                },
+            })
+
+    monkeypatch.setattr(bilibili, "_client", lambda *a, **k: _Pag())
+    adapter = bilibili.BilibiliAdapter()
+    out = await adapter.list_followings({"dedeuserid": "999"})
+
+    assert len(out) == 300, "默认必须拉全 300，不能停在 200"
+    assert state["requests"] == pages_total

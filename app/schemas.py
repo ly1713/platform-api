@@ -1253,6 +1253,10 @@ class FollowedRefreshOut(BaseModel):
     count: int
     cached: bool = False
     cooling: bool = False
+    # 平台上仍然关注、但用户已归档的人数。刷新**不会**把他们拽回列表（归档是
+    # 用户意图），但也不能让用户以为"拉了 508 个怎么只多出来 474 个"——
+    # 数字对不上必须有解释，否则就是又一次"静默"。
+    archived: int = 0
 
 
 class UnfollowOut(BaseModel):

@@ -824,6 +824,7 @@ export interface FollowedRefreshOut {
   "count": number
   "cached"?: boolean
   "cooling"?: boolean
+  "archived"?: number
 }
 
 /** FsEntryOut */

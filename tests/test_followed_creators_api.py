@@ -28,8 +28,13 @@ def _account(session, platform="bilibili", name="主号"):
 
 
 def _fake_followings(items):
-    async def _list(credential, limit=200):
-        return items
+    # 这个替身被 setattr 到**类**上，所以它会被当成方法绑定，`self` 会占掉第一个
+    # 位置参数。签名必须写成 (self, credential, limit=None)：
+    #   * 少写 self → 参数整体错位一个（历史上就是 `_list(credential, limit=200)`）；
+    #   * 一旦调用方改成 `lister(credential, limit=None)`，错位 + 关键字冲突
+    #     直接 TypeError: got multiple values for argument 'limit'。
+    async def _list(self, credential, limit=None):
+        return items if limit is None else items[:limit]
 
     return _list
 
@@ -390,9 +395,10 @@ def test_job_status_endpoint_resolves_sync_run(client, session):
 def _counting_followings(items):
     calls = {"n": 0}
 
-    async def _list(credential, limit=200):
+    # 同 _fake_followings：绑到类上 → 必须带 self，且 limit 要能接收 None。
+    async def _list(self, credential, limit=None):
         calls["n"] += 1
-        return items
+        return items if limit is None else items[:limit]
 
     return _list, calls
 
@@ -435,8 +441,69 @@ def test_sync_marks_from_creator_avatar_in_subscriptions(client, session, monkey
     assert mine["creator_avatar"] == "http://a/1.jpg"
 
 
+def test_refresh_keeps_archived_creator_archived(client, session, monkeypatch):
+    """**归档是用户意图，刷新不许推翻**（回归：修复"只拉前 200 个"时暴露的缺陷）。
+
+    线上真身：关注 508 人、库里 204 行、其中 34 个是用户归档过的。旧代码只拉
+    前 200 条，"拉全"之后每次刷新都会把归档的 33 个人一次性拽回关注列表——
+    而归档按钮在界面上写的是「归档后它不再出现在关注列表」。
+
+    关键区别是**意图**而不是数据：这条行只在用户点归档时被软删，平台侧真取关
+    我们从来不动（见 refresh 末尾"不回收已取关的人"）。所以"有软删时间戳"就是
+    "用户归档过"，与平台是否还关注无关。
+    """
+    from app.modules.bilibili import BilibiliAdapter
+
+    acc = _account(session)
+    monkeypatch.setattr(
+        BilibiliAdapter, "list_followings",
+        _fake_followings([_author("1001"), _author("1002", "影视飓风")]),
+    )
+    client.post("/api/followed-creators/refresh", json={"account_id": acc.id})
+    sub = session.query(Subscription).filter_by(remote_id="1002").one()
+    assert client.delete(f"/api/followed-creators/{sub.id}").status_code == 200
+
+    # 平台侧仍然关注这个人 → 刷新会拿到他
+    monkeypatch.setattr(
+        BilibiliAdapter, "list_followings",
+        _fake_followings([_author("1001"), _author("1002", "影视飓风")]),
+    )
+    client.post("/api/followed-creators/refresh", json={"account_id": acc.id, "force": True})
+
+    session.expire_all()
+    row = session.get(Subscription, sub.id)
+    assert row.deleted_at is not None, "归档过的人被刷新复活了（用户意图被推翻）"
+    live = [r["author_id"] for r in client.get("/api/followed-creators").json()]
+    assert "1002" not in live, "归档的人不该重新出现在关注列表"
+    archived = [r["author_id"] for r in client.get("/api/followed-creators?archived=true").json()]
+    assert "1002" in archived, "他应该仍然在归档箱里"
+
+
+def test_refresh_updates_archived_creator_profile_without_unarchiving(client, session, monkeypatch):
+    """归档的人也要更新资料（昵称/头像会变），但**保持归档**。"""
+    from app.modules.bilibili import BilibiliAdapter
+
+    acc = _account(session)
+    monkeypatch.setattr(BilibiliAdapter, "list_followings", _fake_followings([_author("1001", "旧名")]))
+    client.post("/api/followed-creators/refresh", json={"account_id": acc.id})
+    sub = session.query(Subscription).filter_by(remote_id="1001").one()
+    client.delete(f"/api/followed-creators/{sub.id}")
+
+    monkeypatch.setattr(
+        BilibiliAdapter, "list_followings",
+        _fake_followings([_author("1001", "新名", avatar="http://a/new.jpg")]),
+    )
+    client.post("/api/followed-creators/refresh", json={"account_id": acc.id, "force": True})
+
+    session.expire_all()
+    row = session.get(Subscription, sub.id)
+    assert row.deleted_at is not None, "资料更新不该顺手把归档解掉"
+    assert row.title == "新名", "归档状态下昵称仍应更新"
+    assert "1001" not in [r["author_id"] for r in client.get("/api/followed-creators").json()]
+
+
 def test_reimport_revives_soft_deleted_creator(client, session, monkeypatch):
-    """取消关注（软删）后平台侧仍在关注：刷新要复活该行，而不是因唯一约束永久消失。"""
+    """**显式复原**才能把归档的人拿回来（这是用户主动动作，与刷新无关）。"""
     from app.modules.bilibili import BilibiliAdapter
 
     acc = _account(session)
@@ -447,11 +514,16 @@ def test_reimport_revives_soft_deleted_creator(client, session, monkeypatch):
     session.expire_all()
     assert session.get(Subscription, sub_id).deleted_at is not None
 
-    # 再次刷新：平台仍返回该博主 → 应复活同一行，而不是新建/消失
+    # 刷新**不会**复活（归档是用户意图，见 test_refresh_keeps_archived_creator_archived）
     client.post("/api/followed-creators/refresh", json={"account_id": acc.id, "force": True})
     session.expire_all()
+    assert session.get(Subscription, sub_id).deleted_at is not None
+
+    # 只有显式「复原」才把同一行拿回来（不新建行，也不丢素材/资料）
+    assert client.post(f"/api/followed-creators/{sub_id}/restore").status_code == 200
+    session.expire_all()
     rows = session.query(Subscription).filter_by(source_type="creator").all()
-    assert len(rows) == 1
+    assert len(rows) == 1, "复原应复用同一行，不能新建"
     assert rows[0].id == sub_id and rows[0].deleted_at is None
     listed = client.get("/api/followed-creators").json()
     assert any(x["id"] == sub_id for x in listed)
