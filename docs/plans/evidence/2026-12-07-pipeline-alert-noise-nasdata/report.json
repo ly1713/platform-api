@@ -1,0 +1,347 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "告警折叠态只有一行摘要（旧版 78 条时高 7324px）",
+      "ok": true,
+      "detail": {
+        "y": 255,
+        "h": 39
+      }
+    },
+    {
+      "name": "告警明细默认收起",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "告警摘要行在首屏可见（不再被藏到页面底部）",
+      "ok": true,
+      "detail": {
+        "y": 255,
+        "h": 39
+      }
+    },
+    {
+      "name": "首屏就能看到任务列表（列表顶端在视口内）",
+      "ok": true,
+      "detail": {
+        "list": null,
+        "empty": {
+          "y": 332,
+          "h": 165
+        },
+        "vh": 900
+      }
+    },
+    {
+      "name": "告警块没有主导页面高度（旧版占 70%）",
+      "ok": true,
+      "detail": {
+        "alertH": 39,
+        "docH": 906
+      }
+    },
+    {
+      "name": "展开后能看到按类分组的告警",
+      "ok": true,
+      "detail": [
+        {
+          "head": "视频理解失败",
+          "count": "65 条",
+          "occurrences": "共发生 118 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        },
+        {
+          "head": "视频理解反复卡死",
+          "count": "6 条",
+          "occurrences": "共发生 61 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        },
+        {
+          "head": "语音转文字反复卡死",
+          "count": "5 条",
+          "occurrences": "共发生 213 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        }
+      ]
+    },
+    {
+      "name": "告警按类聚合：组数远少于告警条数（旧版一条一张卡）",
+      "ok": true,
+      "detail": [
+        "视频理解失败",
+        "视频理解反复卡死",
+        "语音转文字反复卡死"
+      ]
+    },
+    {
+      "name": "每组带条数与累计发生次数",
+      "ok": true,
+      "detail": [
+        {
+          "head": "视频理解失败",
+          "count": "65 条",
+          "occurrences": "共发生 118 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        },
+        {
+          "head": "视频理解反复卡死",
+          "count": "6 条",
+          "occurrences": "共发生 61 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        },
+        {
+          "head": "语音转文字反复卡死",
+          "count": "5 条",
+          "occurrences": "共发生 213 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        }
+      ]
+    },
+    {
+      "name": "展开区有高度上限，不会把任务列表推走",
+      "ok": true,
+      "detail": {
+        "y": 255,
+        "h": 414
+      }
+    },
+    {
+      "name": "展开告警后任务列表仍在首屏附近（旧版 y=7648）",
+      "ok": true,
+      "detail": {
+        "list": null,
+        "scrollY": 0
+      }
+    },
+    {
+      "name": "点「已完成」后出现筛选结果条",
+      "ok": true,
+      "detail": {
+        "y": 332,
+        "h": 45
+      }
+    },
+    {
+      "name": "筛选结果条在首屏之内（y ≤ 900；旧版 y=7601）",
+      "ok": true,
+      "detail": {
+        "y": 332,
+        "h": 45
+      }
+    },
+    {
+      "name": "点筛选后页面没有被自动滚走",
+      "ok": true,
+      "detail": {
+        "scrollY": 0
+      }
+    },
+    {
+      "name": "结果条写清了「正在看什么」",
+      "ok": true,
+      "detail": "正在看：已完成·0 条"
+    },
+    {
+      "name": "点「关闭这组」后这一组消失",
+      "ok": true,
+      "detail": {
+        "closed": "视频理解失败",
+        "left": [
+          "视频理解反复卡死",
+          "语音转文字反复卡死"
+        ]
+      }
+    },
+    {
+      "name": "只关掉这一组，没有误伤其它组",
+      "ok": true,
+      "detail": {
+        "before": 3,
+        "after": 2
+      }
+    },
+    {
+      "name": "390px 下整页没有横向溢出",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "foldOverflowX": 0,
+        "docH": 1304
+      }
+    },
+    {
+      "name": "390px 下告警块自身没有横向溢出",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "foldOverflowX": 0,
+        "docH": 1304
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "initial": {
+      "alertFold": {
+        "y": 255,
+        "h": 39
+      },
+      "alertOpen": false,
+      "alertGroups": [
+        {
+          "head": "",
+          "count": "",
+          "occurrences": "",
+          "ack": false,
+          "jobs": ""
+        },
+        {
+          "head": "",
+          "count": "",
+          "occurrences": "",
+          "ack": false,
+          "jobs": ""
+        },
+        {
+          "head": "",
+          "count": "",
+          "occurrences": "",
+          "ack": false,
+          "jobs": ""
+        }
+      ],
+      "alertSummary": "3 类运行告警\n76 条待处理\n视频理解失败 最需处理，另有 2 类",
+      "summaryCards": {
+        "y": 163,
+        "h": 69
+      },
+      "filterBar": null,
+      "list": null,
+      "empty": {
+        "y": 332,
+        "h": 165
+      },
+      "vh": 900,
+      "docH": 906,
+      "scrollY": 0
+    },
+    "opened": {
+      "alertFold": {
+        "y": 255,
+        "h": 414
+      },
+      "alertOpen": true,
+      "alertGroups": [
+        {
+          "head": "视频理解失败",
+          "count": "65 条",
+          "occurrences": "共发生 118 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        },
+        {
+          "head": "视频理解反复卡死",
+          "count": "6 条",
+          "occurrences": "共发生 61 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        },
+        {
+          "head": "语音转文字反复卡死",
+          "count": "5 条",
+          "occurrences": "共发生 213 次",
+          "ack": false,
+          "jobs": "涉及任务"
+        }
+      ],
+      "alertSummary": "3 类运行告警\n76 条待处理\n视频理解失败 最需处理，另有 2 类",
+      "summaryCards": {
+        "y": 163,
+        "h": 69
+      },
+      "filterBar": null,
+      "list": null,
+      "empty": {
+        "y": 707,
+        "h": 165
+      },
+      "vh": 900,
+      "docH": 906,
+      "scrollY": 0
+    },
+    "after_done_filter": {
+      "alertFold": {
+        "y": 255,
+        "h": 39
+      },
+      "alertOpen": false,
+      "alertGroups": [
+        {
+          "head": "",
+          "count": "",
+          "occurrences": "",
+          "ack": false,
+          "jobs": ""
+        },
+        {
+          "head": "",
+          "count": "",
+          "occurrences": "",
+          "ack": false,
+          "jobs": ""
+        },
+        {
+          "head": "",
+          "count": "",
+          "occurrences": "",
+          "ack": false,
+          "jobs": ""
+        }
+      ],
+      "alertSummary": "3 类运行告警\n76 条待处理\n视频理解失败 最需处理，另有 2 类",
+      "summaryCards": {
+        "y": 163,
+        "h": 69
+      },
+      "filterBar": {
+        "y": 332,
+        "h": 45
+      },
+      "list": null,
+      "empty": {
+        "y": 379,
+        "h": 165
+      },
+      "vh": 900,
+      "docH": 906,
+      "scrollY": 0
+    },
+    "filter_text": "正在看：已完成·0 条",
+    "before_close": {
+      "groups": 3,
+      "first": "视频理解失败"
+    },
+    "after_close": {
+      "groups": 2,
+      "heads": [
+        "视频理解反复卡死",
+        "语音转文字反复卡死"
+      ]
+    },
+    "narrow": {
+      "docOverflowX": 0,
+      "foldOverflowX": 0,
+      "docH": 1304
+    }
+  }
+}
