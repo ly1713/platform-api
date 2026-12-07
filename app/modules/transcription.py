@@ -190,8 +190,16 @@ def _run_model(model, model_name: str, audio, options: dict) -> dict:
         # 其输出落在 [pos, pos+window) 之外，下面按时间戳丢弃，不会重复转录。
         lead = min(pad, pos)
         chunk = audio[pos - lead : pos + step]
+        # 语言只在第一个窗口检测，之后复用。
+        # ``transcribe`` 内部在 language=None 时会先跑一遍 VAD、再跑编码器做语种识别
+        # （faster_whisper/transcribe.py:1780 起）。每个窗口都做一次纯属浪费——
+        # 同一段视频不会中途换语种，而 110 分钟视频有 22 个窗口。NAS 实测（16 分钟
+        # 视频）不改这一条时要跑 45 分钟以上，改动后窗口数不再乘上检测开销。
+        window_options = options
+        if language and not options.get("language"):
+            window_options = {**options, "language": language}
         piece = _run_window(
-            model, model_name, chunk, options, offset=(pos - lead) / sample_rate
+            model, model_name, chunk, window_options, offset=(pos - lead) / sample_rate
         )
         language = language or piece["language"]
         start_s = pos / sample_rate

@@ -259,3 +259,62 @@ def test_window_takes_leading_context_but_does_not_duplicate(monkeypatch):
     # 每个窗口只交付「中」那一段，不会把「前」的上下文再交一遍
     texts = [s["text"] for s in result["segments"]]
     assert texts.count("前") <= 1, texts
+
+
+def test_language_detected_once_then_reused(monkeypatch):
+    """语言只在首个窗口检测，后续窗口复用结果。
+
+    ``transcribe(language=None)`` 内部会先跑 VAD、再用编码器做语种识别。
+    每个窗口都做一遍纯属浪费——同一段视频不会中途换语种，而 110 分钟视频
+    有 22 个窗口。NAS 实测（16 分钟视频）不改这一条要跑 45 分钟以上。
+    """
+    import numpy as np
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "transcribe_window_seconds", 60)
+    monkeypatch.setattr(settings, "transcribe_overlap_seconds", 5)
+
+    seen_language_args = []
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            seen_language_args.append(kwargs.get("language"))
+
+            class Info:
+                language = "zh"
+
+            return [], Info()
+
+    audio = np.zeros(300 * 16000, dtype=np.float32)
+    transcription._run_model(FakeModel(), "medium", audio, {})
+
+    assert len(seen_language_args) > 1
+    # 首窗口不带语言（要检测），其余窗口都带上已检测到的语种
+    assert seen_language_args[0] is None
+    assert all(v == "zh" for v in seen_language_args[1:]), seen_language_args
+
+
+def test_explicit_language_is_not_overridden(monkeypatch):
+    """调用方显式指定语言时，不能被检测结果覆盖。"""
+    import numpy as np
+
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "transcribe_window_seconds", 60)
+    monkeypatch.setattr(settings, "transcribe_overlap_seconds", 5)
+
+    seen = []
+
+    class FakeModel:
+        def transcribe(self, audio, **kwargs):
+            seen.append(kwargs.get("language"))
+
+            class Info:
+                language = "zh"
+
+            return [], Info()
+
+    audio = np.zeros(300 * 16000, dtype=np.float32)
+    transcription._run_model(FakeModel(), "medium", audio, {"language": "en"})
+    assert all(v == "en" for v in seen), seen
