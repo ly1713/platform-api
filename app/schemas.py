@@ -379,6 +379,12 @@ class AlertActionOut(BaseModel):
     status: str
 
 
+class AlertBulkOut(BaseModel):
+    """组级操作的结果：``changed`` 是实际改动的告警条数。"""
+
+    changed: int
+
+
 class RetryAllOut(BaseModel):
     retried: int
 

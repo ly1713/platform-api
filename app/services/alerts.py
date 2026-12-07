@@ -133,6 +133,60 @@ def resolve(db: Session, alert_id: int) -> Alert | None:
     return row
 
 
+def acknowledge_many(
+    db: Session, *, kind: str | None = None, job_type: str | None = None
+) -> int:
+    """把某一组告警一次性全部确认。返回实际改动的条数。
+
+    处理队列页的告警是**按组**展示的（同一个 job_type + kind 的几十条其实是
+    同一件事），所以组级操作必须先在后端落地：前端拿到 78 个 id 挨个发请求，
+    既慢又会在中途失败时留下半组已确认、半组没确认的状态。
+
+    ``kind`` / ``job_type`` 都是可选过滤器；两个都不传等价于「全部确认」。
+    """
+    rows = _group_rows(db, kind=kind, job_type=job_type, statuses=("active",))
+    now = datetime.utcnow()
+    for row in rows:
+        row.status = "acknowledged"
+        row.acknowledged_at = now
+        events.publish("job_alert", {"alert_id": row.id, "status": row.status}, db=db)
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def resolve_many(
+    db: Session, *, kind: str | None = None, job_type: str | None = None
+) -> int:
+    """把某一组告警一次性全部关闭。返回实际改动的条数。
+
+    为什么需要这个：告警只有在**任务成功**时才会自动消失
+    （``resolve_job_alerts``，见 worker/runner.py）。一个已经不再重试、也
+    不会再成功的任务，它的告警会永远亮着，用户只能一条条点「关闭」。
+    生产上实测 78 条告警只需 4 次组级关闭，而不是 78 次点击。
+    """
+    rows = _group_rows(db, kind=kind, job_type=job_type, statuses=("active", "acknowledged"))
+    now = datetime.utcnow()
+    for row in rows:
+        row.status = "resolved"
+        row.resolved_at = now
+        events.publish("job_alert", {"alert_id": row.id, "status": row.status}, db=db)
+    if rows:
+        db.commit()
+    return len(rows)
+
+
+def _group_rows(
+    db: Session, *, kind: str | None, job_type: str | None, statuses: tuple[str, ...]
+) -> list[Alert]:
+    stmt = select(Alert).where(Alert.status.in_(statuses))
+    if kind:
+        stmt = stmt.where(Alert.kind == kind)
+    if job_type:
+        stmt = stmt.where(Alert.job_type == job_type)
+    return list(db.scalars(stmt).all())
+
+
 def list_alerts(db: Session, *, status: str | None = None, limit: int = 100) -> list[Alert]:
     stmt = select(Alert).order_by(Alert.last_seen_at.desc(), Alert.id.desc()).limit(max(1, min(limit, 300)))
     if status:

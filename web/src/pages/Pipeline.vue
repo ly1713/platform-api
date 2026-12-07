@@ -43,19 +43,66 @@
       <router-link class="pq-ai-link" to="/system">调整时段</router-link>
     </div>
 
-    <section v-if="alerts.length" class="pq-alerts" aria-label="运行告警">
-      <div v-for="alert in alerts" :key="alert.id" class="pq-alert" :class="alert.severity">
-        <div class="pq-alert-main">
-          <b>{{ alert.title }}</b>
-          <span v-if="alert.occurrences > 1" class="pq-alert-count">×{{ alert.occurrences }}</span>
-          <p>{{ alert.message }}</p>
-          <span class="pq-alert-time">{{ fmtLogTime(alert.last_seen_at) }} · 任务 #{{ alert.job_id }}</span>
+    <!-- 运行告警：**一行摘要**放在队列上方。
+         以前这一块一条告警一张卡片，生产上 78 条活跃告警渲染出 7324px，把筛选
+         结果条顶到 y=7601 —— 用户点任何筛选，屏幕上看到的还是告警，整页变成了
+         报错页。
+         现在 78 条先按「任务类型 + 故障种类」压成几组，整块收起时只有一行
+         （39px），既不占地方，也不至于看不见；点开才展开，展开后仍有高度上限。 -->
+    <section v-if="alertGroups.length" class="pq-alerts">
+      <details class="pq-alert-fold" :open="alertsOpen" @toggle="onAlertsToggle">
+        <summary class="pq-alert-sum">
+          <span class="pq-alert-sum-dot" :class="alertTone" />
+          <b>{{ alertGroups.length }} 类运行告警</b>
+          <span class="pq-alert-sum-count">{{ alertCount }} 条待处理</span>
+          <span class="pq-alert-sum-hint">{{ alertSummaryHint }}</span>
+        </summary>
+
+        <div class="pq-alert-body">
+          <!-- 组级批量操作：生产上 78 条告警只需 4 次组级关闭，不是 78 次点击。 -->
+          <div class="pq-alert-bulk">
+            <span class="pq-alert-bulk-hint">
+              按类处理；同一类里几十条其实是同一件事。
+            </span>
+            <button v-if="pendingAlertCount" class="ui-btn sm" :disabled="alertBusy" @click="ackAllAlerts">
+              全部确认（{{ pendingAlertCount }}）
+            </button>
+            <button class="ui-btn sm danger" :disabled="alertBusy" @click="resolveAllAlerts">
+              全部关闭（{{ alertCount }}）
+            </button>
+          </div>
+
+          <div v-for="g in alertGroups" :key="g.key" class="pq-alert-group" :class="g.severity">
+            <div class="pq-alert-group-head">
+              <div class="pq-alert-group-what">
+                <b>{{ groupHeadline(g) }}</b>
+                <span class="pq-alert-group-n">{{ g.total }} 条</span>
+                <span v-if="g.occurrences > g.total" class="pq-alert-count">共发生 {{ g.occurrences }} 次</span>
+                <span v-if="!g.pending" class="ui-badge">已确认</span>
+              </div>
+              <div class="pq-alert-acts">
+                <button v-if="g.pending" class="ui-btn sm" :disabled="alertBusy" @click="ackGroup(g)">
+                  确认这组
+                </button>
+                <button class="ui-btn sm" :disabled="alertBusy" @click="resolveGroup(g)">关闭这组</button>
+              </div>
+            </div>
+
+            <p class="pq-alert-group-msg">{{ g.message }}</p>
+            <div class="pq-alert-group-meta">
+              <span>最近 {{ fmtLogTime(g.lastSeen) }}</span>
+              <span v-if="g.firstSeen">最早 {{ fmtLogTime(g.firstSeen) }}</span>
+              <span class="pq-alert-group-jobs">
+                涉及任务
+                <template v-for="(id, i) in g.jobIds" :key="id">
+                  <span v-if="i" class="pq-alert-sep">·</span>#{{ id }}
+                </template>
+                <template v-if="g.jobCount > g.jobIds.length">…共 {{ g.jobCount }} 个</template>
+              </span>
+            </div>
+          </div>
         </div>
-        <div class="pq-alert-acts">
-          <button v-if="alert.status === 'active'" class="ui-btn sm" @click="ackAlert(alert)">确认</button>
-          <button class="ui-btn sm" @click="resolveAlert(alert)">关闭</button>
-        </div>
-      </div>
+      </details>
     </section>
 
     <section class="ui-panel" v-loading="loading">
@@ -139,6 +186,7 @@
         </li>
       </ul>
     </section>
+
   </div>
 </template>
 
@@ -148,6 +196,7 @@ import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { apiCall } from '../api'
 import { formatClock, formatMonthDayTime, parseUtc } from '../utils/time'
+import { groupAlerts, groupHeadline, type AlertGroup } from '../utils/alerts'
 import type { QueueAlert, QueueAlertList, QueueJob } from '../api.generated'
 
 const jobs = ref<QueueJob[]>([])
@@ -168,18 +217,42 @@ const logs = ref<Array<{
 }>>([])
 const logsLoading = ref(false)
 const alerts = ref<QueueAlert[]>([])
+/** 告警明细默认收起：78 条罗列出来会把整页变成报错页。 */
+const alertsOpen = ref(false)
+/** 组级操作进行中，防止连点发出重复请求。 */
+const alertBusy = ref(false)
 
+/** 78 条原始告警 → 4 组（按任务类型 + 故障种类）。 */
+const alertGroups = computed(() => groupAlerts(alerts.value))
+/** 需要处理的告警条数（已确认的还没关，仍然算）。 */
+const alertCount = computed(() => alerts.value.length)
+/** 其中还没人确认过的条数。 */
+const pendingAlertCount = computed(() => alerts.value.filter((a) => a.status === 'active').length)
+/** 摘要行的语义色：有任何一条 error 就用危险色，否则警告色。 */
+const alertTone = computed(() => (alertGroups.value.some((g) => g.severity === 'error') ? 'bad' : 'warn'))
+/** 收起时也要能看出「发生了什么」，所以摘要里带上最重那一句。 */
+const alertSummaryHint = computed(() => {
+  const first = alertGroups.value[0]
+  if (!first) return ''
+  const rest = alertGroups.value.length - 1
+  return rest > 0 ? `${groupHeadline(first)} 最需处理，另有 ${rest} 类` : groupHeadline(first)
+})
+
+function onAlertsToggle(e: Event) {
+  // 用户手动折叠/展开后，不要让 5 秒轮询把状态改回去。
+  alertsOpen.value = (e.target as HTMLDetailsElement).open
+}
+
+/**
+ * 只做归一化，**不丢字段**。
+ *
+ * 以前这里手抄了 8 个字段，把 `kind` / `job_type` / `first_seen_at` 漏掉了。
+ * 漏掉的正是分组要用的三个：`groupAlerts` 会拿到一堆空字符串，78 条全挤进
+ * 同一个 ""::"" 组，界面上「4 类告警」会变成「1 类」。所以这里保留后端原样的
+ * 全部字段，只把 severity 收敛成 error / warning 两个值。
+ */
 function alertToOut(row: QueueAlert): QueueAlert {
-  return {
-    id: row.id,
-    title: row.title,
-    message: row.message,
-    severity: row.severity === 'error' ? 'error' : 'warning',
-    status: row.status,
-    occurrences: row.occurrences,
-    job_id: row.job_id,
-    last_seen_at: row.last_seen_at,
-  }
+  return { ...row, severity: row.severity === 'error' ? 'error' : 'warning' }
 }
 
 async function loadAlerts() {
@@ -187,14 +260,49 @@ async function loadAlerts() {
   alerts.value = (data.alerts || []).map(alertToOut)
 }
 
-async function ackAlert(row: QueueAlert) {
-  await apiCall('acknowledge_alert_api_pipeline_alerts__alert_id__acknowledge_post', { alert_id: row.id })
-  await loadAlerts()
+/**
+ * 组级确认 / 关闭。
+ *
+ * 必须走**一个**请求：前端拿几十个 id 挨个 POST，慢不说，中途失败还会留下
+ * 半组已确认、半组没确认的中间态，用户看到一个既不是「待处理」也不是
+ * 「已处理」的列表。
+ */
+async function ackGroup(g: AlertGroup) {
+  await bulkAlert('acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post', g)
+}
+async function resolveGroup(g: AlertGroup) {
+  await bulkAlert('resolve_alert_group_api_pipeline_alerts_resolve_group_post', g)
+}
+async function ackAllAlerts() {
+  await bulkAlert('acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post', null)
+}
+async function resolveAllAlerts() {
+  await bulkAlert('resolve_alert_group_api_pipeline_alerts_resolve_group_post', null)
 }
 
-async function resolveAlert(row: QueueAlert) {
-  await apiCall('resolve_alert_api_pipeline_alerts__alert_id__resolve_post', { alert_id: row.id })
-  await loadAlerts()
+async function bulkAlert(
+  op:
+    | 'acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post'
+    | 'resolve_alert_group_api_pipeline_alerts_resolve_group_post',
+  g: AlertGroup | null,
+) {
+  if (alertBusy.value) return
+  alertBusy.value = true
+  try {
+    const params: Record<string, string> = {}
+    if (g) {
+      // 组定位必须同时给 kind 和 job_type：只给 job_type 会把「失败」和
+      // 「卡死」两类一起处理掉，用户以为只关了卡死那一组。
+      if (g.kind) params.kind = g.kind
+      if (g.job_type) params.job_type = g.job_type
+    }
+    const res = (await apiCall(op, params)) as { changed?: number }
+    const n = Number(res?.changed || 0)
+    ElMessage.success(n ? `已处理 ${n} 条告警` : '没有需要处理的告警')
+    await loadAlerts()
+  } finally {
+    alertBusy.value = false
+  }
 }
 
 function fmtLogTime(value: string | null) {
@@ -533,14 +641,88 @@ onUnmounted(() => {
   padding: 0 6px;
 }
 
-.pq-alerts { display: flex; flex-direction: column; gap: 6px; }
-.pq-alert { display: flex; gap: 12px; align-items: flex-start; border: 1px solid var(--danger); background: var(--danger-soft); padding: 9px 12px; }
-.pq-alert.warning { border-color: var(--warn); background: var(--warn-soft); }
-.pq-alert-main { min-width: 0; flex: 1; }
-.pq-alert-main b { color: var(--ink); }
-.pq-alert-main p { margin: 3px 0; color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-.pq-alert-count { margin-left: 6px; font-size: var(--fs-xs); color: var(--danger); font-weight: 700; }
-.pq-alert-time { font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+/* 运行告警：折叠成一行摘要，展开后按类分组。
+   一条告警一张卡片的做法在生产上渲染出 7324px，把筛选条推到 7600px 之外，
+   整页变成报错页。这里的结构是「一行摘要 → 点开 → 每类一行」。 */
+.pq-alerts { margin-bottom: var(--sp-4); }
+.pq-alert-fold { border: 1px solid var(--line); background: var(--surface); }
+.pq-alert-sum {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 9px 12px; cursor: pointer; list-style: none;
+  font-size: var(--fs-sm); color: var(--ink-2);
+}
+/* 去掉浏览器默认三角，自己画一个：默认三角在不同浏览器大小不一致，
+   和这套直角排版放一起很跳。 */
+.pq-alert-sum::-webkit-details-marker { display: none; }
+.pq-alert-sum::before {
+  content: '+'; flex: none; width: 12px; text-align: center;
+  font-family: var(--font-mono); font-weight: 700; color: var(--muted);
+}
+.pq-alert-fold[open] > .pq-alert-sum::before { content: '−'; }
+.pq-alert-sum:hover { background: var(--surface-2); }
+.pq-alert-sum b { color: var(--ink); font-weight: 650; }
+.pq-alert-sum-dot { width: 7px; height: 7px; flex: none; }
+.pq-alert-sum-dot.bad { background: var(--danger); }
+.pq-alert-sum-dot.warn { background: var(--warn); }
+.pq-alert-sum-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pq-alert-sum-hint { color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.pq-alert-sum-hint::before { content: '· '; }
+
+/* 展开区加高度上限：即使某天分组变多，也不会把整页推到看不见任务列表。
+   590px 是 900px 视口的 2/3 再少一点，留出继续往下滚看队列的余地。 */
+.pq-alert-body {
+  max-height: 590px; overflow-y: auto;
+  border-top: 1px solid var(--line);
+  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.pq-alert-bulk {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding-bottom: 8px; border-bottom: 1px dashed var(--line-soft);
+}
+.pq-alert-bulk-hint { color: var(--muted); font-size: var(--fs-sm); min-width: 0; }
+.pq-alert-bulk .ui-btn:first-of-type { margin-left: auto; }
+
+/* 一组 = 一行。左边界用**底色块**而不是 side-stripe 细边：
+   左侧色条是本项目明令不用的写法，且 4 组并排时细边根本分不清。 */
+.pq-alert-group {
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 9px 12px;
+}
+.pq-alert-group.error { border-color: color-mix(in oklab, var(--danger) 45%, var(--line)); background: var(--danger-soft); }
+.pq-alert-group.warning { border-color: color-mix(in oklab, var(--warn) 45%, var(--line)); background: var(--warn-soft); }
+.pq-alert-group-head { display: flex; align-items: center; gap: 10px; }
+/* 标题行允许换行，但**动作区不换行**：两个按钮竖着排会让人以为
+   「确认这组」和「关闭这组」是两个层次的操作。 */
+.pq-alert-group-what { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1; }
+.pq-alert-group-head .pq-alert-acts { flex-wrap: nowrap; }
+.pq-alert-group-what b { color: var(--ink); }
+.pq-alert-group-n {
+  font-size: var(--fs-xs); font-weight: 700; padding: 1px 6px;
+  border: 1px solid var(--ink); background: var(--surface); color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+/* 「共发生 N 次」：和「49 条」那个方框之间要有明显呼吸，否则读成
+   「49 条共发生 2109 次」一整串。 */
+.pq-alert-count { margin-left: 2px; font-size: var(--fs-xs); color: var(--danger); font-weight: 700; font-variant-numeric: tabular-nums; }
+.pq-alert-group.warning .pq-alert-count { color: color-mix(in oklab, var(--warn) 70%, var(--ink)); }
+.pq-alert-group-msg {
+  margin: 4px 0 0; color: var(--ink-2); font-size: var(--fs-sm);
+  overflow-wrap: anywhere; max-width: 72ch;
+}
+.pq-alert-group-meta {
+  display: flex; gap: 4px 14px; flex-wrap: wrap; margin-top: 6px;
+  font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums;
+}
+/* 时间与任务 id 之间加一条细竖线：两者都是「元信息」，但属性不同，
+   全用空格分隔会连成一句读不出结构的串。 */
+.pq-alert-group-meta > span + span {
+  padding-left: 14px;
+  border-left: 1px solid var(--line-soft);
+}
+.pq-alert-group-jobs { min-width: 0; overflow-wrap: anywhere; }
+.pq-alert-sep { margin: 0 4px; color: var(--line); }
 .pq-alert-acts { display: flex; gap: 6px; flex: none; }
 
 /* 任务列表 */
@@ -595,6 +777,8 @@ onUnmounted(() => {
 @media (max-width: 860px) {
   .pq-item { grid-template-columns: 1fr; }
   .pq-pos { flex-direction: row; gap: 10px; }
-  .pq-alert { flex-wrap: wrap; }
+  .pq-alert-group-head { flex-wrap: wrap; }
+  .pq-alert-body { max-height: none; }
+  .pq-alert-bulk .ui-btn:first-of-type { margin-left: 0; }
 }
 </style>

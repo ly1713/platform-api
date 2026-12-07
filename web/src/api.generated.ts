@@ -135,6 +135,11 @@ export interface AlertActionOut {
   "status": string
 }
 
+/** AlertBulkOut */
+export interface AlertBulkOut {
+  "changed": number
+}
+
 /** ApiCallLogOut */
 export interface ApiCallLogOut {
   "id": number
@@ -2123,6 +2128,12 @@ export interface ApiPaths {
   "/api/pipeline/alerts": {
     "GET": "list_alerts_api_pipeline_alerts_get"
   }
+  "/api/pipeline/alerts/acknowledge-group": {
+    "POST": "acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post"
+  }
+  "/api/pipeline/alerts/resolve-group": {
+    "POST": "resolve_alert_group_api_pipeline_alerts_resolve_group_post"
+  }
   "/api/pipeline/alerts/{alert_id}/acknowledge": {
     "POST": "acknowledge_alert_api_pipeline_alerts__alert_id__acknowledge_post"
   }
@@ -2447,6 +2458,8 @@ export type xingsuan_assign_api_model_access_xingsuan_assign_postResponse = Xing
 export type xingsuan_login_api_model_access_xingsuan_login_postResponse = XingsuanLoginOut
 export type pipeline_ai_schedule_api_pipeline_ai_schedule_getResponse = AiScheduleOut
 export type list_alerts_api_pipeline_alerts_getResponse = QueueAlertList
+export type acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_postResponse = AlertBulkOut
+export type resolve_alert_group_api_pipeline_alerts_resolve_group_postResponse = AlertBulkOut
 export type acknowledge_alert_api_pipeline_alerts_alert_id_acknowledge_postResponse = AlertActionOut
 export type resolve_alert_api_pipeline_alerts_alert_id_resolve_postResponse = AlertActionOut
 export type get_asset_workflow_api_pipeline_assets_asset_id_getResponse = AssetWorkflow
@@ -2583,6 +2596,8 @@ export interface ApiResponses {
   "xingsuan_login_api_model_access_xingsuan_login_post": xingsuan_login_api_model_access_xingsuan_login_postResponse
   "pipeline_ai_schedule_api_pipeline_ai_schedule_get": pipeline_ai_schedule_api_pipeline_ai_schedule_getResponse
   "list_alerts_api_pipeline_alerts_get": list_alerts_api_pipeline_alerts_getResponse
+  "acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post": acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_postResponse
+  "resolve_alert_group_api_pipeline_alerts_resolve_group_post": resolve_alert_group_api_pipeline_alerts_resolve_group_postResponse
   "acknowledge_alert_api_pipeline_alerts__alert_id__acknowledge_post": acknowledge_alert_api_pipeline_alerts_alert_id_acknowledge_postResponse
   "resolve_alert_api_pipeline_alerts__alert_id__resolve_post": resolve_alert_api_pipeline_alerts_alert_id_resolve_postResponse
   "get_asset_workflow_api_pipeline_assets__asset_id__get": get_asset_workflow_api_pipeline_assets_asset_id_getResponse
@@ -3207,6 +3222,14 @@ export interface ApiQueryParams {
   "status"?: string | null
   "limit"?: number
 }
+  "acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post": {
+  "kind"?: string | null
+  "job_type"?: string | null
+}
+  "resolve_alert_group_api_pipeline_alerts_resolve_group_post": {
+  "kind"?: string | null
+  "job_type"?: string | null
+}
   "list_jobs_api_pipeline_jobs_get": {
   "status"?: string | null
   "job_type"?: string | null
@@ -3402,6 +3425,8 @@ export const apiRoutes = {
   "xingsuan_login_api_model_access_xingsuan_login_post": { method: "POST", path: "/api/model-access/xingsuan/login" },
   "pipeline_ai_schedule_api_pipeline_ai_schedule_get": { method: "GET", path: "/api/pipeline/ai-schedule" },
   "list_alerts_api_pipeline_alerts_get": { method: "GET", path: "/api/pipeline/alerts" },
+  "acknowledge_alert_group_api_pipeline_alerts_acknowledge_group_post": { method: "POST", path: "/api/pipeline/alerts/acknowledge-group" },
+  "resolve_alert_group_api_pipeline_alerts_resolve_group_post": { method: "POST", path: "/api/pipeline/alerts/resolve-group" },
   "acknowledge_alert_api_pipeline_alerts__alert_id__acknowledge_post": { method: "POST", path: "/api/pipeline/alerts/{alert_id}/acknowledge" },
   "resolve_alert_api_pipeline_alerts__alert_id__resolve_post": { method: "POST", path: "/api/pipeline/alerts/{alert_id}/resolve" },
   "get_asset_workflow_api_pipeline_assets__asset_id__get": { method: "GET", path: "/api/pipeline/assets/{asset_id}" },

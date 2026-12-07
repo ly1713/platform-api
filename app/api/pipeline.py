@@ -259,6 +259,38 @@ def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
     return {"id": row.id, "status": row.status}
 
 
+@router.post("/alerts/acknowledge-group", response_model=schemas.AlertBulkOut)
+def acknowledge_alert_group(
+    db: Session = Depends(get_db),
+    kind: str | None = None,
+    job_type: str | None = None,
+):
+    """把一组告警（同 kind + job_type）一次性确认。
+
+    处理队列页按组展示告警，组级按钮必须走一个请求：让前端拿 78 个 id 挨个
+    POST，慢不说，中途失败还会留下半组已确认的中间态。
+    """
+    from app.services import alerts
+
+    return {"changed": alerts.acknowledge_many(db, kind=kind, job_type=job_type)}
+
+
+@router.post("/alerts/resolve-group", response_model=schemas.AlertBulkOut)
+def resolve_alert_group(
+    db: Session = Depends(get_db),
+    kind: str | None = None,
+    job_type: str | None = None,
+):
+    """把一组告警一次性关闭。
+
+    这是「任务成功才会自动消失」之外唯一的手动出口：不再重试、也不会再成功的
+    任务，它的告警否则会永远亮着。
+    """
+    from app.services import alerts
+
+    return {"changed": alerts.resolve_many(db, kind=kind, job_type=job_type)}
+
+
 @router.get("/ai-schedule", response_model=schemas.AiScheduleOut)
 def pipeline_ai_schedule(db: Session = Depends(get_db)):
     """队列页展示的 AI 时段状态（与系统设置读写同一份配置）。"""

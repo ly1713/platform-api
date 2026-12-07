@@ -104,3 +104,70 @@ def test_worker_failure_creates_alert_and_success_resolves_it(_engine, monkeypat
     alert = db.scalars(select(Alert)).one()
     assert alert.status == "active" and alert.job_id == job_id
     db.close()
+
+
+def test_acknowledge_many_only_touches_matching_group(session):
+    """组级确认只能动这一组，不能顺手把别的类型也确认了。"""
+    t1 = _job(session, job_type="transcribe")
+    t2 = _job(session, job_type="understand_video")
+    a = alerts.raise_job_stale(session, t1)
+    b = alerts.raise_job_stale(session, t2)
+    session.commit()
+
+    assert alerts.acknowledge_many(session, kind="job_stale", job_type="transcribe") == 1
+    session.refresh(a)
+    session.refresh(b)
+    assert a.status == "acknowledged"
+    assert b.status == "active"
+
+
+def test_resolve_many_closes_acknowledged_alerts_too(session):
+    """已经确认过的告警仍然占着列表位，组级关闭必须一起收掉。
+
+    只处理 active 会让「先确认、再关闭」的第二下变成空操作，用户看到按钮点了
+    没反应，和这次的缺陷是同一类。
+    """
+    job = _job(session)
+    row = alerts.raise_job_failure(session, job, message="失败")
+    session.commit()
+    alerts.acknowledge(session, row.id)
+
+    assert alerts.resolve_many(session, kind="job_failed") == 1
+    session.refresh(row)
+    assert row.status == "resolved" and row.resolved_at is not None
+    assert alerts.active_count(session) == 0
+
+
+def test_resolve_many_without_filter_closes_everything(session):
+    a = alerts.raise_job_failure(session, _job(session, job_type="download"), message="x")
+    b = alerts.raise_job_stale(session, _job(session, status="running", job_type="transcribe"))
+    session.commit()
+    assert alerts.resolve_many(session) == 2
+    session.refresh(a)
+    session.refresh(b)
+    assert a.status == b.status == "resolved"
+
+
+def test_alert_group_api_endpoints(client, session):
+    job = _job(session, job_type="transcribe")
+    alerts.raise_job_failure(session, job, message="失败")
+    alerts.raise_job_stale(session, job)
+    session.commit()
+
+    body = client.post(
+        "/api/pipeline/alerts/acknowledge-group", params={"kind": "job_stale"}
+    ).json()
+    assert body["changed"] == 1
+    body = client.post("/api/pipeline/alerts/resolve-group").json()
+    # 剩一条 active（job_failed）+ 刚确认的一条，组级关闭要把两条都收掉
+    assert body["changed"] == 2
+    assert client.get("/api/pipeline/alerts").json()["alerts"] == []
+
+
+def test_resolved_group_is_not_counted_active(client, session):
+    job = _job(session)
+    alerts.raise_job_failure(session, job, message="失败")
+    session.commit()
+    assert client.get("/api/pipeline/alerts").json()["active"] == 1
+    client.post("/api/pipeline/alerts/resolve-group")
+    assert client.get("/api/pipeline/alerts").json()["active"] == 0
