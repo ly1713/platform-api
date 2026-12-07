@@ -5,7 +5,7 @@
       "name": "模型表渲染出行",
       "ok": true,
       "detail": {
-        "rows": 35
+        "rows": 45
       }
     },
     {
@@ -19,15 +19,25 @@
       "detail": []
     },
     {
-      "name": "至少有一批厂商画出官方图形",
+      "name": "每个模型挂的厂商标志都对（title 与真实厂商一致）",
       "ok": true,
-      "detail": 25
+      "detail": []
     },
     {
-      "name": "认不出厂商的模型留白，不挂错商标",
+      "name": "种子里的 model_key 全都真的进了表（45 行一个不少）",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "至少有一批厂商画出官方图形",
+      "ok": true,
+      "detail": 29
+    },
+    {
+      "name": "认不出厂商的模型留白，不挂错商标（含 OpenAI 的 omni-moderation 诱饵）",
       "ok": true,
       "detail": [
-        "omni"
+        "omni-moderation-latest"
       ]
     },
     {
@@ -116,7 +126,7 @@
     {
       "name": "下拉展开了选项",
       "ok": true,
-      "detail": 32
+      "detail": 27
     },
     {
       "name": "每个下拉选项都带标志",
@@ -126,7 +136,7 @@
     {
       "name": "至少一张卡片显示了「当前生效」",
       "ok": true,
-      "detail": 3
+      "detail": 2
     },
     {
       "name": "「当前生效」标签里有厂商标志",
@@ -137,7 +147,6 @@
       "name": "标签文字是「当前生效」而不是别的措辞",
       "ok": true,
       "detail": [
-        "当前生效",
         "当前生效",
         "当前生效"
       ]
@@ -157,11 +166,6 @@
           "dashed"
         ],
         [
-          "封面判类",
-          "主",
-          "solid"
-        ],
-        [
           "视频理解",
           "主",
           "solid"
@@ -177,9 +181,9 @@
       "name": "在下拉里点一个模型并保存，后端真的换成了它",
       "ok": true,
       "detail": {
-        "picked": "claude-sonnet-5-5",
+        "picked": "claude-fable-5-2",
         "before": "claude-opus-5",
-        "after": "claude-sonnet-5-5"
+        "after": "claude-fable-5-2"
       }
     },
     {
@@ -190,7 +194,7 @@
         "label": "当前生效",
         "chips": [
           {
-            "name": "claude-sonnet-5-5",
+            "name": "claude-fable-5-2",
             "role": "主",
             "hasGlyph": true,
             "hasLetter": "",
@@ -199,7 +203,7 @@
             "vmFirst": true
           },
           {
-            "name": "gpt-5.5",
+            "name": "gpt-6.1-sol",
             "role": "备",
             "hasGlyph": false,
             "hasLetter": "O",
@@ -216,10 +220,10 @@
   "api_5xx": [],
   "known_open_defects": [],
   "target": {
-    "table_rows": 35,
-    "glyph_rows": 25,
-    "letter_rows": 9,
-    "dropdown_options": 32,
+    "table_rows": 45,
+    "glyph_rows": 29,
+    "letter_rows": 15,
+    "dropdown_options": 27,
     "assignment_cards": [
       {
         "work": "文字分析",
@@ -235,7 +239,7 @@
             "vmFirst": true
           },
           {
-            "name": "gpt-5.5",
+            "name": "gpt-6.1-sol",
             "role": "备",
             "hasGlyph": false,
             "hasLetter": "O",
@@ -247,18 +251,8 @@
       },
       {
         "work": "封面判类",
-        "label": "当前生效",
-        "chips": [
-          {
-            "name": "deepseek-r2",
-            "role": "主",
-            "hasGlyph": true,
-            "hasLetter": "",
-            "borderStyle": "solid",
-            "onLeft": true,
-            "vmFirst": true
-          }
-        ]
+        "label": "",
+        "chips": []
       },
       {
         "work": "视频理解",
@@ -274,7 +268,7 @@
             "vmFirst": true
           },
           {
-            "name": "qwen3.8-vl",
+            "name": "qwen3.8-max",
             "role": "备",
             "hasGlyph": true,
             "hasLetter": "",
@@ -302,11 +296,6 @@
         "dashed"
       ],
       [
-        "封面判类",
-        "主",
-        "solid"
-      ],
-      [
         "视频理解",
         "主",
         "solid"
@@ -318,16 +307,16 @@
       ]
     ],
     "save_roundtrip": {
-      "picked": "claude-sonnet-5-5",
+      "picked": "claude-fable-5-2",
       "before": "claude-opus-5",
-      "after": "claude-sonnet-5-5"
+      "after": "claude-fable-5-2"
     },
     "chip_after_save": {
       "work": "文字分析",
       "label": "当前生效",
       "chips": [
         {
-          "name": "claude-sonnet-5-5",
+          "name": "claude-fable-5-2",
           "role": "主",
           "hasGlyph": true,
           "hasLetter": "",
@@ -336,7 +325,7 @@
           "vmFirst": true
         },
         {
-          "name": "gpt-5.5",
+          "name": "gpt-6.1-sol",
           "role": "备",
           "hasGlyph": false,
           "hasLetter": "O",
@@ -347,32 +336,27 @@
       ]
     }
   },
+  "seed": {
+    "skipped": "库里已有模型",
+    "count": 45
+  },
+  "seed_assignments": {
+    "text_analysis": {
+      "status": 200,
+      "primary": "claude-opus-5",
+      "fallback": "gpt-6.1-sol",
+      "detail": null
+    },
+    "video_understanding": {
+      "status": 200,
+      "primary": "gemini-4-hydrogen",
+      "fallback": "qwen3.8-max",
+      "detail": null
+    }
+  },
   "console_errors_attributed_to_known_defect": {
     "count": 0,
     "reason": "UI-14 历史本地头像 /api/media/avatars/{id} 被远端代理 422（开放缺陷，非本次改动）"
   },
-  "blocking_console_errors": [],
-  "environment": {
-    "instance": "隔离实例（独立 SQLite /tmp，PLATFORM_SERVE_FRONTEND=false）+ Vite dev :5199 代理",
-    "browser": "Playwright Chromium 1243，真实鼠标事件驱动（点 tab / 点下拉 / 点选项 / 点保存）",
-    "seed": "3 个供应商 / 35 个模型，覆盖 7 家有 CC0 图形 + 4 家字母标记 + 1 个未知（omni）",
-    "note": "本报告不含 NAS，只验证前端渲染与保存回路；厂商清单与 NAS 真实 44 个 key 同源映射。"
-  },
-  "defects_found_and_fixed": [
-    {
-      "id": "标志在 22px 下认不出",
-      "detail": "1:1 像素截图实测：22px 时 DeepSeek 鲸鱼、MiniMax M、Moonshot K 糊成墨点；表行高 81px，改 28px 不占额外空间。",
-      "fix": "表格内 VendorMark 尺寸 md(22px) → lg(28px)；验收加「图形 ≥28px」一条。"
-    },
-    {
-      "id": "字母标记缩成 6.9px",
-      "detail": ".vm-mark 用 em 字号，28px 盒子里只算出 6.9px，字母看不见，与图形标记视觉重量差一倍。",
-      "fix": "改为 --vm-mark-size 按档位给绝对值（sm 8 / md 11 / lg 14）；字母标记撑满盒子并与图形同尺寸；验收加「字母 ≥12px」与「两种标记同占地」两条。"
-    },
-    {
-      "id": ".model-name 类名冲突",
-      "detail": "模型表新单元格与模型导入弹窗里的 span 同名，弹窗的 overflow-wrap:anywhere 会作用到表格。",
-      "fix": "表格侧改名 .model-cell / .model-cell-text。"
-    }
-  ]
+  "blocking_console_errors": []
 }

@@ -37,16 +37,30 @@ export interface VendorMeta {
 }
 
 /**
- * 前缀 → 厂商。**顺序有意义**：先匹配更具体的前缀。
+ * 模型 key → 厂商。**顺序有意义**：先匹配更具体的规则。
  * 例如 `qwen3-embedding` 与 `qwen-image` 都归 Qwen，不需要单独列。
  */
-const RULES: { prefixes: string[]; meta: VendorMeta }[] = [
+const RULES: {
+  /** 前缀匹配（`qwen3-embedding` 这类带后缀的一并归入） */
+  prefixes?: string[]
+  /** 精确匹配（模型 key 就是这个字符串才命中） */
+  exact?: string[]
+  meta: VendorMeta
+}[] = [
   {
     prefixes: ['claude'],
     meta: { label: 'Anthropic', path: siAnthropic.path, color: `#${siAnthropic.hex}`, mark: 'A' },
   },
   {
     prefixes: ['gemini'],
+    meta: { label: 'Google', path: siGooglegemini.path, color: `#${siGooglegemini.hex}`, mark: 'G' },
+  },
+  {
+    // 星算AI 聚合供应商里的裸 `omni` 就是 Gemini 的多模态线，归 Google。
+    // **必须用 exact 而不是 prefix**：OpenAI 真实存在 `omni-moderation-latest`，
+    // 按前缀匹配会把 OpenAI 的模型挂上 Gemini 的标志——正是本文档开头
+    // 「宁可留白也不挂错商标」要防的事。
+    exact: ['omni'],
     meta: { label: 'Google', path: siGooglegemini.path, color: `#${siGooglegemini.hex}`, mark: 'G' },
   },
   {
@@ -82,14 +96,18 @@ const UNKNOWN: VendorMeta = { label: '', path: '', color: '', mark: '' }
 /**
  * 从模型 key 反查厂商。
  *
- * 只认前缀白名单，不做模糊匹配：`omni` 这类无法判断的模型返回空厂商，调用方据此
- * 不渲染图标（留白比挂错商标好）。
+ * 只认白名单（prefix 或 exact），不做模糊/子串匹配：白名单里没有的模型返回空厂商，
+ * 调用方据此不渲染图标（留白比挂错商标好）。
+ *
+ * exact 与 prefix 分开是因为有些名字太短太通用：`omni` 要精确命中（它属于
+ * Google），但不能按前缀把 OpenAI 的 `omni-moderation-latest` 一起吞掉。
  */
 export function vendorMeta(modelKey: string | null | undefined): VendorMeta {
   const key = (modelKey || '').trim().toLowerCase()
   if (!key) return UNKNOWN
   for (const rule of RULES) {
-    for (const prefix of rule.prefixes) {
+    if (rule.exact?.includes(key)) return rule.meta
+    for (const prefix of rule.prefixes ?? []) {
       if (key.startsWith(prefix)) return rule.meta
     }
   }
