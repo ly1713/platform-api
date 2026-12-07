@@ -1,0 +1,87 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "列表渲染的博主数超过旧的 200 上限",
+      "ok": true,
+      "detail": {
+        "cards": 477
+      }
+    },
+    {
+      "name": "「跟踪中」计数与卡片数一致",
+      "ok": true,
+      "detail": {
+        "badge": "跟踪中 477",
+        "cards": 477
+      }
+    },
+    {
+      "name": "列表最后一位博主名字非空",
+      "ok": true,
+      "detail": "X"
+    },
+    {
+      "name": "能搜到列表最后一位博主",
+      "ok": true,
+      "detail": {
+        "query": "X",
+        "found": 380
+      }
+    },
+    {
+      "name": "归档箱仍保有已归档博主（刷新没复活他们）",
+      "ok": true,
+      "detail": {
+        "archived": 34
+      }
+    },
+    {
+      "name": "390px 下无横向溢出",
+      "ok": true,
+      "detail": {
+        "cards": 477,
+        "trackBadge": "跟踪中 477",
+        "first": "逐",
+        "last": "X",
+        "docOverflowX": 0
+      }
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "initial": {
+      "cards": 477,
+      "trackBadge": "跟踪中 477",
+      "first": "逐",
+      "last": "X",
+      "docOverflowX": 0
+    },
+    "after_search": {
+      "cards": 380,
+      "trackBadge": "跟踪中 477",
+      "first": "逐",
+      "last": "X",
+      "docOverflowX": 0
+    },
+    "archived": 34,
+    "narrow": {
+      "cards": 477,
+      "trackBadge": "跟踪中 477",
+      "first": "逐",
+      "last": "X",
+      "docOverflowX": 0
+    }
+  },
+  "version": {
+    "app_version": "v1.0.27",
+    "git_commit": "e0fa2f9014af38e57692db4a8b3834df8e7442ac",
+    "build_time": "2026-12-07T10:37:03Z",
+    "version_source": "release_image",
+    "db_revision": "0039",
+    "db_head": "0039",
+    "db_in_sync": true
+  }
+}
