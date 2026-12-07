@@ -358,5 +358,40 @@
     "count": 0,
     "reason": "UI-14 历史本地头像 /api/media/avatars/{id} 被远端代理 422（开放缺陷，非本次改动）"
   },
-  "blocking_console_errors": []
+  "blocking_console_errors": [],
+  "environment": {
+    "browser": "Chromium (Playwright, 1440x1000)",
+    "frontend": "vite dev :5200 (VITE_API_TARGET=http://127.0.0.1:9345)",
+    "api": "uvicorn :9345, PLATFORM_DATABASE_URL=sqlite:////tmp/acc2/db.sqlite, PLATFORM_SERVE_FRONTEND=false",
+    "input": "真实鼠标/键盘事件（CDP Input 域），未用 JS 直接改 v-model",
+    "script": "scripts/acceptance_model_vendor_marks.py",
+    "note": "隔离实例，不是 NAS 生产；NAS 真实 44 行数据上的验收尚未跑过"
+  },
+  "defects_found_and_fixed": [
+    {
+      "id": "D1",
+      "summary": "22px 厂商图形在表格里糊成墨点（DeepSeek 鲸鱼 / MiniMax M / Moonshot K），1:1 像素截图确认",
+      "fix": "表格内改用 size=lg(28px)；行高 81px，不占额外空间；加「图形 ≥28px」守回归"
+    },
+    {
+      "id": "D2",
+      "summary": "字母标记用 em 字号，28px 盒子里只算出 6.9px，字缩成一个点；且只包住文字，与图形标记视觉占地差一倍",
+      "fix": "改为 --vm-mark-size 按档位给绝对值（sm 8 / md 11 / lg 14），字母块撑满盒子；加「字母 ≥12px」「两种标记同占地」两条断言"
+    },
+    {
+      "id": "D3",
+      "summary": "表格新单元格类名 .model-name 与模型导入弹窗内同名 span 冲突，弹窗的 overflow-wrap:anywhere 串到表格造成换行",
+      "fix": "改名 .model-cell / .model-cell-text"
+    },
+    {
+      "id": "D4",
+      "summary": "验收脚本自身的假缺陷：page.goto 只换 hash 时浏览器不重载，SPA 沿用旧 draft，保存把备用模型写成 null，读回像「产品丢备用模型」",
+      "fix": "新增 _open()，同文档跳转后补一次 reload；注释写明原因"
+    },
+    {
+      "id": "D5",
+      "summary": "用户指出 omni 属于 Gemini（原按未知厂商留白），且不能按前缀匹配——OpenAI 真实存在 omni-moderation-latest",
+      "fix": "vendors.ts 增加 exact 精确匹配映射 omni→Google；验收留 omni-moderation-latest 作诱饵，断言它必须留白"
+    }
+  ]
 }
