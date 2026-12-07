@@ -151,6 +151,8 @@ def _reconcile_terminal(db, job) -> None:
         from app.services import alerts
 
         alerts.raise_job_failure(db, job, message=job.error or "任务失败")
+        # 卡死告警只描述「还在重试」，这次真失败了就该翻篇，否则它会一直亮着。
+        alerts.resolve_job_stale(db, job.id)
         db.commit()
         from app.services.asset_state import refresh_asset_after_step
 

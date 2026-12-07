@@ -109,6 +109,35 @@ def resolve_job_alerts(db: Session, job_id: int) -> int:
     return len(rows)
 
 
+def resolve_job_stale(db: Session, job_id: int) -> int:
+    """只在 ``job_stale`` 上收尾，保留同任务的 ``job_failed``。
+
+    2026-12-08 NAS 实测：16 条 ``job_stale`` 一直亮着，指向的任务早已是 ``error``。
+    原因是 ``raise_job_failure`` 只按 ``job-failed:{id}`` 找自己的那一条告警，卡死
+    告警不在它视线里——任务从「卡住」走到「彻底失败」，前一个提醒就该翻篇，否则
+    首页永远挂着一批指向已结束任务的「任务卡死，请关注重试结果」，把真正的故障
+    淹掉。反过来不能在这里顺手 ``resolve_job_alerts``：失败告警是这次调用的产物，
+    一起收掉等于刚报就关掉。
+    """
+    rows = db.scalars(
+        select(Alert).where(
+            Alert.job_id == job_id,
+            Alert.kind == "job_stale",
+            Alert.status.in_(("active", "acknowledged")),
+        )
+    ).all()
+    now = datetime.utcnow()
+    for row in rows:
+        row.status = "resolved"
+        row.resolved_at = now
+        events.publish(
+            "job_alert",
+            {"alert_id": row.id, "kind": row.kind, "status": "resolved", "job_id": job_id},
+            db=db,
+        )
+    return len(rows)
+
+
 def acknowledge(db: Session, alert_id: int) -> Alert | None:
     row = db.get(Alert, alert_id)
     if row is None or row.status not in ("active", "acknowledged"):

@@ -261,12 +261,23 @@ def heartbeat(db: Session, job_id: int, *, now: datetime | None = None) -> bool:
     return True
 
 
-def reset_stale_running(db: Session, *, older_than_minutes: int = 30) -> int:
-    """把心跳过期的 running 任务重新排队。返回重置条数。
+def reset_stale_running(
+    db: Session,
+    *,
+    older_than_minutes: int = 30,
+) -> int:
+    """把心跳过期的 running 任务重新排队或判死。返回处理条数。
 
     只按 ``locked_at`` 判断会把仍在执行的长任务误回收；优先使用 worker 周期刷新的
     ``heartbeat_at``，存量行没有心跳时才退回领取时间。领域运行记录由 run_reconciler
     同步对账，重置任务本身不越界修改业务状态。
+
+    **回收不能白送重试额度**（2026-12-08 NAS 生产事故）：被回收的任务直接改回
+    ``queued`` 而不看 ``attempts``，等于把 ``max_attempts`` 绕开——NAS 上一个能把
+    worker 打进 OOM 的 110 分钟视频转录被回收后又领取，反复 81 次，每次都把
+    worker 撑到 6GB 被杀，形成「OOM → 心跳停 → 回收 → 再 OOM」的死循环。
+    现在回收前先按正常失败路径结算：额度用完的判 ``error``，领域状态同步收尾，
+    不再无限重来。
     """
     cutoff = datetime.utcnow() - timedelta(minutes=older_than_minutes)
     rows = db.scalars(
@@ -275,18 +286,37 @@ def reset_stale_running(db: Session, *, older_than_minutes: int = 30) -> int:
             func.coalesce(JobQueue.heartbeat_at, JobQueue.locked_at, JobQueue.updated_at) < cutoff,
         )
     ).all()
-    if rows:
-        from app.services import alerts
+    if not rows:
+        return 0
 
-        for job in rows:
-            alerts.raise_job_stale(db, job)
+    from app.services import alerts
+    from app.services.asset_state import reconcile_job_terminal
+
     for job in rows:
-        job.status = "queued"
-        job.locked_at = None
-        job.heartbeat_at = None
+        # 与 fail() 同一条判据：这次心跳过期不是「第一次崩」，而是额度已经烧完。
+        # 不这样做，running 行被回收一次就等于多领一次，max_attempts 形同虚设。
+        if job.attempts >= job.max_attempts:
+            job.status = "error"
+            job.dedup_key = None
+            job.locked_at = None
+            job.heartbeat_at = None
+            if not (job.error or "").strip():
+                job.error = (
+                    f"任务被中断 {job.attempts} 次且已达重试上限 {job.max_attempts}，"
+                    "不再自动重试"
+                )
+            alerts.raise_job_failure(db, job, message=job.error)
+            # 任务已经判死，之前那条「卡死」提醒不再成立；留着它首页会一直挂着一批
+            # 指向已结束任务的告警（NAS 实测 16 条）。
+            alerts.resolve_job_stale(db, job.id)
+            reconcile_job_terminal(db, job.job_type, job.payload or {}, failed=True)
+        else:
+            job.status = "queued"
+            job.locked_at = None
+            job.heartbeat_at = None
+            alerts.raise_job_stale(db, job)
     db.commit()
     return len(rows)
-
 
 def retry(db: Session, job_id: int, *, commit: bool = True) -> JobQueue | None:
     """手动重试一个 error 任务（处理队列页用）。"""

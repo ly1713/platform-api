@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.core import queue
 from app.core.events import publish
@@ -279,12 +279,49 @@ def _refresh_run_status(db: Session, run: PipelineRun) -> None:
 
 
 def _mark_skipped(row: PipelineStep, reason: str) -> None:
-    """平台不做这一步，且不把它记成故障。"""
+    """平台不做这一步，且不把它记成故障。
+
+    ``_settle`` 多轮里也可能走到这里（第一轮入队、第二轮才发现该跳），此时调用方
+    早已返回、不会再同步素材状态。素材列必须在这里一起收，否则会出现
+    「步骤已跳过、素材还写着上一次的错误」——NAS 实测素材 4027：步骤
+    ``skipped/left_empty``（07:31:40.972），素材 ``understand_status=error``
+    （07:31:40.876），两者相差 96 毫秒。
+    """
     row.status = StepState.SKIPPED.value
     row.skip_reason = reason[:64]
     row.error = ""
     row.job_id = None
     row.finished_at = datetime.utcnow()
+    _project_skipped_to_asset(row, reason)
+
+
+# 步骤名 → 素材上的状态列。跳过是有领域含义的「不做」，不是「没发生」。
+_SKIPPED_ASSET_COLUMN: dict[str, str] = {
+    "understand_video": "understand_status",
+}
+
+
+def _project_skipped_to_asset(row: PipelineStep, reason: str) -> None:
+    """把「已跳过」同步到素材状态列；未登记状态列的步骤直接不管。
+
+    写 ``skipped`` 而不是留空：留空在界面上读作「还没开始」，用户看不出是自己
+    关的还是缺配置。这一句和 ``api/assets.py``、``process_gate.py`` 两处同源，
+    三处说的必须是同一件事。
+    """
+    column = _SKIPPED_ASSET_COLUMN.get(row.step)
+    if column is None:
+        return
+    session = object_session(row)
+    if session is None:
+        return
+    run = session.get(PipelineRun, row.run_id)
+    if run is None or run.asset_id is None:
+        return
+    asset = session.get(MediaAsset, run.asset_id)
+    if asset is None:
+        return
+    setattr(asset, column, "skipped")
+    asset.updated_at = datetime.utcnow()
 
 
 def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:

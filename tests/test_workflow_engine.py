@@ -247,6 +247,37 @@ def test_failed_understand_does_not_set_shared_asset_error(session):
     assert asset.error == ""
 
 
+def test_skipped_understand_projects_to_asset_status(session):
+    """跳过必须同步到素材列，否则素材还挂着上一次的错误。
+
+    真实故障（2026-12-07 NAS，素材 4027）：闸门把步骤标成 ``skipped/left_empty``
+    （07:31:40.972），素材 ``understand_status`` 仍是 ``error``（07:31:40.876）。
+    原因是跳过发生在 ``_settle`` 的第二轮：调用方早已返回，只有**最初**那次入队
+    调用会顺手同步素材，第二轮没人管。界面于是一个已完成跳过的素材显示成红色失败。
+    """
+    from app.services import workflow_engine
+
+    _content, asset = _asset(session)
+    asset.understand_status = "error"  # 上一次失败留下的旧值
+    session.commit()
+    # 不配 video_understanding 模型 = 用户留空，闸门会判 SKIP。
+    workflow_engine.register_workflow(
+        session, asset.id, ["transcribe", "understand_video"], commit=True
+    )
+    job = session.scalar(select(JobQueue).where(JobQueue.job_type == "transcribe"))
+    job.status = "done"
+    workflow_engine.complete_step(session, job=job, failed=False)
+    session.commit()
+
+    session.refresh(asset)
+    assert asset.understand_status == "skipped"
+    step = session.scalar(
+        select(PipelineStep).where(PipelineStep.step == "understand_video")
+    )
+    assert step.status == "skipped"
+    assert step.skip_reason
+
+
 def test_public_status_explains_blockers(session):
     from app.services.workflow_engine import public_status, register_workflow
 
