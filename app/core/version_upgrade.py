@@ -14,9 +14,8 @@ from datetime import datetime, timezone
 
 import httpx
 
-# 仅允许语义化版本：可选 v 前缀 + 数字段 + 可选预发布/构建元数据。
-# 显式拒绝空格、分号、&、|、$、/ 等一切可能被 shell 解释或路径穿越的字符。
-_VERSION_RE = re.compile(r"^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?(?:\+[0-9A-Za-z.]+)?$")
+# 正则只有一份定义，见 app/core/version_re.py（CLI 脚本也要用，不能拉运行时依赖）。
+from app.core.version_re import _VERSION_RE, is_valid_version
 
 DEFAULT_REPO = "ly1713/platform-api"
 
@@ -25,10 +24,6 @@ def load_current_version() -> str:
     from app.core.version import load_build_info
 
     return load_build_info().version
-
-
-def is_valid_version(value: str | None) -> bool:
-    return bool(value) and bool(_VERSION_RE.match(value))
 
 
 def _parse(version: str) -> tuple[int, ...]:

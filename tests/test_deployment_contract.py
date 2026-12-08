@@ -239,6 +239,24 @@ def test_local_upgrade_uses_local_backup_and_installs_transcription():
     assert "sha256sum -c" in restore_local
 
 
+def test_docker_upgrade_pins_the_target_version_back_to_env():
+    """命令行升级必须把目标版本写回 .env，否则下次 `up -d` 会静默降级。
+
+    回归背景（2026-12-08 NAS）：用 `PLATFORM_VERSION=v1.0.28 docker compose up -d`
+    升级，只靠临时环境变量生效，.env 停在 v1.0.27。之后任何一次裸
+    `docker compose up -d`（宿主机重启、手工排障、watchdog 拉起）都会按 .env
+    重建，**降级回会 OOM 的旧版**——修好的东西等于没修。网页一键升级早就会 pin
+    （app/updater/versionstate.py），命令行路径漏了整整一版。
+    """
+    upgrade = (ROOT / "scripts" / "upgrade.sh").read_text(encoding="utf-8")
+    # 必须在 `up -d` 之后、报"就绪"之前 pin：升级失败时不该改动 .env。
+    assert "pin_env_version.py" in upgrade
+    assert upgrade.index("docker compose up -d") < upgrade.index("pin_env_version.py")
+    # 边车镜像不存在时不能跟着写：会把边车钉到不存在的 tag，一键升级入口消失。
+    assert "docker manifest inspect" in upgrade
+    assert "--pin-updater" in upgrade
+
+
 def test_local_upgrade_rebuilds_frontend_before_restarting():
     upgrade = (ROOT / "scripts" / "upgrade.sh").read_text(encoding="utf-8")
     assert "npx vite build --outDir \"$STATIC_STAGE\"" in upgrade

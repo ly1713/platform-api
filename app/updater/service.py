@@ -317,17 +317,71 @@ def _do_health(version: str) -> dict:
     return {**_probe_api_version(), "target_version": version}
 
 
+def _updater_image_available(version: str) -> bool:
+    """目标版本是否有配套的边车镜像（`<repo>-updater:<version>`）。
+
+    决定 pin 要不要一并写 ``PLATFORM_UPDATER_VERSION``。没有配套镜像时跟着写，
+    下次重建边车会 `manifest unknown`、一键升级入口直接消失，所以**必须**先探。
+    只查远端 manifest（不拉镜像）：`docker manifest inspect` 不落盘，代价小。
+    """
+    import json
+
+    # 必须把两个版本变量都显式传进去：.env 里钉着旧边车版本，compose 会用它而不是
+    # 主版本；不覆盖就变成「探测旧 tag 存不存在」，永远返回 True，pin 写了个空。
+    env = dict(os.environ, PLATFORM_VERSION=version, PLATFORM_UPDATER_VERSION=version)
+    r = _compose("config", "--format", "json", env=env)
+    if r.returncode != 0:
+        return False
+    try:
+        config = json.loads(r.stdout or "{}")
+    except ValueError:
+        return False
+    ref = str(
+        ((config.get("services") or {}).get("platform-updater") or {}).get("image") or ""
+    ).strip()
+    if not ref:
+        return False
+    probe = subprocess.run(
+        ["docker", "manifest", "inspect", ref], capture_output=True, text=True, timeout=120, check=False
+    )
+    return probe.returncode == 0
+
+
 def _do_pin(version: str) -> dict:
     """把目标版本写回 compose 同目录的 .env，作为"当前版本"的持久事实。
 
     没有这一步，升级后任何一次 `docker compose up -d` 或宿主机重启都会按默认
     tag 重建，静默切回旧版本——网页升级等于白做。
+
+    同时尝试 pin 边车版本：compose 里它是
+    ``${PLATFORM_UPDATER_VERSION:-${PLATFORM_VERSION:-latest}}``，只要 .env 单独钉着
+    一条旧的，边车就永远不跟着升（2026-12-03 起连续六次踩到）。只有目标版本确实
+    有配套边车镜像时才写这一条，否则会把边车钉到不存在的 tag 上。
     """
-    from app.updater.versionstate import write_pinned_version
+    from app.updater.versionstate import (
+        _KEY_UPDATER,
+        read_pinned_version,
+        write_pinned_version,
+    )
 
     try:
-        write_pinned_version(_ENV_FILE, version)
-        return {"ok": True}
+        pinned = read_pinned_version(_ENV_FILE, _KEY_UPDATER)
+        if pinned == version:
+            updater_target = version  # 已经是目标版本，无需探测
+        elif _updater_image_available(version):
+            updater_target = version
+        else:
+            # 没有配套边车镜像：保留原值（不写），只 pin 主版本。这是合法状态
+            # （回溯旧版、镜像仓库迁移），不是失败。
+            updater_target = None
+            logger.warning(
+                "目标版本 %s 没有配套边车镜像，保留 %s=%s 不动",
+                version,
+                _KEY_UPDATER,
+                pinned or "（未设置）",
+            )
+        write_pinned_version(_ENV_FILE, version, updater_version=updater_target)
+        return {"ok": True, "updater_pinned": updater_target is not None}
     except Exception as exc:  # noqa: BLE001 写盘失败要冒泡成升级失败（引擎会回滚）
         return {"ok": False, "error": str(exc)}
 

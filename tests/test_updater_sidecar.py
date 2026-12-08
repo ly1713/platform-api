@@ -195,6 +195,77 @@ def _completed(returncode=0, stdout="", stderr=""):
     return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
 
 
+def test_pin_writes_updater_version_when_its_image_exists(monkeypatch, tmp_path):
+    """目标版本有配套边车镜像时，pin 必须把 `PLATFORM_UPDATER_VERSION` 一起写。
+
+    不写的话 compose 里 `${PLATFORM_UPDATER_VERSION:-${PLATFORM_VERSION}}` 会一直
+    用 .env 里那条旧值，边车停在几个版本前——2026-12-03 起连续六次踩到。
+    """
+    import app.updater.service as svc
+
+    env = tmp_path / ".env"
+    env.write_text("PLATFORM_VERSION=v1.0.17\nPLATFORM_UPDATER_VERSION=v1.0.11\n", encoding="utf-8")
+    monkeypatch.setattr(svc, "_ENV_FILE", str(env))
+    monkeypatch.setattr(svc, "_updater_image_available", lambda _v: True)
+
+    assert svc._do_pin("v1.0.18")["ok"] is True
+    text = env.read_text(encoding="utf-8")
+    assert "PLATFORM_VERSION=v1.0.18" in text
+    assert "PLATFORM_UPDATER_VERSION=v1.0.18" in text
+
+
+def test_pin_leaves_updater_version_when_its_image_is_missing(monkeypatch, tmp_path):
+    """没有配套边车镜像时**不许**跟着写：会把边车钉到不存在的 tag。
+
+    后果比不升级更重——边车起不来，网页一键升级入口直接消失，而用户看不出是自己
+    哪一步做的。回溯旧版、镜像仓库迁移都会走到这条路径。
+    """
+    import app.updater.service as svc
+
+    env = tmp_path / ".env"
+    env.write_text("PLATFORM_VERSION=v1.0.17\nPLATFORM_UPDATER_VERSION=v1.0.11\n", encoding="utf-8")
+    monkeypatch.setattr(svc, "_ENV_FILE", str(env))
+    monkeypatch.setattr(svc, "_updater_image_available", lambda _v: False)
+
+    out = svc._do_pin("v1.0.18")
+    assert out["ok"] is True
+    assert out["updater_pinned"] is False
+    text = env.read_text(encoding="utf-8")
+    assert "PLATFORM_VERSION=v1.0.18" in text
+    assert "PLATFORM_UPDATER_VERSION=v1.0.11" in text  # 原值不动
+
+
+def test_updater_image_probe_overrides_the_pinned_old_tag(monkeypatch):
+    """探测时必须把边车版本覆盖成目标版本，否则永远在探旧 tag。
+
+    .env 里钉着 v1.0.25 时，compose 解析出的边车镜像就是 v1.0.25——探它当然存在，
+    于是 pin 写着写着写了个空，边车照旧不动。这个 bug 只有把两个变量都覆盖才探得准。
+    """
+    import app.updater.service as svc
+
+    seen = {}
+
+    def fake_compose(*args, env=None, **_kw):
+        seen["env"] = env or {}
+        return _completed(
+            0,
+            '{"services": {"platform-updater": {"image": "ghcr.io/x/y-updater:v1.0.30"}}}',
+        )
+
+    probed = {}
+
+    def fake_manifest(args, **_kw):
+        probed["ref"] = args[-1]
+        return _completed(0)
+
+    monkeypatch.setattr(svc, "_compose", fake_compose)
+    monkeypatch.setattr(svc.subprocess, "run", fake_manifest)
+
+    assert svc._updater_image_available("v1.0.30") is True
+    assert seen["env"].get("PLATFORM_UPDATER_VERSION") == "v1.0.30"
+    assert probed["ref"] == "ghcr.io/x/y-updater:v1.0.30"
+
+
 def test_pull_treats_skipped_as_success_when_image_present(monkeypatch):
     """多服务共享同一镜像时 compose 会 `Skipped`，只要镜像在本机就必须算成功。
 

@@ -116,6 +116,29 @@ else
   PLATFORM_VERSION="$TARGET" docker compose pull
   echo "==> [2/3] 启动（api 先迁移，worker 等 api 健康）"
   PLATFORM_VERSION="$TARGET" docker compose up -d
+  # [2.5/3] 把目标版本写回 .env。不写的话，本次升级只靠命令行临时环境变量生效，
+  # .env 仍停在旧版本——之后任何一次裸 `docker compose up -d`（宿主机重启、
+  # 手工排障、watchdog 拉起）都会按 .env 重建，**静默降级回旧版**。网页一键升级
+  # 早就会 pin（app/updater/versionstate.py），命令行路径一直漏着。
+  #
+  # 两个键都要写：compose 里边车是 ${PLATFORM_UPDATER_VERSION:-${PLATFORM_VERSION}}，
+  # 只写主版本时，.env 里单独钉着的旧边车版本会让边车永远不跟着升。
+  # 边车镜像确实不存在时（回溯旧版、仓库迁移）不写，避免钉到不存在的 tag。
+  ENV_FILE="$ROOT/.env"
+  if [ -f "$ENV_FILE" ]; then
+    UPDATER_REF="$(PLATFORM_VERSION="$TARGET" PLATFORM_UPDATER_VERSION="$TARGET" \
+      docker compose config --format json 2>/dev/null \
+      | python3 -c 'import json,sys;print((json.load(sys.stdin).get("services") or {}).get("platform-updater",{}).get("image",""))' 2>/dev/null || true)"
+    PIN_ARGS=(--pin-version "$TARGET")
+    if [ -n "$UPDATER_REF" ] && docker manifest inspect "$UPDATER_REF" >/dev/null 2>&1; then
+      PIN_ARGS+=(--pin-updater)
+    else
+      echo "    (目标版本无配套边车镜像，保留 $(grep -E '^PLATFORM_UPDATER_VERSION=' "$ENV_FILE" | tail -1 | cut -d= -f2- || echo 未设置) 不动)"
+    fi
+    python3 "$ROOT/scripts/pin_env_version.py" "$ENV_FILE" "${PIN_ARGS[@]}"
+  else
+    echo "!! 未找到 $ENV_FILE，跳过版本 pin；下次 docker compose up -d 会回退到 .env 里的版本"
+  fi
   echo "==> [3/3] 等待健康检查"
   # 读 compose 解析出的宿主端口；健康探针不能写死，否则改端口后升级永远误报失败。
   # shellcheck disable=SC1091
