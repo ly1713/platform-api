@@ -235,6 +235,37 @@ def test_pin_leaves_updater_version_when_its_image_is_missing(monkeypatch, tmp_p
     assert "PLATFORM_UPDATER_VERSION=v1.0.11" in text  # 原值不动
 
 
+def test_updater_image_probe_requests_the_updater_profile(monkeypatch):
+    """探测必须带 `--profile updater`，否则永远探不到边车服务。
+
+    回归背景（2026-12-09 NAS 实测）：边车服务挂在 profile `updater` 下，
+    `docker compose config` **默认不展开** profile 服务，输出里没有
+    `platform-updater` → 解出空 image → 探测恒为 False → 日志报
+    「目标版本 v1.0.30 没有配套边车镜像」，而该 tag 在 GHCR 上明明存在。
+    后果是 pin 静默放弃写边车版本，边车永远停在旧版——正是本次要修的 bug。
+    """
+    import app.updater.service as svc
+
+    seen = {}
+
+    def fake_compose(*args, env=None, **_kw):
+        seen["args"] = args
+        return _completed(
+            0,
+            '{"services": {"platform-updater": {"image": "ghcr.io/x/y-updater:v1.0.30"}}}',
+        )
+
+    monkeypatch.setattr(svc, "_compose", fake_compose)
+    monkeypatch.setattr(svc.subprocess, "run", lambda *_a, **_k: _completed(0))
+
+    svc._updater_image_available("v1.0.30")
+
+    args = seen["args"]
+    assert "--profile" in args and "updater" in args, f"缺 --profile updater：{args}"
+    # profile 必须在子命令之前，否则 compose 把它当成 config 的参数。
+    assert args.index("--profile") < args.index("config")
+
+
 def test_updater_image_probe_overrides_the_pinned_old_tag(monkeypatch):
     """探测时必须把边车版本覆盖成目标版本，否则永远在探旧 tag。
 

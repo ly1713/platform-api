@@ -329,7 +329,11 @@ def _updater_image_available(version: str) -> bool:
     # 必须把两个版本变量都显式传进去：.env 里钉着旧边车版本，compose 会用它而不是
     # 主版本；不覆盖就变成「探测旧 tag 存不存在」，永远返回 True，pin 写了个空。
     env = dict(os.environ, PLATFORM_VERSION=version, PLATFORM_UPDATER_VERSION=version)
-    r = _compose("config", "--format", "json", env=env)
+    # `--profile updater` 不能省：边车服务挂在 profile 下，compose config 默认
+    # **不展开** profile 服务，输出里根本没有 platform-updater → 解出空 image →
+    # 探测恒为 False → 边车永远不跟着升。2026-12-09 NAS 上实测踩到：日志说
+    # "没有配套边车镜像"，但该 tag 在 GHCR 上明明存在。
+    r = _compose("--profile", "updater", "config", "--format", "json", env=env)
     if r.returncode != 0:
         return False
     try:
