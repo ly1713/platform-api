@@ -1,0 +1,133 @@
+# MCP 验收原始输出 2026-12-08T22:11:28Z
+
+## tools/list
+count=49
+  list_accounts
+  check_account
+  start_qr_login
+  poll_qr_login
+  update_cookie
+  create_crawl_task
+  list_crawl_tasks
+  run_crawl_task
+  list_subscriptions
+  trigger_sync
+  list_followed_creators
+  search_assets
+  get_asset_detail
+  get_transcript
+  get_article
+  get_asset_comments
+  get_breakdown
+  get_understanding
+  process_asset
+  delete_asset
+  get_analytics
+  export_assets
+  import_article
+  list_jobs
+  get_job
+  retry_job
+  update_crawl_task
+  delete_crawl_task
+  list_crawl_runs
+  refresh_followed_creators
+  update_followed_creator
+  list_sync_switches
+  update_sync_switch
+  get_creator_analytics
+  get_keyword_analytics
+  get_content_trend
+  get_creator_report
+  refresh_asset_metrics
+  list_pending_breakdowns
+  get_breakdown_packet
+  claim_breakdown
+  submit_breakdown_report
+  release_breakdown
+  list_pending_understanding
+  get_understanding_packet
+  get_understanding_media
+  claim_understanding
+  submit_understanding_report
+  release_understanding
+
+## resources/list + 逐个 read
+  breakdown://contract
+  breakdown://rules/hook-criteria
+  understand://contract
+  breakdown://contract -> 1134 字符
+  breakdown://rules/hook-criteria -> 399 字符
+  understand://contract -> 402 字符
+
+## 公网 get_analytics
+{
+  "accounts": {
+    "total": 2,
+    "abnormal": 0
+  },
+  "accounts_error": 0,
+  "crawled_today": 24,
+  "jobs_pending": 4,
+  "jobs_failed": 0,
+  "hot_assets": [
+    {
+      "title": "大模型吃掉一切 vs harness为王？ 大模型吃掉一切 vs harness为王？\nlatent space《Is Harness Engineering real?》#大模型开发 #AI应用开发 #Agent #harness工程 #harness",
+      "platform": "douyin",
+      "author": "慢学AI",
+      "play": 0
+    },
+    {
+      "title": "Claude内部实践：Skill 编写的 9 个最佳实践 #skill #agent_skill #技能 #claudecode #大模型开发 \n原文标题：Lessons f
+
+## 无效 Key
+HTTP 401
+
+# v1.0.32 复验 2026-12-09T02:10Z（主栈同时升到 v1.0.32）
+
+## 容器
+platform-api-mcp-platform-api-mcp-1  Up (healthy)  ghcr.io/ly1713/platform-api:v1.0.32
+
+## tools/list
+count=49
+  list_accounts
+  check_account
+  start_qr_login
+  poll_qr_login
+  update_cookie
+  create_crawl_task
+  list_crawl_tasks
+  run_crawl_task
+
+## resources/list
+breakdown://contract
+breakdown://rules/hook-criteria
+understand://contract
+
+## resources/read 字符数
+breakdown://contract              -> 1134
+breakdown://rules/hook-criteria   -> 399
+understand://contract             -> 402
+
+## 鉴权
+POST /mcp  Authorization: Bearer <无效key>  -> 401
+
+## 局域网 tools/call list_accounts
+isError: false
+  id=2 platform=bilibili display_name=众推帮        status=active 在线
+  id=1 platform=douyin   display_name=星算xsai5点xyz status=active 在线
+
+## 公网 https://mcp.xsai5.xyz/mcp tools/call get_analytics
+accounts.total=2  abnormal=0  accounts_error=0
+crawled_today=2   jobs_pending=8  jobs_failed=0
+hot_assets 正常返回
+
+## 公网 /healthz
+200
+
+## 主栈 /api/system/version
+{"app_version":"v1.0.32","git_commit":"b714b736a4e61d3bedea48eeb35c9266f575bb70","db_revision":"0039","db_head":"0039","db_in_sync":true}
+
+## .env 版本 pin
+platform-api/src/.env            PLATFORM_VERSION=v1.0.32  PLATFORM_UPDATER_VERSION=v1.0.32
+platform-api-mcp/.env            PLATFORM_VERSION=v1.0.32
