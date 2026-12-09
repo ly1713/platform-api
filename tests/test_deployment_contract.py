@@ -88,6 +88,23 @@ def test_compose_passes_deployment_overrides_to_api_and_worker():
     assert worker["environment"]["PLATFORM_PLATFORM_PROXIES"] == '{"douyin":"none"}'
 
 
+def test_compose_passes_lane_slots_to_worker():
+    """两条车道的槽位数必须能通过 compose 调到 worker 容器里。
+
+    漏了这条的后果不是报错，而是**用户改了 .env 却没生效**：容器里仍是 pydantic
+    默认值，长转录照样饿死采集，而日志上什么都看不出来。
+    """
+    config = _compose_config(
+        {
+            "PLATFORM_WORKER_HEAVY_SLOTS": "2",
+            "PLATFORM_WORKER_LIGHT_SLOTS": "6",
+        }
+    )
+    env = config["services"]["platform-worker"]["environment"]
+    assert env["PLATFORM_WORKER_HEAVY_SLOTS"] == "2"
+    assert env["PLATFORM_WORKER_LIGHT_SLOTS"] == "6"
+
+
 def test_compose_database_credentials_are_structured_and_shared():
     config = _compose_config(
         {

@@ -15,7 +15,13 @@ from datetime import datetime
 from app.config import settings
 from app.core import queue
 from app.db import SessionLocal
-from app.domain.jobs import JobOutcome, RetryClass
+from app.domain.jobs import (
+    LANE_HEAVY,
+    LANE_LIGHT,
+    JobOutcome,
+    RetryClass,
+    job_types_for_lane,
+)
 from app.services import foundation
 from app.services.asset_state import reconcile_job_terminal, reconcile_model_probe_terminal
 from app.services.run_reconciler import reconcile_terminal_run
@@ -40,11 +46,18 @@ def _log(db, job, level: str, message: str, detail: dict | None = None) -> None:
         logger.exception("任务日志写入失败，已忽略（不影响任务 #%s）", getattr(job, "id", None))
 
 
-async def _run_one() -> bool:
-    """领取并执行一个任务。返回 True 表示处理了任务，False 表示队列空。"""
+async def _run_one(job_types: list[str] | None = None) -> bool:
+    """领取并执行一个任务。返回 True 表示处理了任务，False 表示队列空。
+
+    ``job_types`` 限定本次领取的范围，也就是**车道**。传 None 表示不限（旧行为，
+    仅测试与兜底用）。车道划分见 ``app/domain/jobs.py`` 的说明：长任务与短任务各自
+    计数，长任务占满不会让采集/下载领不到活。
+    """
     db = SessionLocal()
     try:
-        job = queue.claim(db, job_types=list(HANDLERS.keys()))
+        job = queue.claim(
+            db, job_types=job_types if job_types is not None else list(HANDLERS.keys())
+        )
         if job is None:
             return False
         _log(db, job, "info", f"领取任务 {job.job_type}")
@@ -167,13 +180,19 @@ def _reconcile_terminal(db, job) -> None:
         db.commit()
 
 
-async def _worker_loop(slot: int) -> None:
+async def _worker_loop(slot: int, lane: str = "", job_types: list[str] | None = None) -> None:
+    """一条车道的槽位循环。
+
+    ``lane`` / ``job_types`` 只影响**领什么**，不影响执行逻辑。两条车道各有自己的
+    槽位计数，所以长任务（转录）跑满不会让短任务（采集/下载）领不到活。
+    """
     idle_sleep = 2.0
+    label = f"{lane or 'all'}#{slot}"
     while not _stop.is_set():
         try:
-            did = await _run_one()
+            did = await _run_one(job_types)
         except Exception:  # noqa: BLE001 数据库瞬断等，歇一下重试
-            logger.exception("worker 槽 #%s 循环异常", slot)
+            logger.exception("worker 槽 %s 循环异常", label)
             did = False
         await asyncio.sleep(0 if did else idle_sleep)
 
@@ -301,9 +320,73 @@ async def _startup_reconcile() -> None:
         db.close()
 
 
+#: 两条车道在**没有任何配置**时的默认槽位数。
+_DEFAULT_HEAVY_SLOTS = 1
+_DEFAULT_LIGHT_SLOTS = 3
+
+
+def lane_slots() -> tuple[int, int]:
+    """解析出 (长任务槽位, 短任务槽位)。
+
+    优先级：
+      1. 两条车道各自显式配置（新部署应该用这个）；
+      2. 只配了一条 → 那条用配置值，另一条用默认值；
+      3. 一条都没配但配了旧的 ``worker_concurrency`` → 按 1:2 分摊（至少各 1）。
+         这是为了老部署脚本不失效：``PLATFORM_WORKER_CONCURRENCY=4`` 拿到
+         (1, 3)，合计仍是 4 个槽，行为不会比升级前更差。
+      4. 什么都没有 → (1, 3)。
+
+    绝不把任何一条车道解析成 0：那等于静默停掉一整类任务，而且不会有任何报错，
+    只会表现为「点了没反应」——正是这套改动要消灭的现象。
+    """
+    heavy = settings.worker_heavy_slots
+    light = settings.worker_light_slots
+    legacy = settings.worker_concurrency
+
+    if heavy is None and light is None and legacy is not None:
+        total = max(2, int(legacy))
+        heavy = 1
+        light = total - heavy
+    if heavy is None:
+        heavy = _DEFAULT_HEAVY_SLOTS
+    if light is None:
+        light = _DEFAULT_LIGHT_SLOTS
+    return max(1, int(heavy)), max(1, int(light))
+
+
+def _heavy_slots() -> int:
+    return lane_slots()[0]
+
+
+def _light_slots() -> int:
+    return lane_slots()[1]
+
+
+def _start_lane_loops() -> list[asyncio.Task]:
+    """按车道起槽位，返回已经 create_task 的循环（由 main 负责收尾）。
+
+    单独抽成函数是为了能在测试里直接调：断言「长任务占满时短任务仍能领到活」需要
+    真的起这两组循环，而不是只验配置数字。
+    """
+    tasks: list[asyncio.Task] = []
+    for lane, slots in ((LANE_HEAVY, _heavy_slots()), (LANE_LIGHT, _light_slots())):
+        types = job_types_for_lane(lane, HANDLERS)
+        if not types:
+            continue
+        for i in range(slots):
+            tasks.append(asyncio.create_task(_worker_loop(i, lane, types)))
+    return tasks
+
+
 async def main() -> None:
-    concurrency = max(1, settings.worker_concurrency)
-    logger.info("worker 启动，并发槽 %s", concurrency)
+    tasks = _start_lane_loops()
+    logger.info(
+        "worker 启动，车道：长任务 %s 槽（%s），短任务 %s 槽（%s）",
+        _heavy_slots(),
+        ", ".join(sorted(job_types_for_lane(LANE_HEAVY, HANDLERS))),
+        _light_slots(),
+        ", ".join(sorted(job_types_for_lane(LANE_LIGHT, HANDLERS))),
+    )
     await _startup_reconcile()
 
     loop = asyncio.get_running_loop()
@@ -329,7 +412,6 @@ async def main() -> None:
         # 而不是让进程只能被强杀。
         logger.warning("未能注册任何停止信号，Ctrl+C 可能无法优雅退出")
 
-    tasks = [asyncio.create_task(_worker_loop(i)) for i in range(concurrency)]
     tasks.append(asyncio.create_task(_janitor()))
     await _stop.wait()
     logger.info("收到停止信号，等待当前任务结束…")

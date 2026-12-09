@@ -135,8 +135,23 @@ class Settings(BaseSettings):
     # 真实 Chrome 的持久化用户目录（登录态/指纹留存在此，跨会话复用）。
     # 空 = data_dir/qr-chrome-profile。只有走 chrome 引擎时才用得到。
     qr_chrome_profile_dir: Path | None = None
-    # worker 并发槽数（下载/转录重活，单机几十条/天，低并发即可）
-    worker_concurrency: int = 2
+    # worker 并发槽数。
+    #
+    # **已废弃**：2026-12-09 起任务按长/短分成两条独立计数的车道（见
+    # ``worker_heavy_slots`` / ``worker_light_slots``），这个字段不再决定任何事。
+    # 它只剩一个用途：让老的部署脚本（还写着 ``PLATFORM_WORKER_CONCURRENCY=4``）
+    # 不至于突然失效——解析逻辑见 ``app/workers/runner.lane_slots``，只有在两条
+    # 车道都没显式配置时才拿它按 1:2 比例分摊。新部署请不要配它。
+    worker_concurrency: int | None = None
+    # 长任务车道（转录 / 视频理解）的槽位数。默认 1：whisper 本来就只有
+    # transcribe_parallel=1 个推理位（medium/int8 在 8 核上会吃满所有核，两个同时
+    # 推理不是并行而是互相拖慢 + 内存翻倍，见 modules/transcription.py 的事故注释）。
+    # 给 1 个槽就够了；给多了只是多几个槽一起等那把锁。
+    worker_heavy_slots: int | None = None
+    # 短任务车道（下载 / 采集 / 同步 / 评论 / 指标 / AI 分析…）的槽位数。
+    # 与长任务**独立计数**：转录跑两小时不影响这里，采集照常领取。
+    # 默认 3 而不是 2：这些任务平均十几秒到几十秒，槽位便宜，多给能明显减少排队。
+    worker_light_slots: int | None = None
     # 同时进行的 whisper 推理数。与 worker 槽位分开配置：转录任务可以排队领在槽里，
     # 但真正的推理要串行，否则 8 核机器上两个 medium 模型互相拖慢、内存翻倍。
     transcribe_parallel: int = 1
