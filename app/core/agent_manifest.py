@@ -52,6 +52,20 @@ SKILL_TOOLS: tuple[dict, ...] = (
         "summary": "手动用 Cookie 录入或更新账号",
     },
     {
+        "name": "search_platform",
+        "method": "GET",
+        "path": "/api/skills/crawl-tasks/search",
+        "scope": "read",
+        "summary": "试搜平台关键词，直接返回搜索结果（不落库、不建任务、不下载）",
+    },
+    {
+        "name": "list_crawled_contents",
+        "method": "GET",
+        "path": "/api/skills/crawl-tasks/contents",
+        "scope": "read",
+        "summary": "列出已采集入库的内容，没有素材行也能查到",
+    },
+    {
         "name": "create_crawl_task",
         "method": "POST",
         "path": "/api/skills/crawl-tasks",

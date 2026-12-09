@@ -10,7 +10,7 @@ import logging
 import random
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import events
@@ -67,6 +67,171 @@ def _account_cookie(account: PlatformAccount | None) -> str:
                  f"buvid3={cred.get('buvid3','')}", f"DedeUserID={cred.get('dedeuserid','')}"]
         return "; ".join(p for p in parts if not p.endswith("="))
     return cred.get("cookie", "")
+
+
+# ============================================================
+# 试搜（只读，不落库）
+# ============================================================
+
+
+class KeywordSearchError(Exception):
+    """试搜失败：没有可用账号 / 平台返回错误 / 平台不支持。
+
+    单独一个异常类而不是复用 ``ValueError``：路由层要把它翻成 **HTTP 4xx**（用户
+    写错平台名、账号掉线都属于「你这边的问题，改一下就行」），而抓取中途的真实
+    网络/风控失败要翻成 502。两者混在一个 ``ValueError`` 里就没法分了。
+    """
+
+    def __init__(self, message: str, *, status_code: int = 400) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+async def search_platform(
+    db: Session,
+    *,
+    platform: str,
+    keyword: str,
+    sort: str = "popular",
+    limit: int = 20,
+    account_id: int | None = None,
+) -> dict:
+    """给「平台 + 关键词」，**直接把平台搜索结果返回给调用方，不落库、不建任务**。
+
+    为什么需要它（2026-12-09 用户提问「这个搜索接口 MCP 是否可以调用呢」之后加的）：
+
+    此前**没有任何一条路**能让远程 Agent 拿到「平台上搜某个关键词有什么」。唯一沾边
+    的 ``search_assets`` 是 ``media_asset JOIN content_item`` —— 搜的是**素材库已有
+    内容**，不是平台。于是 Agent 只能靠 ``create_crawl_task`` 先把东西抓进库，而且
+    还得开 ``to_candidate=true`` 才有素材行可见 —— 代价是每条搜索结果都真的触发一次
+    视频下载。只想"看看有什么"却被迫下几个 G，这是设计缺陷，不是用法问题。
+
+    这里是纯读：调 ``crawler.search`` → 直接返回。不写 ``content_item``、不建
+    ``media_asset``、不入队任何 job。
+
+    **限流**：平台出站请求已经全部走 ``app.core.rate_limit`` 的按平台令牌桶
+    （默认 12 次/分钟，容量 1，即两次出站至少隔 5 秒），试搜不额外放行。再加上
+    API Key 自身的每分钟配额（``api_key.rate_limit_per_min``，默认 60），两层
+    都在，不会变成可以随便刷平台接口的公网入口。
+
+    失败语义：
+    - 平台不支持 / 空关键词 → ``KeywordSearchError(400)``，用户改输入即可；
+    - 没有可用账号（没登录 / 都在沉默期）→ ``KeywordSearchError(409)``，
+      这不是程序错误，是"先去登录"；
+    - 平台侧抓取失败（风控、签名、网络）→ ``KeywordSearchError(502)``。
+    """
+    keyword = (keyword or "").strip()
+    if not keyword:
+        raise KeywordSearchError("关键词不能为空")
+    if platform not in CRAWL_PLATFORMS:
+        raise KeywordSearchError(
+            f"平台 {platform!r} 不支持关键词搜索（支持的平台：{sorted(CRAWL_PLATFORMS)}）"
+        )
+
+    # 账号选择复用采集的那一套：同一份「active + 非系统 + 非沉默期」规则，
+    # 免得试搜用的是采集永远用不到的账号。
+    account = _pick_crawl_account(db, platform, account_id)
+    if account is None:
+        want = f"指定的账号 #{account_id}" if account_id else f"该平台没有可用的 active 账号"
+        raise KeywordSearchError(
+            f"没有可用于搜索的账号：{want}。请先在「账号」页完成 {platform} 登录，"
+            "或确认账号状态为在线且未处于沉默期。",
+            status_code=409,
+        )
+
+    try:
+        items = await crawler.search(
+            platform=platform,
+            keyword=keyword,
+            sort=sort,
+            limit=limit,
+            with_comments=False,
+            cookie=_account_cookie(account),
+        )
+    except Exception as exc:  # noqa: BLE001 平台侧异常要变成可读错误，不能让调用方看成 500
+        raise KeywordSearchError(f"抓取失败: {exc}", status_code=502) from exc
+
+    return {
+        "platform": platform,
+        "keyword": keyword,
+        "sort": sort,
+        "account_id": account.id,
+        "account_name": account.display_name,
+        "count": len(items),
+        # 原样返回归一化后的条目（external_id/标题/作者/链接/封面/指标都在），
+        # 调用方不需要再二次解析。这些字段形状与入库时完全一致，所以 Agent 拿到的
+        # 链接可以直接喂给 import_article 或后续建任务。
+        "items": items,
+    }
+
+
+def list_crawled_contents(
+    db: Session,
+    *,
+    task_id: int | None = None,
+    platform: str | None = None,
+    keyword: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """列出**已采集入库**的内容（``source_kind='crawl'``），不管有没有素材行。
+
+    这是 ``search_assets`` 的补位。``search_assets`` 是
+    ``MediaAsset JOIN ContentItem`` 的**内连接**，于是 ``to_candidate=false`` 抓进来
+    的内容、以及 144 条订阅来源但没有素材行的内容，在 MCP 上完全不可见 ——
+    实测 ``fetched=3 / added=3`` 但 ``search_assets`` 返回 ``count=0``。
+
+    这里查 ``content_item`` 本身，按 ``source_id``（= ``crawl_task.id``）可回溯
+    "这个任务抓到了什么"，这是 ``list_crawl_runs`` 给出 ``fetched/added`` 数字之后
+    缺的那一半。
+    """
+    from app.models import ContentMetricSnapshot
+
+    stmt = select(ContentItem).where(ContentItem.source_kind == "crawl")
+    if task_id is not None:
+        stmt = stmt.where(ContentItem.source_id == task_id)
+    if platform:
+        stmt = stmt.where(ContentItem.platform == platform)
+    if keyword:
+        stmt = stmt.where(ContentItem.title.contains(keyword))
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(ContentItem.id.desc()).limit(limit).offset(offset)).all()
+
+    out = []
+    for c in rows:
+        # 最近一次指标快照（播放/点赞），没有就留空——不能因为没快照就不返回这条内容。
+        snap = db.scalar(
+            select(ContentMetricSnapshot)
+            .where(ContentMetricSnapshot.content_id == c.id)
+            .order_by(ContentMetricSnapshot.captured_at.desc(), ContentMetricSnapshot.id.desc())
+            .limit(1)
+        )
+        asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == c.id))
+        out.append(
+            {
+                "content_id": c.id,
+                "task_id": c.source_id,
+                "platform": c.platform,
+                "external_id": c.external_id,
+                "content_type": c.content_type,
+                "title": c.title,
+                "author_name": c.author_name,
+                "author_id": c.author_id,
+                "url": c.url,
+                "cover_url": c.cover_url,
+                "published_at": c.published_at.isoformat() if c.published_at else None,
+                "created_at": c.created_at.isoformat() if c.created_at else None,
+                "play": snap.play if snap else None,
+                "like": snap.like if snap else None,
+                "comment": snap.comment if snap else None,
+                # has_asset 明确告诉调用方「这条能不能用 search_assets / get_asset_detail 拿到」，
+                # 省得它拿 content_id 去当 asset_id 试。
+                "has_asset": asset is not None and asset.deleted_at is None,
+                "asset_id": asset.id if asset is not None and asset.deleted_at is None else None,
+            }
+        )
+    return {"items": out, "count": len(out), "total": total}
 
 
 async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None) -> CrawlRun:

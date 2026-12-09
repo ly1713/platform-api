@@ -933,6 +933,60 @@ class BreakdownClaimView(BaseModel):
     attempts: int = 0
 
 
+class KeywordSearchItem(BaseModel):
+    """一条平台搜索结果（试搜原样返回，未入库）。"""
+
+    external_id: str = ""
+    content_type: str = "video"
+    title: str = ""
+    author_name: str = ""
+    author_id: str = ""
+    url: str = ""
+    cover_url: str = ""
+    # 指标各家给的不全（抖音有收藏/分享、B站只有播放/点赞/评论），缺省即 None。
+    metrics: dict = {}
+
+
+class KeywordSearchOut(BaseModel):
+    platform: str
+    keyword: str
+    sort: str
+    account_id: int | None = None
+    account_name: str = ""
+    count: int
+    items: list[KeywordSearchItem]
+
+
+class CrawledContentOut(BaseModel):
+    """一条已采集入库的内容（不管有没有素材行）。"""
+
+    content_id: int
+    task_id: int | None = None
+    platform: str
+    external_id: str
+    content_type: str = "video"
+    title: str = ""
+    author_name: str = ""
+    author_id: str = ""
+    url: str = ""
+    cover_url: str = ""
+    published_at: str | None = None
+    created_at: str | None = None
+    play: int | None = None
+    like: int | None = None
+    comment: int | None = None
+    # 明确区分「内容存在」与「有没有素材行」：search_assets / get_asset_detail
+    # 只认 asset_id，调用方不该拿 content_id 去试。
+    has_asset: bool = False
+    asset_id: int | None = None
+
+
+class CrawledContentListOut(BaseModel):
+    items: list[CrawledContentOut]
+    count: int
+    total: int
+
+
 class BreakdownPending(BaseModel):
     asset_id: int
     status: Literal["pending", "doing", "error"]

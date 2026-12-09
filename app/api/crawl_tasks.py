@@ -115,3 +115,57 @@ def list_runs(task_id: int, db: Session = Depends(get_db), limit: int = Query(20
         }
         for r in runs
     ]
+
+
+# 试搜与内容列表。两条都是**静态路径段**（`/search`、`/contents`），与上面
+# `/{task_id}/run`、`/{task_id}/runs` 的段数不同，今天不会互相抢匹配。但将来若有人
+# 加一条 `GET /{task_id}`，FastAPI 按注册顺序匹配，`/search` 就会被当成
+# `task_id="search"` 吃掉 —— 那时请把这两条挪到 `/{task_id}` 系列**之前**。
+# （现在挪不挪都一样，注释写在这里是为了那一刻有人能看见。）
+
+
+@router.get("/search", response_model=schemas.KeywordSearchOut)
+async def search_platform(
+    platform: str = Query(..., description="bilibili / douyin / xhs / kuaishou / zhihu"),
+    keyword: str = Query(..., min_length=1, max_length=256),
+    sort: str = Query("popular", pattern="^(popular|latest)$"),
+    limit: int = Query(20, ge=1, le=100),
+    account_id: int | None = Query(None, description="指定采集账号；不传则自动选"),
+    db: Session = Depends(get_db),
+):
+    """**试搜**：拿平台搜索结果直接返回，不落库、不建任务、不触发下载。
+
+    与 `POST /api/crawl-tasks`（建任务）的区别是这里有返回值可读。此前只能靠
+    「建任务 → 跑 worker → search_assets 翻素材库」才能看到搜到什么，而且还得开
+    `to_candidate=true` 才看得见 —— 等于为了"看一眼"先下几个 G 的视频。
+    """
+    from app.services.crawl_service import KeywordSearchError, search_platform as _search
+
+    try:
+        return await _search(
+            db, platform=platform, keyword=keyword, sort=sort, limit=limit, account_id=account_id
+        )
+    except KeywordSearchError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/contents", response_model=schemas.CrawledContentListOut)
+def list_crawled_contents(
+    task_id: int | None = Query(None, description="只看某个采集任务抓到的内容"),
+    platform: str | None = None,
+    keyword: str | None = Query(None, description="按标题模糊匹配"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """列出**已采集入库**的内容（`source_kind='crawl'`），有没有素材行都能查到。
+
+    `search_assets` 是 `media_asset JOIN content_item` 的内连接，`to_candidate=false`
+    抓进来的内容在那边一条都看不到。这条补的是那一半：`list_crawl_runs` 告诉你
+    「抓了几条」，这里告诉你「抓到了什么」。
+    """
+    from app.services.crawl_service import list_crawled_contents as _list
+
+    return _list(
+        db, task_id=task_id, platform=platform, keyword=keyword, limit=limit, offset=offset
+    )

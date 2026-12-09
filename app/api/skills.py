@@ -175,6 +175,77 @@ def skill_list_crawl_tasks(
     return out
 
 
+@router.get("/crawl-tasks/search")
+async def skill_search_platform(
+    platform: str = Query(..., description="bilibili / douyin / xhs / kuaishou / zhihu"),
+    keyword: str = Query(..., min_length=1, max_length=256),
+    sort: str = Query("popular", pattern="^(popular|latest)$"),
+    limit: int = Query(20, ge=1, le=100),
+    account_id: int | None = None,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """试搜平台关键词，**直接返回搜索结果，不落库、不建任务、不触发下载**。
+
+    这是 MCP 上唯一一条「搜平台上有什么」的路。此前只有 `search_assets`，而它是
+    `media_asset JOIN content_item` 的内连接 —— 搜的是**素材库里已有的内容**，
+    不是平台。于是 Agent 想"看看 B 站露营视频有什么"，只能先建任务抓进库，还要
+    开 `to_candidate=true` 才有素材行可见，代价是每条结果都真的下一次视频。
+
+    只读：不写 content_item / media_asset，不入队 job。出站请求照旧走按平台的
+    令牌桶限速（默认 12 次/分钟），叠加 Key 自身每分钟配额。
+    """
+    from app.services.crawl_service import KeywordSearchError, search_platform
+
+    t0 = time.time()
+    try:
+        data = await search_platform(
+            db, platform=platform, keyword=keyword, sort=sort, limit=limit, account_id=account_id
+        )
+    except KeywordSearchError as exc:
+        _log(
+            db, key.id, "search_platform", f"{platform}:{keyword}", "error",
+            int((time.time() - t0) * 1000),
+        )
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    _log(
+        db, key.id, "search_platform", f"{platform}:{keyword} n={data['count']}", "ok",
+        int((time.time() - t0) * 1000),
+    )
+    return data
+
+
+@router.get("/crawl-tasks/contents")
+def skill_list_crawled_contents(
+    task_id: int | None = Query(None, description="只看某个采集任务抓到的内容"),
+    platform: str | None = None,
+    keyword: str | None = Query(None, description="按标题模糊匹配"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """列出已采集入库的内容（`source_kind='crawl'`），**有没有素材行都能查到**。
+
+    补 `search_assets` 的洞：那边是内连接 `media_asset`，`to_candidate=false`
+    抓进来的内容一条都看不见。实测过 `fetched=3 / added=3` 但 `search_assets`
+    返回 `count=0`。`list_crawl_runs` 给「抓了几条」，这条给「抓到了什么」。
+    """
+    from app.services.crawl_service import (
+        list_crawled_contents as _list_crawled_contents,
+    )
+
+    t0 = time.time()
+    data = _list_crawled_contents(
+        db, task_id=task_id, platform=platform, keyword=keyword, limit=limit, offset=offset
+    )
+    _log(
+        db, key.id, "list_crawled_contents", f"task={task_id} n={data['count']}", "ok",
+        int((time.time() - t0) * 1000),
+    )
+    return data
+
+
 @router.get("/analytics")
 def skill_get_analytics(
     db: Session = Depends(get_db),

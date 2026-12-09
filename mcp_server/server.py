@@ -318,6 +318,59 @@ def update_cookie(
 
 # ---------- 采集/同步 ----------
 @tool()
+def search_platform(
+    platform: str,
+    keyword: str,
+    sort: str = "popular",
+    limit: int = 20,
+    account_id: int = 0,
+) -> dict:
+    """试搜平台关键词，**直接把搜索结果返回给你**（标题/链接/作者/播放点赞）。
+
+    这是「平台上有什么」的入口，与 `search_assets`（搜素材库已有内容）完全不同。
+    纯读：不落库、不建采集任务、不触发任何下载，所以可以放心先搜后决定。
+
+    platform: bilibili / douyin / xhs / kuaishou / zhihu
+    sort: popular（最热）或 latest（最新）
+    account_id: 0 表示自动选一个在线账号；搜哪个平台就必须有该平台的登录账号
+    """
+    return _get(
+        "/api/skills/crawl-tasks/search",
+        platform=platform,
+        keyword=keyword,
+        sort=sort,
+        limit=limit,
+        account_id=account_id or None,
+    )
+
+
+@tool()
+def list_crawled_contents(
+    task_id: int = 0,
+    platform: str = "",
+    keyword: str = "",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    """列出**已采集入库**的内容，有没有素材行都能查到。
+
+    补 `search_assets` 的盲区：那边是素材库视图（必须有 media_asset 行），
+    `to_candidate=false` 抓进来的内容一条都看不到。想知道"某个采集任务到底抓到了
+    什么"，用 `list_crawl_runs` 拿 fetched/added 数字，再用这个拿具体内容。
+
+    task_id: 0 表示不限任务；传 task_id 可回溯该任务抓到的全部内容
+    """
+    return _get(
+        "/api/skills/crawl-tasks/contents",
+        task_id=task_id or None,
+        platform=platform or None,
+        keyword=keyword or None,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@tool()
 def create_crawl_task(
     platform: str,
     keyword: str,

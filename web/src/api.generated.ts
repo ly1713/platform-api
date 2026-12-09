@@ -612,6 +612,34 @@ export interface CrawlTaskOut {
   "last_attempt_at"?: string | null
 }
 
+/** CrawledContentListOut */
+export interface CrawledContentListOut {
+  "items": CrawledContentOut[]
+  "count": number
+  "total": number
+}
+
+/** CrawledContentOut */
+export interface CrawledContentOut {
+  "content_id": number
+  "task_id"?: number | null
+  "platform": string
+  "external_id": string
+  "content_type"?: string
+  "title"?: string
+  "author_name"?: string
+  "author_id"?: string
+  "url"?: string
+  "cover_url"?: string
+  "published_at"?: string | null
+  "created_at"?: string | null
+  "play"?: number | null
+  "like"?: number | null
+  "comment"?: number | null
+  "has_asset"?: boolean
+  "asset_id"?: number | null
+}
+
 /** CreatorReportOut */
 export interface CreatorReportOut {
   "author_id": string
@@ -897,6 +925,29 @@ export interface KeyCreate {
   "name": string
   "scopes"?: string[]
   "rate_limit_per_min"?: number
+}
+
+/** KeywordSearchItem */
+export interface KeywordSearchItem {
+  "external_id"?: string
+  "content_type"?: string
+  "title"?: string
+  "author_name"?: string
+  "author_id"?: string
+  "url"?: string
+  "cover_url"?: string
+  "metrics"?: Record<string, unknown>
+}
+
+/** KeywordSearchOut */
+export interface KeywordSearchOut {
+  "platform": string
+  "keyword": string
+  "sort": string
+  "account_id"?: number | null
+  "account_name"?: string
+  "count": number
+  "items": KeywordSearchItem[]
 }
 
 /** KeywordStatOut */
@@ -2019,6 +2070,12 @@ export interface ApiPaths {
     "GET": "list_tasks_api_crawl_tasks_get"
     "POST": "create_task_api_crawl_tasks_post"
   }
+  "/api/crawl-tasks/contents": {
+    "GET": "list_crawled_contents_api_crawl_tasks_contents_get"
+  }
+  "/api/crawl-tasks/search": {
+    "GET": "search_platform_api_crawl_tasks_search_get"
+  }
   "/api/crawl-tasks/{task_id}": {
     "PUT": "update_task_api_crawl_tasks__task_id__put"
     "DELETE": "delete_task_api_crawl_tasks__task_id__delete"
@@ -2242,6 +2299,12 @@ export interface ApiPaths {
     "GET": "skill_list_crawl_tasks_api_skills_crawl_tasks_get"
     "POST": "skill_create_crawl_task_api_skills_crawl_tasks_post"
   }
+  "/api/skills/crawl-tasks/contents": {
+    "GET": "skill_list_crawled_contents_api_skills_crawl_tasks_contents_get"
+  }
+  "/api/skills/crawl-tasks/search": {
+    "GET": "skill_search_platform_api_skills_crawl_tasks_search_get"
+  }
   "/api/skills/crawl-tasks/{task_id}/delete": {
     "POST": "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post"
   }
@@ -2420,6 +2483,8 @@ export type setup_api_auth_setup_postResponse = TokenResponse
 export type auth_status_api_auth_status_getResponse = AuthStatus
 export type list_tasks_api_crawl_tasks_getResponse = CrawlTaskOut[]
 export type create_task_api_crawl_tasks_postResponse = CrawlTaskOut
+export type list_crawled_contents_api_crawl_tasks_contents_getResponse = CrawledContentListOut
+export type search_platform_api_crawl_tasks_search_getResponse = KeywordSearchOut
 export type update_task_api_crawl_tasks_task_id_putResponse = CrawlTaskOut
 export type delete_task_api_crawl_tasks_task_id_deleteResponse = OkOut
 export type run_task_api_crawl_tasks_task_id_run_postResponse = JobRefOut
@@ -2558,6 +2623,8 @@ export interface ApiResponses {
   "auth_status_api_auth_status_get": auth_status_api_auth_status_getResponse
   "list_tasks_api_crawl_tasks_get": list_tasks_api_crawl_tasks_getResponse
   "create_task_api_crawl_tasks_post": create_task_api_crawl_tasks_postResponse
+  "list_crawled_contents_api_crawl_tasks_contents_get": list_crawled_contents_api_crawl_tasks_contents_getResponse
+  "search_platform_api_crawl_tasks_search_get": search_platform_api_crawl_tasks_search_getResponse
   "update_task_api_crawl_tasks__task_id__put": update_task_api_crawl_tasks_task_id_putResponse
   "delete_task_api_crawl_tasks__task_id__delete": delete_task_api_crawl_tasks_task_id_deleteResponse
   "run_task_api_crawl_tasks__task_id__run_post": run_task_api_crawl_tasks_task_id_run_postResponse
@@ -3196,6 +3263,20 @@ export interface ApiQueryParams {
   "limit"?: number
   "offset"?: number
 }
+  "list_crawled_contents_api_crawl_tasks_contents_get": {
+  "task_id"?: number | null
+  "platform"?: string | null
+  "keyword"?: string | null
+  "limit"?: number
+  "offset"?: number
+}
+  "search_platform_api_crawl_tasks_search_get": {
+  "platform": string
+  "keyword": string
+  "sort"?: string
+  "limit"?: number
+  "account_id"?: number | null
+}
   "list_runs_api_crawl_tasks__task_id__runs_get": {
   "limit"?: number
 }
@@ -3278,6 +3359,20 @@ export interface ApiQueryParams {
   "skill_get_asset_comments_api_skills_assets__asset_id__comments_get": {
   "limit"?: number
   "offset"?: number
+}
+  "skill_list_crawled_contents_api_skills_crawl_tasks_contents_get": {
+  "task_id"?: number | null
+  "platform"?: string | null
+  "keyword"?: string | null
+  "limit"?: number
+  "offset"?: number
+}
+  "skill_search_platform_api_skills_crawl_tasks_search_get": {
+  "platform": string
+  "keyword": string
+  "sort"?: string
+  "limit"?: number
+  "account_id"?: number | null
 }
   "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": {
   "limit"?: number
@@ -3386,6 +3481,8 @@ export const apiRoutes = {
   "auth_status_api_auth_status_get": { method: "GET", path: "/api/auth/status" },
   "list_tasks_api_crawl_tasks_get": { method: "GET", path: "/api/crawl-tasks" },
   "create_task_api_crawl_tasks_post": { method: "POST", path: "/api/crawl-tasks" },
+  "list_crawled_contents_api_crawl_tasks_contents_get": { method: "GET", path: "/api/crawl-tasks/contents" },
+  "search_platform_api_crawl_tasks_search_get": { method: "GET", path: "/api/crawl-tasks/search" },
   "update_task_api_crawl_tasks__task_id__put": { method: "PUT", path: "/api/crawl-tasks/{task_id}" },
   "delete_task_api_crawl_tasks__task_id__delete": { method: "DELETE", path: "/api/crawl-tasks/{task_id}" },
   "run_task_api_crawl_tasks__task_id__run_post": { method: "POST", path: "/api/crawl-tasks/{task_id}/run" },
@@ -3465,6 +3562,8 @@ export const apiRoutes = {
   "skill_get_understanding_api_skills_assets__asset_id__understanding_get": { method: "GET", path: "/api/skills/assets/{asset_id}/understanding" },
   "skill_list_crawl_tasks_api_skills_crawl_tasks_get": { method: "GET", path: "/api/skills/crawl-tasks" },
   "skill_create_crawl_task_api_skills_crawl_tasks_post": { method: "POST", path: "/api/skills/crawl-tasks" },
+  "skill_list_crawled_contents_api_skills_crawl_tasks_contents_get": { method: "GET", path: "/api/skills/crawl-tasks/contents" },
+  "skill_search_platform_api_skills_crawl_tasks_search_get": { method: "GET", path: "/api/skills/crawl-tasks/search" },
   "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/delete" },
   "skill_run_crawl_task_api_skills_crawl_tasks__task_id__run_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/run" },
   "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": { method: "GET", path: "/api/skills/crawl-tasks/{task_id}/runs" },
