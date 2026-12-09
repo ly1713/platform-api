@@ -1,0 +1,63 @@
+{
+  "url": "https://mcp.xsai5.xyz/mcp",
+  "checks": [
+    {
+      "check": "MCP 上注册了 search_platform",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "MCP 上注册了 list_crawled_contents",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "试搜没有报错",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "试搜返回了条目（count>0）",
+      "ok": true,
+      "detail": "count=3 关键词='露营'"
+    },
+    {
+      "check": "条目里有真实标题",
+      "ok": true,
+      "detail": "titles=['连续四天暴雨露营 | 自然ASMR', '大暴雨天，载着几十万的奢华装备，在野外露营是一种什么体验', '连续7天暴雨露营！倾盆大雨+雷暴不断，这一次露营爽透了']"
+    },
+    {
+      "check": "条目里有真实链接",
+      "ok": true,
+      "detail": "urls=['https://www.bilibili.com/video/BV18hhq6vES4', 'https://www.bilibili.com/video/BV1cXNW6XEeC', 'https://www.bilibili.com/video/BV1UdCTzFE4e']"
+    },
+    {
+      "check": "内容列表调用没有报错",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "check": "内容列表返回了结构（含 items 键）",
+      "ok": true,
+      "detail": "keys=['count', 'items', 'total']"
+    },
+    {
+      "check": "试搜没有偷偷落库（total 前后一致且可读）",
+      "ok": true,
+      "detail": "before=0 after=0"
+    }
+  ],
+  "passed": true,
+  "tool_count": 51,
+  "search_is_error": false,
+  "search_count": 3,
+  "search_titles": [
+    "连续四天暴雨露营 | 自然ASMR",
+    "大暴雨天，载着几十万的奢华装备，在野外露营是一种什么体验",
+    "连续7天暴雨露营！倾盆大雨+雷暴不断，这一次露营爽透了"
+  ],
+  "search_raw": "{\"platform\": \"bilibili\", \"keyword\": \"露营\", \"sort\": \"popular\", \"account_id\": 2, \"account_name\": \"众推帮\", \"count\": 3, \"items\": [{\"external_id\": \"BV18hhq6vES4\", \"content_type\": \"video\", \"title\": \"连续四天暴雨露营 | 自然ASMR\", \"author_name\": \"쏘베리Ssoberry\", \"author_id\": \"542603664\", \"url\": \"https://www.bilibili.com/video/BV18hhq6vES4\", \"cover_url\": \"https://i1.hdslb.com/bfs/archive/ff3ed0da56f0df69027098fd2d43e71871ecde17.jpg\", \"metrics\": {\"play\": 59852, \"like\": 1037, \"comment\": 87}}, {\"external_id\": \"BV1cXNW6XEeC\", \"content_type\": \"video\", \"title\": \"大暴雨天，载着几十万的奢华装备，在野外露营是一种什么体验\", \"author_name\": \"别利切夫在极地\", \"author_id\": \"1864674231\", \"url\": \"https://www.bilibili.com/video/BV1cXNW6XEeC\", \"cover_url\": \"https://i0.hdslb.com/bfs/archive/9b6d7c393eb78eea84b462273c611acc85637a34.jpg\", \"metrics\": {\"play\": 1113907, \"like\": 15622, \"comment\": 1010}}, {\"external_id\": \"BV1UdCTzFE4e\", \"content_type\": \"video\", \"title\": \"连续7天暴雨露营！倾盆大雨+雷暴不断，这一次露营爽透了\", \"author_name\": \"别利切夫在极地\", \"author_id\": \"1864674231\", \"url\": \"https://www.bilibili.com/video/BV1UdCTzFE4e\", \"cover_url\": \"https://i1.hdslb.com/bfs/archive/cb8ab0cbbe96ef96439ecc65d02a230468f108be.jpg\", \"metrics\": {\"play\": 13807, \"like\": 294, \"comment\": 15}}]}",
+  "contents_is_error": false,
+  "contents_count": 0,
+  "contents_total_after": 0
+}

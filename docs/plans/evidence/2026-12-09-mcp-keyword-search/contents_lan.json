@@ -1,0 +1,106 @@
+{
+  "url": "http://192.168.2.4:9101/mcp",
+  "checks": [
+    {
+      "check": "建任务成功",
+      "ok": true,
+      "detail": "{\"task_id\": 12}"
+    },
+    {
+      "check": "任务入队成功",
+      "ok": true,
+      "detail": "{\"job_id\": 3102, \"status\": \"queued\"}"
+    },
+    {
+      "check": "定向 worker 消化了这条任务",
+      "ok": true,
+      "detail": "CLAIMED 3102\nDONE\nbash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\nbash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\n"
+    },
+    {
+      "check": "采集运行完成（不是超时/失败）",
+      "ok": true,
+      "detail": "{\"id\": 10, \"job_id\": 3102, \"status\": \"success\", \"account_id\": 2, \"fetched\": 5, \"added\": 5, \"error\": \"\", \"started_at\": \"2026-12-09T03:36:48.292671\", \"heartbeat_at\": null, \"finished_at\": \"2026-12-09T03:36:54.070664\"}"
+    },
+    {
+      "check": "确实抓到了内容（fetched>0）",
+      "ok": true,
+      "detail": "fetched=5"
+    },
+    {
+      "check": "确实入库了内容（added>0）",
+      "ok": true,
+      "detail": "added=5"
+    },
+    {
+      "check": "list_crawled_contents 拿回了入库内容",
+      "ok": true,
+      "detail": "count=5 期望=5"
+    },
+    {
+      "check": "拿回的条数与 added 一致",
+      "ok": true,
+      "detail": "items=5 added=5"
+    },
+    {
+      "check": "条目带真实标题与链接",
+      "ok": true,
+      "detail": "[{\"content_id\": 10004, \"task_id\": 12, \"platform\": \"bilibili\", \"external_id\": \"BV1ditreqEFu\", \"content_type\": \"video\", \"title\": \"【4K】放松解压：下雨天大姐姐在森林营地搭汽车帐篷舒适露营☔真实雨声ASMR | 作者：Kirin Camp | 机翻中文\", \"author_name\": \"KG-Area21\", \"author_id\": \"33114953\", \"url\": \"https://www.bilibili.com/video/BV1ditreqEFu\", \""
+    },
+    {
+      "check": "条目确实没有素材行（正是原缺陷场景）",
+      "ok": true,
+      "detail": "has_asset=[False, False, False, False, False]"
+    },
+    {
+      "check": "条目带互动指标（播放/点赞读得到）",
+      "ok": true,
+      "detail": "plays=[1371634, 96155, 13816, 1113917, 59853]"
+    },
+    {
+      "check": "对照：search_assets 看不到这些内容（证明补位必要）",
+      "ok": true,
+      "detail": "search_assets total=0 交集=0"
+    }
+  ],
+  "passed": true,
+  "steps": [
+    {
+      "t": 0,
+      "status": "success",
+      "fetched": 5,
+      "added": 5
+    }
+  ],
+  "task_id": 12,
+  "job_id": 3102,
+  "drain": {
+    "rc": 0,
+    "out": "CLAIMED 3102\nDONE\n",
+    "err": "bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\nbash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\n"
+  },
+  "run": {
+    "id": 10,
+    "job_id": 3102,
+    "status": "success",
+    "account_id": 2,
+    "fetched": 5,
+    "added": 5,
+    "error": "",
+    "started_at": "2026-12-09T03:36:48.292671",
+    "heartbeat_at": null,
+    "finished_at": "2026-12-09T03:36:54.070664"
+  },
+  "fetched": 5,
+  "added": 5,
+  "contents_count": 5,
+  "contents_total": 5,
+  "contents_titles": [
+    "【4K】放松解压：下雨天大姐姐在森林营地搭汽车帐篷舒适露营☔真实雨声ASMR | 作者：Kirin Camp | 机翻中文",
+    "【露营拒绝假精致】新手露营，如何花最少的钱体验一次超棒的露营？",
+    "连续7天暴雨露营！倾盆大雨+雷暴不断，这一次露营爽透了",
+    "大暴雨天，载着几十万的奢华装备，在野外露营是一种什么体验",
+    "连续四天暴雨露营 | 自然ASMR"
+  ],
+  "search_assets_overlap": 0,
+  "search_assets_count": 0
+}

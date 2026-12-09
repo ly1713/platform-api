@@ -1,0 +1,106 @@
+{
+  "url": "https://mcp.xsai5.xyz/mcp",
+  "checks": [
+    {
+      "check": "建任务成功",
+      "ok": true,
+      "detail": "{\"task_id\": 14}"
+    },
+    {
+      "check": "任务入队成功",
+      "ok": true,
+      "detail": "{\"job_id\": 3104, \"status\": \"queued\"}"
+    },
+    {
+      "check": "定向 worker 消化了这条任务",
+      "ok": true,
+      "detail": "CLAIMED 3104\nDONE\nbash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\nbash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\n"
+    },
+    {
+      "check": "采集运行完成（不是超时/失败）",
+      "ok": true,
+      "detail": "{\"id\": 12, \"job_id\": 3104, \"status\": \"success\", \"account_id\": 2, \"fetched\": 5, \"added\": 5, \"error\": \"\", \"started_at\": \"2026-12-09T03:37:36.527167\", \"heartbeat_at\": null, \"finished_at\": \"2026-12-09T03:37:42.417329\"}"
+    },
+    {
+      "check": "确实抓到了内容（fetched>0）",
+      "ok": true,
+      "detail": "fetched=5"
+    },
+    {
+      "check": "确实入库了内容（added>0）",
+      "ok": true,
+      "detail": "added=5"
+    },
+    {
+      "check": "list_crawled_contents 拿回了入库内容",
+      "ok": true,
+      "detail": "count=5 期望=5"
+    },
+    {
+      "check": "拿回的条数与 added 一致",
+      "ok": true,
+      "detail": "items=5 added=5"
+    },
+    {
+      "check": "条目带真实标题与链接",
+      "ok": true,
+      "detail": "[{\"content_id\": 10009, \"task_id\": 14, \"platform\": \"bilibili\", \"external_id\": \"BV1Bu1jzgELR\", \"content_type\": \"video\", \"title\": \"【2026徒步鞋推荐】18款登山鞋横评，周末轻装爬山、负重走长线和跑山怎么选？宽脚怎么挑鞋楦，常走湿草路要不要防水膜？凯乐石、伯希和、迪卡侬、骆驼、SCARPA\", \"author_name\": \"老武把关\", \"author_id\": \"308027980\", \"url\": \"https://www.bilibili.com/video/B"
+    },
+    {
+      "check": "条目确实没有素材行（正是原缺陷场景）",
+      "ok": true,
+      "detail": "has_asset=[False, False, False, False, False]"
+    },
+    {
+      "check": "条目带互动指标（播放/点赞读得到）",
+      "ok": true,
+      "detail": "plays=[3467, 2974, 441761, 3384987, 282838]"
+    },
+    {
+      "check": "对照：search_assets 看不到这些内容（证明补位必要）",
+      "ok": true,
+      "detail": "search_assets total=0 交集=0"
+    }
+  ],
+  "passed": true,
+  "steps": [
+    {
+      "t": 0,
+      "status": "success",
+      "fetched": 5,
+      "added": 5
+    }
+  ],
+  "task_id": 14,
+  "job_id": 3104,
+  "drain": {
+    "rc": 0,
+    "out": "CLAIMED 3104\nDONE\n",
+    "err": "bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\nbash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)\n"
+  },
+  "run": {
+    "id": 12,
+    "job_id": 3104,
+    "status": "success",
+    "account_id": 2,
+    "fetched": 5,
+    "added": 5,
+    "error": "",
+    "started_at": "2026-12-09T03:37:36.527167",
+    "heartbeat_at": null,
+    "finished_at": "2026-12-09T03:37:42.417329"
+  },
+  "fetched": 5,
+  "added": 5,
+  "contents_count": 5,
+  "contents_total": 5,
+  "contents_titles": [
+    "【2026徒步鞋推荐】18款登山鞋横评，周末轻装爬山、负重走长线和跑山怎么选？宽脚怎么挑鞋楦，常走湿草路要不要防水膜？凯乐石、伯希和、迪卡侬、骆驼、SCARPA",
+    "【三合一冲锋衣推荐】2026双12选购攻略！14款横评，抓绒、软壳、羽绒内胆怎么选？通勤骑车、爬山徒步分别怎么买？京东京造、骆驼、伯希和、拓路者、探路者",
+    "全程徒步【峨眉山】一天往返是什么体验？",
+    "【4K】雨崩——此生必徒的史诗级路线 从此爱上徒步!!! | 雨崩66KM徒步全纪录 神瀑/尼色/冰湖/神湖/尼农",
+    "十年老混子手把手帮你：从户外小白成长为大佬"
+  ],
+  "search_assets_overlap": 0,
+  "search_assets_count": 0
+}
