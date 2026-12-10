@@ -103,7 +103,9 @@
 
 ## 快速开始
 
-三种方式：**Docker Compose（推荐）**、**源码运行**、**交给你的 AI Agent 自动部署**。
+四种方式：**Docker Compose（推荐，生产用这个）**、**无 Docker 一键安装**、**源码运行**、
+**交给你的 AI Agent 自动部署**。**macOS 用户直接看[方式 B+](#方式-b--macos-专用说明apple-silicon--intel)**
+（Apple Silicon / Intel 的安装步骤与报错 Q&A 都在那一节）。
 
 ### 方式 A · Docker Compose（推荐，生产用这个）
 
@@ -155,6 +157,184 @@ cd platform-api
 
 > 无 Docker 安装的数据都在 `data/`（SQLite + 密钥 + 素材）。备份整个目录即可；
 > `secret.key` 丢失 = 所有已存账号凭证作废。生产规模较大时建议改用方式 A 的 PostgreSQL。
+
+### 方式 B+ · macOS 专用说明（Apple Silicon / Intel）
+
+macOS 上跑得起来，已在 M1（macOS 15.7.4 / arm64）真机验收。但 Mac 和 Linux 的环境差异
+不小，下面把**怎么装、怎么验收、常见报错怎么修**一次写清。完整打包细节见
+[`docs/desktop-distribution.md`](docs/desktop-distribution.md)。
+
+#### B+1. 装之前先把这两样备齐
+
+| 依赖 | 安装 | 检查 |
+|---|---|---|
+| `uv` | `brew install uv` | `uv --version` |
+| `ffmpeg` | `brew install ffmpeg` | `ffmpeg -version` |
+
+没装 Homebrew 就先装 Homebrew（`/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"`）。
+Node 只在需要构建网页界面时才要（`node -v` 应 ≥ 22）；没有 Node 时后端仍可用，但网页打不开。
+
+#### B+2. 装（两种形态，按需要选）
+
+**形态一：源码安装（推荐给自用 / 想改代码的人）**
+
+```bash
+git clone https://github.com/ly1713/platform-api.git
+cd platform-api
+./scripts/install-local.sh            # 装好并后台启动
+# 或：./scripts/install-local.sh --service   # 注册 launchd，开机自启 + 崩溃自拉起
+```
+
+装完访问 `http://127.0.0.1:9100`，首次访问设置管理员密码。数据在仓库旁的 `data/`。
+
+装成常驻服务后：
+
+```bash
+launchctl list | grep stargather                 # 看两个服务在不在（应有 platform-api / platform-worker）
+launchctl unload -w ~/Library/LaunchAgents/com.stargather.platform-api.plist \
+                    ~/Library/LaunchAgents/com.stargather.platform-worker.plist   # 停止并取消自启
+tail -f data/service-logs/worker-err.log         # 看 worker 日志
+```
+
+**形态二：绿色包（推荐给不懂命令行的用户）**
+
+打包在**开发者机器**上做，产物是一个 tar.gz，用户解压双击即可，不需要装 Python / uv / ffmpeg：
+
+```bash
+# 打包机（必须是 macOS/arm64 机器，或至少有一个可重定位的 arm64 解释器）
+# 1) 建一个**真的**可重定位 venv 并装齐依赖 —— 不能直接指系统 Python，
+#    也不能指符号链接到 /usr/bin/python3 的"假 venv"（脚本会拒绝它）
+uv python install 3.12
+uv venv --python 3.12 /tmp/macbuild-venv
+UV_PROJECT_ENVIRONMENT=/tmp/macbuild-venv uv sync --extra browser --inexact
+# 不用装 transcribe：打包脚本默认把它整套剔除（首发不含语音转写），
+# 要打含转写的包得显式加 --with-transcribe
+
+# 2) 构建前端正式包
+cd web && npm ci && npm run build:release && cd ..
+
+# 3) 打包（--python 指向上面的 venv：脚本从它的 site-packages 取第三方依赖）
+./scripts/build_desktop_bundle.sh --platform mac-arm64 \
+  --python /tmp/macbuild-venv/bin/python3
+
+# 产物：dist/XingCai-<version>-mac-arm64.tar.gz（实测约 96MB，解压约 297MB）
+```
+
+> `--python` 必须指**装好依赖的 venv**，不是裸解释器：打包脚本只从 venv 的
+> `site-packages` 取第三方库，指裸解释器会报"内置运行时不会有任何第三方依赖"。
+> `--inexact` 别省——它让 `uv sync` 只增补、不删除已有的其他 extra。
+
+用户侧：
+
+```bash
+tar -xzf XingCai-0.1.0-mac-arm64.tar.gz
+cd XingCai-0.1.0-mac-arm64
+xattr -dr com.apple.quarantine .    # 关键：去掉下载隔离标记，否则双击被 Gatekeeper 拦
+./start.command                      # 或 Finder 里右键 → 打开
+```
+
+数据落在 `~/Library/Application Support/XingCai/`（**不是**程序目录，覆盖安装不会丢），
+双击后窗口不要关，关窗口即停止程序，也结束任务。若某次启动失败，看
+`~/Library/Application Support/XingCai/startup-error.log`。
+
+#### B+3. 装完必须这样验收（别只看"能打开"）
+
+```bash
+# 1) 版本与数据库状态：三个字段都要对
+curl -s http://127.0.0.1:9100/api/system/version
+# 期望：db_revision == db_head，且 db_in_sync: true
+
+# 2) 网页真的能渲染（返回 HTML 且标题正确）
+curl -s http://127.0.0.1:9100/ | grep -o '<title>[^<]*</title>'
+
+# 3) worker 真的在跑（不然下载/转录任务永远排队）
+pgrep -fl "app.workers.runner"
+
+# 4) 数据目录在用户目录，不在程序目录
+ls -la ~/Library/Application\ Support/XingCai/     # 绿色包
+ls -la data/                                       # 源码安装
+```
+
+`db_in_sync: false` 表示数据库迁移没跑完，此时升级/降级都不能做（版本门禁会拦）。
+
+#### B+4. 常见报错 Q&A
+
+**Q1. 双击 `start.command` 没反应 / 提示"无法打开，因为它来自身份不明的开发者"**
+这是 macOS 给下载文件打的 quarantine 标记，不是程序坏了。任选一种：
+
+```bash
+xattr -dr com.apple.quarantine XingCai-0.1.0-mac-arm64   # 推荐，批量去掉
+# 或者在 Finder 里右键点 start.command → 打开 → 弹窗里再点"打开"（只需一次）
+```
+
+若脚本丢了可执行位（网盘/微信传文件常见）：`chmod +x start.command`。
+
+**Q2. 启动失败，报 `数据库初始化没有完成：No module named 'psycopg2'`**
+桌面版只用 SQLite，本来就不该装 psycopg2。这个错误的根因是启动器在写
+`PLATFORM_DATABASE_URL` 之前就导入了 `app.config`，配置单例定型成了默认的 PostgreSQL 地址。
+**`v1.0.35` 已修**（把纯路径工具下沉到 `app/core/paths.py`，保证先写库地址再定型配置）。
+如果你用的是更早的绿色包，重新下载 `v1.0.35` 或更新的包即可；源码安装则 `git pull` 后重跑
+`./scripts/install-local.sh`。
+
+**Q3. 源码安装到最后一步报 `setsid: command not found`，网页打不开**
+`setsid` 是 Linux 的工具，macOS 没有。**`v1.0.35` 已修**（按 `command -v setsid` 退化到 `nohup`）。
+旧版本可临时手工起：`set -a; . ./.env.local-install; set +a; uv run uvicorn app.main:app &`
+以及另开一个终端 `uv run python -m app.workers.runner`。
+
+**Q4. 打包时报 `PY_PREFIX（: unbound variable`（或其它 `xxx（: unbound variable`）**
+macOS 自带 bash 是 3.2（2007 年），会把中文全角括号「（」当成变量名的一部分，在 `set -u`
+下直接判变量未定义。**`v1.0.35` 已修**（15 处改成 `${VAR}`）。临时绕过：用 Homebrew 的新 bash
+跑，`/opt/homebrew/bin/bash ./scripts/build_desktop_bundle.sh ...`。自己写脚本时记住：
+**中文标点紧跟变量就一律写 `${VAR}`**。
+
+**Q5. 报 `端口 9100 已被其他进程占用`**
+上一实例没退干净。查并停：
+
+```bash
+lsof -nP -iTCP:9100 -sTCP:LISTEN          # 看是谁占着
+pkill -f "uvicorn app.main:app"; pkill -f "app.workers.runner"
+# launchd 装的：launchctl unload -w ~/Library/LaunchAgents/com.stargather.*.plist
+```
+
+换端口：`PLATFORM_PORT=9200 ./scripts/install-local.sh`。
+
+**Q6. 点转录没反应 / 一直排队 / 报转录失败**
+先确认 worker 在跑（`pgrep -fl app.workers.runner`）。Mac 上的转录**只能跑 CPU**：
+
+- Apple Silicon 的 Metal/MPS 没接（`faster-whisper` 本身也没有 MPS 后端），比同价位 N 卡慢很多；
+- **Intel Mac 装不了转录**：`onnxruntime` 只发布 `macosx_14_0_arm64` 轮子，没有 x86_64 版本，
+  `uv sync --extra transcribe` 会直接解析失败。Intel 机器请用 `SKIP_TRANSCRIBE=1 ./scripts/install-local.sh`，
+  转录能力会显示为不可用并给出说明。
+
+**Q7. 扫码登录（抖音/小红书）窗口不显示 / 报浏览器相关错误**
+Mac 上引擎会自动选**真 Chrome**（系统里有 Chrome 就用），容器环境才用 Chromium。
+要求：`ls "/Applications/Google Chrome.app"` 存在；`uv run playwright install chromium` 已装；
+并且必须在**已登录的图形桌面会话**里跑（SSH 会话里没有窗口可显示）。
+Playwright 的浏览器缓存在 `~/Library/Caches/ms-playwright`，删它会要求重新下载。
+
+**Q8. 想局域网访问，手机/另一台电脑打不开**
+默认只绑回环地址（单机单用户，避免把 Cookie 和素材库暴露给同网段）。要开放：
+
+```bash
+PLATFORM_HOST=0.0.0.0 ./scripts/install-local.sh
+```
+
+macOS 会弹防火墙授权，允许后同网段用 `http://<你的Mac局域网IP>:9100` 访问。**注意**：本项目
+是单管理员、无角色体系，暴露到局域网等于把管理权限给整个网段，请自行评估。
+
+**Q9. 卸载 / 彻底重来**
+
+```bash
+# 源码安装
+launchctl unload -w ~/Library/LaunchAgents/com.stargather.*.plist 2>/dev/null; rm -f ~/Library/LaunchAgents/com.stargather.*.plist
+rm -rf data .env.local-install .venv
+
+# 绿色包
+rm -rf ~/Library/Application\ Support/XingCai XingCai-0.1.0-mac-arm64
+```
+
+删 `~/Library/Application Support/XingCai` 等于删除所有数据（库、密钥、素材），**不可恢复**；
+先 `./scripts/backup-local.sh` 或手工拷走整个目录再删。
 
 ### 方式 C · 源码运行（开发 / 单机）
 
@@ -260,6 +440,7 @@ uv sync --extra mcp                                             # 接入 Claude 
 |---|---|---|
 | 生产 / 长期运行 | Docker Compose | 见方式 A；`api` 迁移、`worker` 消费队列、`db` 存数据 |
 | macOS / 无 Docker 自用 | 一键安装脚本 | 见方式 B；`./scripts/install-local.sh`，SQLite 零依赖 |
+| macOS 详细步骤与报错 | 方式 B+ | 见[方式 B+](#方式-b--macos-专用说明apple-silicon--intel)；含绿色包、验收清单、9 条 Q&A |
 | 本地开发 | 源码 + Vite | 见方式 C；后端 `:9100`、前端 `:5173` |
 | 单机 / 内网自用 | 源码 + systemd | 模板见 [`deploy/systemd/`](deploy/systemd/) |
 | 只想给人看界面 | 静态演示站 | `npm run build:demo` → `web/dist-demo`，nginx 样例 [`deploy/nginx/demo.conf`](deploy/nginx/demo.conf) |
