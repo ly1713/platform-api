@@ -110,7 +110,7 @@ PY
 local_start() {
   local data port host env_file
   env_file="$(local_env_file)"
-  [ -f "$env_file" ] || { echo "!! 缺少安装配置 $env_file；请先运行 scripts/install-local.sh" >&2; return 1; }
+  [ -f "$env_file" ] || { echo "!! 缺少安装配置 ${env_file}；请先运行 scripts/install-local.sh" >&2; return 1; }
   set -a
   # shellcheck disable=SC1090
   . "$env_file"
@@ -126,10 +126,31 @@ local_start() {
   # Keep the API and worker in a session that survives the invoking shell.
   # Some shells deliver SIGHUP to background jobs on exit; a plain nohup only
   # covers the wrapper process and its children can still be reaped.
-  setsid uv run uvicorn app.main:app --host "$host" --port "$port" > "$data/server.log" 2>&1 &
+  #
+  # `setsid` 是 util-linux 的命令，**macOS 默认没有**（Homebrew 里也没有这个
+  # 独立二进制）。之前无条件调用它，导致 macOS 上走到最后一步直接
+  # `setsid: command not found`、API/worker 双双没起来 —— 用户的 mac 上装完了
+  # 却打不开网页，而且前面四步全部"成功"，很难看出是这一句的问题。
+  # 因此按可用性退化：有 setsid 就用（Linux 上真正的独立会话），没有就用 nohup。
+  #
+  # 两条分支都必须让 `$!` 直接就是 uv 进程本身（nohup 与 setsid 都是 exec 目标，
+  # 不额外留包装 shell）。不能包一层 shell 函数再在 `&` 下调用：那会多 fork 一个
+  # 包装子 shell，pid 文件记下的是包装 shell 的 pid，而真正监听端口的是它的子进程。
+  # pid 记错后 restore-local.sh / upgrade.sh 的 `local_stop` 会判成「不是我们的
+  # 进程」而不杀，旧实例继续占着 9100，新实例被端口检查拒绝 —— 2026-12-10 在
+  # M1 真机上恢复备份时正是这样复现的。
+  if command -v setsid >/dev/null 2>&1; then
+    setsid uv run uvicorn app.main:app --host "$host" --port "$port" </dev/null > "$data/server.log" 2>&1 &
+  else
+    nohup uv run uvicorn app.main:app --host "$host" --port "$port" </dev/null > "$data/server.log" 2>&1 &
+  fi
   local api_pid=$!
   echo "$api_pid" > "$data/server.pid"
-  setsid uv run python -m app.workers.runner > "$data/worker.log" 2>&1 &
+  if command -v setsid >/dev/null 2>&1; then
+    setsid uv run python -m app.workers.runner </dev/null > "$data/worker.log" 2>&1 &
+  else
+    nohup uv run python -m app.workers.runner </dev/null > "$data/worker.log" 2>&1 &
+  fi
   local worker_pid=$!
   echo "$worker_pid" > "$data/worker.pid"
   # uv may exit quickly when the managed process fails (bad dependency, port

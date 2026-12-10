@@ -44,7 +44,7 @@ if [ "$MODE" = "local" ]; then
   git check-ref-format "refs/tags/$TARGET" >/dev/null 2>&1 \
     || { echo "!! 目标必须是发布 tag（例如 v1.0.9），不能是任意 ref" >&2; exit 1; }
   git rev-parse --verify --quiet "refs/tags/$TARGET^{commit}" >/dev/null \
-    || { echo "!! 找不到 tag $TARGET；请确认版本号或先 git fetch --tags" >&2; exit 1; }
+    || { echo "!! 找不到 tag ${TARGET}；请确认版本号或先 git fetch --tags" >&2; exit 1; }
   git checkout --detach "refs/tags/$TARGET"
   echo "==> [2/3] 同步依赖"
   uv sync --extra postgres --extra browser --extra transcribe
@@ -137,7 +137,7 @@ else
     fi
     python3 "$ROOT/scripts/pin_env_version.py" "$ENV_FILE" "${PIN_ARGS[@]}"
   else
-    echo "!! 未找到 $ENV_FILE，跳过版本 pin；下次 docker compose up -d 会回退到 .env 里的版本"
+    echo "!! 未找到 ${ENV_FILE}，跳过版本 pin；下次 docker compose up -d 会回退到 .env 里的版本"
   fi
   echo "==> [3/3] 等待健康检查"
   # 读 compose 解析出的宿主端口；健康探针不能写死，否则改端口后升级永远误报失败。

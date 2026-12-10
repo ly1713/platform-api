@@ -27,7 +27,7 @@ ENV_FILE="$(local_env_file)"
 # Validate everything that can be validated before touching live processes.
 # A restore that stops the worker and then discovers a missing config has
 # already caused an outage and must never reach that state.
-[ -f "$ENV_FILE" ] || { echo "!! 缺少安装配置 $ENV_FILE；请先运行 scripts/install-local.sh" >&2; exit 1; }
+[ -f "$ENV_FILE" ] || { echo "!! 缺少安装配置 ${ENV_FILE}；请先运行 scripts/install-local.sh" >&2; exit 1; }
 
 if [ -f "$PKG.sha256" ]; then
   (cd "$(dirname "$PKG")" && sha256sum -c "$(basename "$PKG.sha256")")

@@ -156,9 +156,15 @@ def bootstrap_data_dir() -> Path:
     """
     explicit = (os.environ.get("PLATFORM_DATA_DIR") or "").strip()
     if explicit:
-        return Path(explicit)
+        chosen = Path(explicit)
+        os.environ["PLATFORM_DATA_DIR"] = str(chosen)
+        _pin_sqlite_database_url(chosen)
+        return chosen
 
-    from app.config import is_writable_dir, portable_data_dir, source_data_dir
+    # 必须从 app/core/paths.py 拿，**不能** from app.config：那样会在
+    # ``_pin_sqlite_database_url()`` 之前把 config 导进来，模块级 ``settings``
+    # 定型成默认 PostgreSQL 地址（见下面 _pin_sqlite_database_url 的注释）。
+    from app.core.paths import is_writable_dir, portable_data_dir, source_data_dir
 
     portable = portable_data_dir()
     if is_writable_dir(portable):
@@ -171,7 +177,29 @@ def bootstrap_data_dir() -> Path:
         chosen = portable
 
     os.environ["PLATFORM_DATA_DIR"] = str(chosen)
+    _pin_sqlite_database_url(chosen)
     return chosen
+
+
+def _pin_sqlite_database_url(data_dir: Path) -> None:
+    """把桌面版固定的 SQLite 地址写进环境。
+
+    必须早到「**第一次**导入 app.config 之前」——不能只放在 ``start_desktop``
+    里 ``run_migrations()`` 之前。因为 ``bootstrap_data_dir()`` 自己也要选目录，
+    一旦它顺手 ``from app.config import ...``（哪怕只是拿 ``portable_data_dir``
+    这种纯路径函数），模块级 ``settings`` 就在那一刻定型了：
+    ``Settings()`` 读不到 PLATFORM_DATABASE_URL 就回落到**默认 PostgreSQL 地址**，
+    随后 ``run_migrations()`` → ``app.models`` → ``app.db`` 在模块顶层
+    ``make_engine(settings.resolved_database_url)``，直接
+    ``ModuleNotFoundError: No module named 'psycopg2'``。
+
+    2026-12-10 在 M1 上解压绿色包双击 ``start.command`` 实测复现：桌面版只用
+    SQLite、根本不装 psycopg2，却因为这一次定型在建库第一步就死了，且四个
+    "正常"步骤之后才失败。``child_env()`` 也设这个变量，但那只管子进程，
+    救不了父进程里已经定型的 ``settings``。所以路径工具住在叶子模块
+    ``app/core/paths.py``，本函数只依赖它。
+    """
+    os.environ["PLATFORM_DATABASE_URL"] = resolve_database_url(data_dir)
 
 
 def _show_error_dialog(message: str) -> None:
@@ -214,7 +242,11 @@ def resolve_database_url(data_dir: Path) -> str:
     这里**不读** PLATFORM_DATABASE_URL：桌面用户不会去设环境变量，而一个残留的
     旧环境变量会把他们悄悄连到别的库上（排查过：子进程连到了开发机的 PostgreSQL，
     数据"凭空消失"）。绿色包的数据位置必须是可预期的。
+
+    注意方向是单向的：**不读**它来决定库，但调用方必须把本函数的结果**写回**
+    环境（见 `start_desktop`），否则模块级 `settings` 会定型成默认的 PostgreSQL。
     """
+
     return f"sqlite:///{(data_dir / 'platform.db').as_posix()}"
 
 
@@ -412,6 +444,9 @@ def start_desktop(*, open_browser: bool = True) -> int:
     data_dir.mkdir(parents=True, exist_ok=True)
     log_dir = data_dir / "logs"
 
+    # 库地址已由 bootstrap_data_dir() → _pin_sqlite_database_url() 在
+    # **第一次导入 app.config 之前**写进环境（见那里的长注释：放晚会
+    # 定型成默认 PostgreSQL，桌面版随即缺 psycopg2 而起不来）。
     database_url = resolve_database_url(data_dir)
     ensure_secret_key(data_dir)
 

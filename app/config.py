@@ -1,4 +1,3 @@
-import os
 import sys
 from pathlib import Path
 
@@ -8,42 +7,10 @@ from typing import Annotated
 from pydantic_settings import BaseSettings, NoDecode
 from sqlalchemy.engine import URL, make_url
 
-
-def portable_data_dir() -> Path:
-    """各平台约定的用户数据目录，桌面版数据落在这里。
-
-      - Windows: %LOCALAPPDATA%\\XingCai
-      - macOS:   ~/Library/Application Support/XingCai
-      - 其它:    ~/.local/share/XingCai
-    """
-    if sys.platform == "win32":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-    elif sys.platform == "darwin":
-        base = Path.home() / "Library" / "Application Support"
-    else:
-        base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
-    return base / "XingCai"
-
-
-def source_data_dir() -> Path:
-    """源码/容器形态的数据目录（仓库旁的 data/）。"""
-    return Path(__file__).resolve().parent.parent / "data"
-
-
-def is_writable_dir(path: Path) -> bool:
-    """真实写一个探针文件判断目录可写。
-
-    ``os.access(W_OK)`` 在 Windows 上不可靠（对 ACL 与 UAC 虚拟化都不敏感），
-    所以直接写。
-    """
-    probe = path / ".write-probe"
-    try:
-        path.mkdir(parents=True, exist_ok=True)
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink()
-        return True
-    except OSError:
-        return False
+# 数据目录的三个纯路径工具住在 app/core/paths.py（叶子模块，不 import config），
+# 桌面启动器要在 Settings() 定型**之前**用它们，不能再从这里拿。这里 re-export
+# 保持既有调用方（测试、脚本）的导入路径不变。
+from app.core.paths import is_writable_dir, portable_data_dir, source_data_dir  # noqa: F401
 
 
 def _default_data_dir() -> Path:

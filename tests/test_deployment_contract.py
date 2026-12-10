@@ -344,8 +344,23 @@ def test_local_runtime_rejects_occupied_port_and_detaches_processes():
     text = (ROOT / "scripts" / "lib" / "local-install.sh").read_text(encoding="utf-8")
     assert "local_port_in_use" in text
     assert "拒绝启动" in text
-    assert "setsid uv run uvicorn" in text
-    assert "setsid uv run python -m app.workers.runner" in text
+    # Detaching must be portable: the old assertion demanded the literal
+    # ``setsid uv run ...``, and that is exactly why macOS shipped broken.
+    # `setsid` is util-linux-only and absent on macOS, so the launcher died with
+    # ``setsid: command not found`` at step 5 after four "successful" steps.
+    # 收缩后仍然成立的不变式：两种派生方式都在，且都由 `command -v setsid`
+    # 守卫——即「没有 setsid 也必须有可用的启动路径」。
+    assert 'command -v setsid' in text
+    assert text.count("nohup uv run") == 2
+    assert text.count("setsid uv run") == 2
+    # $! 必须直接是服务进程：不能把启动包进 shell 函数再 `&`（会多一层包装
+    # shell，pid 文件记错，restore/upgrade 停不掉旧进程）。所以两种写法都不许
+    # 出现在 `(...)&` 子壳里。
+    assert "( exec uv run" not in text
+    for line in text.splitlines():
+        if "uv run uvicorn app.main:app" in line and not line.lstrip().startswith("#"):
+            assert line.rstrip().endswith("&"), line
+            assert "(" not in line, line
 
 
 def test_release_workflow_runs_transcription_smoke_before_release_publish():

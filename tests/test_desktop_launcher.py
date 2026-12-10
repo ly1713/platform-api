@@ -186,6 +186,72 @@ def test_port_selection_falls_back_when_preferred_busy():
 # ---------------------------------------------------------------- 子进程环境
 
 
+def test_desktop_exports_sqlite_url_before_any_config_import(tmp_path, monkeypatch):
+    """启动器必须在导入 app.config 之前把 SQLite 地址写进环境。
+
+    回归背景（2026-12-10，M1 真机解压绿色包双击 start.command）：
+    `run_migrations()` 会 import `app.models` → `app.db`，而 `app.db` 在**模块
+    顶层**就 `make_engine(settings.resolved_database_url)`。`settings` 是模块级
+    单例，此时环境里若没有 PLATFORM_DATABASE_URL，它就定型为默认的 PostgreSQL
+    地址，桌面版随即
+    `ModuleNotFoundError: No module named 'psycopg2'`——桌面版只用 SQLite，
+    根本没装 psycopg2，于是「双击没反应」。
+    `child_env()` 也设置这个变量，但那只管子进程，救不了父进程里的迁移。
+    """
+    # 顺序契约：把 SQLite 地址写进环境，必须早于**任何** app.config 导入。
+    # 只把导入挪进函数还不够——bootstrap_data_dir() 自己只要 import app.config
+    # （哪怕只是拿 portable_data_dir 这种纯路径函数），settings 就在那一刻定型。
+    # 所以这三个路径工具必须在叶子模块 app/core/paths.py 里，桌面启动器全程
+    # 不许碰 app.config。
+    #
+    # 用 AST 而不是文本查找：注释和 docstring 里到处都在说 "app.config"，
+    # 文本匹配会被说明文字误伤（实测）。
+    import ast
+
+    tree = ast.parse(Path(desktop.__file__).read_text(encoding="utf-8"))
+    imports = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("app.config")
+    ]
+    imports += [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        and any((alias.name or "").startswith("app.config") for alias in node.names)
+    ]
+    pins = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", None) == "_pin_sqlite_database_url"
+    ]
+
+    assert pins, "启动器必须调用 _pin_sqlite_database_url"
+    if imports:  # 当前实现一次都不导入 config，这是最安全的形态
+        assert max(pin.lineno for pin in pins) < min(node.lineno for node in imports), (
+            "写 SQLite 地址必须早于任何 app.config 导入"
+        )
+    # 路径工具必须来自叶子模块，不能从 config 借。
+    path_imports = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and (node.module or "") == "app.core.paths"
+    ]
+    assert path_imports, "数据目录工具应从 app.core.paths 导入（它不 import config）"
+
+    # 行为验证：真的调用一次，环境里必须出现 SQLite 地址而不是默认 PG。
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    monkeypatch.setenv("PLATFORM_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("PLATFORM_DATABASE_URL", raising=False)
+    desktop.bootstrap_data_dir()
+    pinned = os.environ["PLATFORM_DATABASE_URL"]
+    assert pinned.startswith("sqlite:///"), pinned
+    assert "psycopg2" not in pinned
+    assert pinned.endswith("platform.db")
+
+
 def test_child_env_pins_the_same_database_and_data_dir(tmp_path):
     """子进程必须拿到与父进程完全一致的配置。
 

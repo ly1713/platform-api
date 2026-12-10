@@ -124,7 +124,7 @@ find "$STAGE/app" "$STAGE/alembic" -name '*.pyc' -delete 2>/dev/null || true
 # 关键安全检查：绝不能把开发机的密钥/数据库/Cookie 打进分发包
 for forbidden in "app/../data/secret.key" "data/secret.key" "data/platform.db" ".env"; do
     if [ -e "$STAGE/$forbidden" ]; then
-        die "分发包里出现了不该带的东西：$forbidden（会泄露本机凭证）"
+        die "分发包里出现了不该带的东西：${forbidden}（会泄露本机凭证）"
     fi
 done
 
@@ -182,7 +182,7 @@ case "$PLATFORM" in
     mac-*)   want_platform="darwin" ;;
 esac
 if [ "$PY_PLATFORM" != "$want_platform" ]; then
-    die "解释器平台是 $PY_PLATFORM，但目标平台是 $PLATFORM（需要 $want_platform）。
+    die "解释器平台是 ${PY_PLATFORM}，但目标平台是 ${PLATFORM}（需要 ${want_platform}）。
 跨平台打包请下载 python-build-standalone 对应平台的解释器，用 --python 指过来。"
 fi
 
@@ -194,7 +194,7 @@ log "解释器：Python $PY_VERSION / $PY_PLATFORM / $PY_MACHINE"
 PY_BASE_REAL="$(probe_python 'import os,sys; print(os.path.realpath(sys.base_prefix))')"
 case "$PY_BASE_REAL" in
     /usr|/usr/local|/opt/homebrew|/opt/local)
-        die "解释器的 base_prefix 是系统目录（$PY_BASE_REAL），不能用来打绿色包。
+        die "解释器的 base_prefix 是系统目录（${PY_BASE_REAL}），不能用来打绿色包。
 这通常说明 --python 指向的是一个"假虚拟环境"（符号链接到系统解释器）。
 请改用可重定位解释器：
   - 用 uv 装一个：uv python install 3.11 && uv venv --python 3.11
@@ -209,7 +209,7 @@ mkdir -p "$RUNTIME_DEST"
 # 打包必须用前者，理由见 copy_runtime 里的注释（否则会把 /usr 整个打进去）。
 PY_PREFIX="$(probe_python 'import sys; print(sys.base_prefix)')"
 [ -n "$PY_PREFIX" ] && [ -d "$PY_PREFIX" ] || die "拿不到解释器的根目录（base_prefix）"
-log "解释器根目录：$PY_PREFIX（$(du -sh "$PY_PREFIX" 2>/dev/null | cut -f1)）"
+log "解释器根目录：${PY_PREFIX}（$(du -sh "$PY_PREFIX" 2>/dev/null | cut -f1)）"
 
 copy_runtime() {
     local base_prefix="$1" dest="$2"
@@ -243,7 +243,7 @@ copy_runtime() {
         [ -d "$base_prefix/DLLs" ] && cp -R "$base_prefix/DLLs" "$dest/" 2>/dev/null || true
         [ -d "$base_prefix/Lib" ] && cp -R "$base_prefix/Lib" "$dest/" 2>/dev/null || true
     else
-        die "无法识别的解释器布局：$base_prefix（既没有 bin/ 也没有 python.exe）"
+        die "无法识别的解释器布局：${base_prefix}（既没有 bin/ 也没有 python.exe）"
     fi
 
     # 第三方依赖：只从 **venv 的 site-packages** 取（--python 指向的那套）。
@@ -263,7 +263,7 @@ copy_runtime() {
             --exclude='__pycache__' --exclude='*.pyc' \
             . 2>/dev/null ) | ( cd "$dest/$rel" && tar -xf - 2>/dev/null ) || \
             cp -R "$sp/." "$dest/$rel/" 2>/dev/null || true
-        log "已复制依赖：$rel（$(du -sh "$dest/$rel" 2>/dev/null | cut -f1)）"
+        log "已复制依赖：${rel}（$(du -sh "$dest/$rel" 2>/dev/null | cut -f1)）"
 
         if [ "$EXCLUDE_TRANSCRIBE" -eq 1 ]; then
             # 剔除语音转写栈（产品要求首发不含）。这里按包名/目录名移除，
@@ -284,7 +284,7 @@ copy_runtime() {
             fi
         fi
     else
-        die "找不到 venv 的 site-packages（$sp）：内置运行时不会有任何第三方依赖"
+        die "找不到 venv 的 site-packages（${sp}）：内置运行时不会有任何第三方依赖"
     fi
 }
 
@@ -387,7 +387,7 @@ if [ -n "$ARCHIVE" ]; then
     log "完成：$ARCHIVE"
     log "体积：$(du -h "$ARCHIVE" | cut -f1)"
 else
-    log "完成：$FINAL（未压缩）"
+    log "完成：${FINAL}（未压缩）"
 fi
 
 if [ "$KEEP_STAGE" -eq 0 ]; then

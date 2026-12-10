@@ -137,6 +137,35 @@ cd web && npm run build:release
 
 另有体积熔断：内置运行时超过 1536MB 直接失败，防止悄悄产出巨包。
 
+### macOS 上独有、Linux 上永远复现不了的两个坑
+
+4. **`settings` 必须在写库地址之后才定型。**
+   `app/config.py` 末尾是 `settings = Settings()`，模块级单例；`app/db.py` 又在
+   模块顶层 `make_engine(settings.resolved_database_url)`。桌面启动器若在写
+   `PLATFORM_DATABASE_URL` 之前碰了 `app.config`（哪怕只是借 `portable_data_dir`
+   这种纯路径函数），`settings` 就定型成**默认 PostgreSQL 地址**，桌面版随即
+   `ModuleNotFoundError: No module named 'psycopg2'`——而它前面四个步骤全部打印
+   “正常”，用户只看到「数据库初始化没有完成」。
+   所以路径工具住在叶子模块 `app/core/paths.py`（不 import config），启动器
+   在那里取目录 → 写环境 → 之后才允许导入 config。回归测试
+   `tests/test_desktop_launcher.py::test_desktop_exports_sqlite_url_before_any_config_import`
+   用 AST 钉住了这个顺序（文本匹配会被注释里满地的 "app.config" 误伤）。
+   **2026-12-10 在 M1 真机解压双击实测复现并修好。**
+
+5. **macOS 自带 bash 3.2，不支持“变量后面直接跟中文”。**
+   `"解释器根目录：$PY_PREFIX（$(du -sh …)）"` 里的全角 `（` 会被吃进变量名，
+   bash 3.2 当成 `$PY_PREFIX（` 这个不存在的变量，在 `set -u` 下直接
+   `unbound variable` 让整个打包脚本退出。Linux 的 bash 5 对同写法宽容，所以
+   只在 Mac 上炸。规矩：**中文标点紧跟在变量后面时一律写 `${VAR}`**。
+   本次修了 5 个脚本共 15 处。
+
+6. **`setsid` 是 util-linux 的命令，macOS 没有**（Homebrew 也不提供这个独立
+   二进制）。`scripts/lib/local-install.sh` 曾无条件调用它，于是在 mac 上装完
+   前四步全部“成功”，最后一步 `setsid: command not found`，API/worker 双双没
+   起来。现在按 `command -v setsid` 退化到 `nohup`，且两条分支都保持 `$!` 就是
+   uv 进程本身（不包 shell 函数，否则 pid 文件记成包装 shell，备份/升级停不掉
+   旧实例，表现为“端口 9100 已被其他进程占用”）。
+
 ---
 
 ## 6. 信号与退出
@@ -166,3 +195,17 @@ cd web && npm run build:release
 - [ ] 点「转录」弹出醒目说明，不是静默入队、不是一闪而过的 toast
 - [ ] 关闭启动器窗口后，`app.main` / `app.workers.runner` 进程确实退出
 - [ ] 第二次启动跳过迁移（秒级），数据仍在
+
+已知的平台差异（不是缺陷，是环境限制，需要在发行说明里讲清楚）：
+
+- **语音转写只能跑 CPU**：`app/modules/transcription.py` 的 `_resolve_device()`
+  只探测 CUDA，失败即回落 `cpu` + `int8`。Apple Silicon 的 Metal/MPS 与
+  `ctranslate2` 的 CTranslate2 后端都不在支持范围，Mac 上转录比同价位 N 卡慢，
+  且 `faster-whisper` 也没有 MPS 后端。要在 Mac 上快，只能换 `whisper.cpp` 之类
+  的 Metal 引擎（未实现）。
+- **Intel Mac 装不了转写栈**：`onnxruntime` 只有 `macosx_14_0_arm64` 轮子，没有
+  x86_64 版本，`uv sync --extra transcribe` 在 Intel Mac 上直接解析失败。
+  arm64（M 系列）不受影响。
+- 下载来的绿色包带 quarantine 属性，首次打开会被 Gatekeeper 拦。发行时要给用户
+  写明「右键 → 打开」或 `xattr -d com.apple.quarantine`，否则表现为“双击没反应”。
+

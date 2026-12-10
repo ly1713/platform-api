@@ -60,7 +60,7 @@ echo "正在启动星采工作台..."
 EXITCODE=$?
 
 if [ "$EXITCODE" -ne 0 ]; then
-    alert "程序异常退出（代码 $EXITCODE）。
+    alert "程序异常退出（代码 ${EXITCODE}）。
 
 更详细的日志在数据目录的 logs 子目录下。
 如需查看数据目录位置，可运行：./start.command --print-data-dir"
