@@ -373,13 +373,13 @@
           <el-form-item label="判类默认用封面 use_cover">
             <el-switch v-model="proc.use_cover" />
           </el-form-item>
-          <el-form-item label="自动转录新素材">
-            <el-switch v-model="proc.auto_transcribe" />
-            <span class="detail">全局默认：素材下载完成后自动转录；订阅里可单独覆盖</span>
-          </el-form-item>
-          <el-form-item label="自动生成速览">
-            <el-switch v-model="proc.auto_analyze" />
-            <span class="detail">全局默认：转录后自动生成摘要 + 标签（速览）；深度爆款拆解仍需手动触发。订阅里可单独覆盖</span>
+          <!-- 自动转录 / 自动速览的开关不在这里：它们决定「新素材进不进来加工」，
+               属于每天都要看的状态，不是一年调一次的阈值。放在这堆热度阈值中间，
+               用户查「为什么我的视频没有字幕」时根本找不到。
+               现在常驻在「处理队列」页顶部，设置页只留一个指路牌，避免两处真相。 -->
+          <el-form-item label="自动转录 / 自动速览">
+            <router-link class="proc-elsewhere" to="/pipeline">在处理队列页顶部开关 →</router-link>
+            <span class="detail">默认开启；每个关注来源可在「关注列表 → 编辑」单独设 继承/开/关</span>
           </el-form-item>
           <el-alert type="info" :closable="false" show-icon style="margin-bottom: 14px"
             title="视频理解使用的模型已在「模型接入 → 工作分配」中设置。" />
@@ -1078,8 +1078,6 @@ const proc = reactive<any>({
   low_confidence_threshold: 0.6,
   classify_enabled: true,
   use_cover: false,
-  auto_transcribe: false,
-  auto_analyze: false,
   taxonomyText: '{}',
   typePromptsText: '{}',
 })
@@ -1493,8 +1491,9 @@ async function saveProcessSettings() {
     low_confidence_threshold: proc.low_confidence_threshold,
     classify_enabled: proc.classify_enabled,
     use_cover: proc.use_cover,
-    auto_transcribe: proc.auto_transcribe,
-    auto_analyze: proc.auto_analyze,
+    // auto_transcribe / auto_analyze 刻意不提交：它们已由「处理队列」页顶部持有。
+    // 这里一并提交会让用户改任何一个阈值时，把队列页刚设的值覆盖回本页缓存的旧值
+    // （PUT 是整批写入，前端缓存的是打开设置页那一刻的快照）。
     taxonomy,
     type_prompts,
   } })
@@ -1608,6 +1607,17 @@ onUnmounted(stopPolling)
 .ai-window-sep { color: var(--muted); font-size: var(--fs-sm); }
 .ai-window-note { margin: 12px 0 14px; }
 .ai-window-empty { padding: 24px 12px; border: 1px dashed var(--line); }
+
+/* 指路牌：说明「这个开关不在这里」，所以必须一眼看出是可点的链接，
+   而不是被当成又一行普通说明文字划过去。 */
+.proc-elsewhere {
+  color: var(--accent-2);
+  font-weight: 600;
+  font-size: var(--fs-md);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.proc-elsewhere:hover { color: var(--accent); }
 
 /* 视频理解里的分组块：硬边 + 顶栏标签，不用卡片堆叠 */
 .proc-group {

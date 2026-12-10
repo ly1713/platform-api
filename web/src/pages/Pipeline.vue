@@ -31,6 +31,61 @@
       </div>
     </div>
 
+    <!-- 自动加工总开关。
+         这两个开关过去埋在「系统设置 → 视频理解」里，夹在热度阈值、权重、分位
+         中间。用户问「为什么我的视频没有字幕」时，答案就在那儿，但没人找得到。
+         它们决定的是「新素材进不进来加工」，属于每天都要看的状态，所以放在队列页
+         顶部——这里本来就是用户查「为什么没跑」的第一站。
+         改这里之后设置页只留一个指路牌，一份配置只有一个写入点。 -->
+    <section class="pq-auto-proc">
+      <div class="pq-auto-proc-title">
+        <span class="pq-auto-proc-eyebrow">自动加工</span>
+        <span class="pq-auto-proc-sub">视频下载完成后自动处理新素材</span>
+      </div>
+      <div class="grow" />
+      <label class="pq-auto-proc-field">
+        <span>转录</span>
+        <button
+          class="ui-switch sm"
+          :class="{ on: autoProc.auto_transcribe }"
+          role="switch"
+          :aria-checked="autoProc.auto_transcribe"
+          :aria-label="`自动转录：${autoProc.auto_transcribe ? '关闭' : '开启'}`"
+          :disabled="autoProcBusy"
+          @click="toggleAutoProc('auto_transcribe')"
+        >
+          <i />
+        </button>
+        <span class="pq-auto-proc-state">{{ autoProc.auto_transcribe ? '开' : '关' }}</span>
+      </label>
+      <label class="pq-auto-proc-field">
+        <span>速览</span>
+        <button
+          class="ui-switch sm"
+          :class="{ on: autoProc.auto_analyze }"
+          role="switch"
+          :aria-checked="autoProc.auto_analyze"
+          :aria-label="`自动生成速览：${autoProc.auto_analyze ? '关闭' : '开启'}`"
+          :disabled="autoProcBusy"
+          @click="toggleAutoProc('auto_analyze')"
+        >
+          <i />
+        </button>
+        <span class="pq-auto-proc-state">{{ autoProc.auto_analyze ? '开' : '关' }}</span>
+      </label>
+      <router-link class="pq-auto-proc-link" to="/followed-creators">按来源单独设</router-link>
+    </section>
+    <!-- 两个前提被违反时各说一句。它们正是「开关明明开着却没结果」的两个真实原因：
+         ① 速览读的是转录文本，转录关掉时系统仍会补跑转录（速览依赖它）；
+         ② 没配文字分析模型时速览步骤会被标成「已跳过」，不报错、不出东西。 -->
+    <p v-if="autoProc.auto_analyze && !autoProc.auto_transcribe" class="pq-auto-proc-note">
+      速览读的是转录文本，所以转录会照常跑；关掉转录只能省下速览这一步。
+    </p>
+    <p v-if="autoProc.auto_analyze && !textAnalysisReady" class="pq-auto-proc-note warn">
+      速览会跳过：还没配文字分析模型。
+      <router-link to="/models">去模型接入分配 →</router-link>
+    </p>
+
     <div v-if="aiSchedule.enabled" class="pq-ai" :class="aiSchedule.is_open ? 'open' : 'closed'">
       <span class="ui-badge" :class="aiSchedule.is_open ? 'ok' : 'warn'">
         AI {{ aiSchedule.is_open ? '运行时段开放' : '运行时段已关闭' }}
@@ -205,6 +260,11 @@ const filter = ref('')
 const counts = ref({ queued: 0, running: 0, error: 0, done: 0, total: 0 })
 const lastLoaded = ref('')
 const aiSchedule = ref<any>({ enabled: false, is_open: true, next_open_at: null })
+/** 自动转录 / 自动速览：全局默认，决定新素材下载完成后动不动。 */
+const autoProc = ref({ auto_transcribe: true, auto_analyze: true })
+const autoProcBusy = ref(false)
+/** 文字分析槽位配没配可用模型：速览靠它，没配就会被标成「已跳过」。 */
+const textAnalysisReady = ref(true)
 let timer: number | undefined
 let refreshOnEvent: (() => void) | undefined
 const openLogs = ref<number | null>(null)
@@ -450,6 +510,49 @@ function fmtAiTime(value: string | null) {
   return value ? formatMonthDayTime(value, '') : ''
 }
 
+// 自动加工开关只在进页面时读一次，不跟 5 秒轮询一起刷：
+// 这是用户主动改的配置，不是会自己变的队列状态。轮询里再读一次只会让
+// 用户刚点下开关的那一秒被服务端旧值盖回去。
+async function loadAutoProc() {
+  try {
+    const [settings, assignments] = await Promise.all([
+      apiCall('get_process_settings_api_api_system_process_settings_get'),
+      apiCall('list_assignments_api_model_access_assignments_get'),
+    ])
+    autoProc.value = {
+      auto_transcribe: Boolean((settings as any).auto_transcribe),
+      auto_analyze: Boolean((settings as any).auto_analyze),
+    }
+    const text = (assignments.assignments || []).find((a) => a.work_type === 'text_analysis')
+    // 「留空」是用户的选择，不算缺配——那一步本来就不打算跑，不该弹提示催他配模型。
+    textAnalysisReady.value = Boolean(text?.configured) || Boolean(text?.left_empty)
+  } catch {
+    // 读不到就当作就绪：这是一条提示条，失败时不该再叠一条报错盖住队列本身。
+  }
+}
+
+async function toggleAutoProc(key: 'auto_transcribe' | 'auto_analyze') {
+  if (autoProcBusy.value) return
+  const next = !autoProc.value[key]
+  const label = key === 'auto_transcribe' ? '自动转录' : '自动速览'
+  autoProcBusy.value = true
+  // 先改本地：开关要立刻跟手，等一个来回再动会让人以为没点上。
+  const prev = autoProc.value[key]
+  autoProc.value[key] = next
+  try {
+    // PUT 是整批写入，所以只提交这一项。其余字段后端按「未知键忽略」处理，
+    // 缺省的键不会被清空——它们保留自己的值，不会被这次切换顺手改掉。
+    await apiCall('update_process_settings_api_api_system_process_settings_put', {}, {
+      body: { [key]: next },
+    })
+    ElMessage.success(`${label}已${next ? '开启' : '关闭'}`)
+  } catch {
+    autoProc.value[key] = prev
+  } finally {
+    autoProcBusy.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   try {
@@ -553,6 +656,7 @@ async function clearFailed() {
 
 onMounted(() => {
   load()
+  loadAutoProc()
   timer = window.setInterval(load, 5000)
   refreshOnEvent = () => { if (!loading.value) load() }
   window.addEventListener('xsai:events-changed', refreshOnEvent)
@@ -622,6 +726,59 @@ onUnmounted(() => {
 .pq-filter-count { color: var(--muted); font-variant-numeric: tabular-nums; }
 .pq-filter-bar .ui-btn { margin-left: auto; }
 .pq-auto { margin-left: auto; align-self: center; display: flex; align-items: center; gap: 7px; font-size: var(--fs-sm); color: var(--muted); }
+
+/* 自动加工常驻条。
+   和下面那条「AI 运行时段」是同一族：都是「决定了这批活会不会动」的状态条。
+   区别在于那条是只读提示（真配置在设置页），这条本身就是配置项，所以开关直接
+   在条上，不用跳到别的页面去改。
+   用 OK 底色而不是普通 --surface-2：两条相邻的状态条如果长得一样，用户会以为
+   是同一条的两种状态。 */
+.pq-auto-proc {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in oklab, var(--ok) 34%, var(--line));
+  background: color-mix(in oklab, var(--ok) 5%, var(--surface));
+  font-size: var(--fs-sm); color: var(--ink-2);
+}
+.pq-auto-proc-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pq-auto-proc-eyebrow { font-weight: 700; font-size: var(--fs-md); color: var(--ink); }
+.pq-auto-proc-sub { color: var(--muted); font-size: var(--fs-xs); }
+.pq-auto-proc .grow { flex: 1; }
+/* 一个开关 = 名字 + 轨道 + 状态字。只给轨道的话，用户得去数手柄在左还是右才能
+   判断开关状态；Bauhaus 这套直角配色下左右位置本来就不明显。 */
+.pq-auto-proc-field {
+  display: inline-flex; align-items: center; gap: 7px;
+  cursor: pointer; user-select: none;
+}
+.pq-auto-proc-field > span:first-child { color: var(--ink); font-weight: 600; }
+.pq-auto-proc-state {
+  min-width: 16px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.pq-auto-proc-field:has(.ui-switch.on) .pq-auto-proc-state {
+  color: var(--ok); font-weight: 700;
+}
+.pq-auto-proc .ui-switch[disabled] { opacity: .45; cursor: not-allowed; }
+.pq-auto-proc-link {
+  margin-left: 4px; color: var(--accent-2);
+  font-size: var(--fs-sm); font-weight: 600;
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.pq-auto-proc-link:hover { color: var(--accent); }
+/* 前提没满足时的说明。warn 只用左边一条细线，不上整块黄底——它是一条提示，
+   不是「这里坏了」，整块高亮会和上面那张告警折叠条抢注意力。 */
+.pq-auto-proc-note {
+  margin: -6px 0 0;
+  padding: 7px 14px;
+  border: 1px solid var(--line-soft); border-top: 0;
+  background: var(--surface);
+  font-size: var(--fs-sm); color: var(--ink-2);
+}
+.pq-auto-proc-note.warn {
+  border-color: color-mix(in oklab, var(--warn) 45%, var(--line-soft));
+  background: var(--warn-soft);
+}
+.pq-auto-proc-note a { color: var(--accent-2); font-weight: 600; }
 
 /* AI 运行时段提示条 */
 .pq-ai {

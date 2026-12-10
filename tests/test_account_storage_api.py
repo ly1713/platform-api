@@ -74,18 +74,32 @@ def test_subscription_auto_flags_roundtrip(client, session):
 
 
 def test_process_settings_auto_flags_roundtrip(client, session):
-    """系统设置里的全局自动加工开关可读写（KV 往返）。"""
-    base = client.get("/api/system/process-settings").json()
-    assert base["auto_transcribe"] is False and base["auto_analyze"] is False
+    """全局自动加工开关可读写（KV 往返），且默认是开启的。
 
+    默认值就是本用例的断言点之一：这两个开关决定「素材进来后能不能直接用」，
+    默认关会让新库同步完一批视频后一库没有文字，还要用户自己去找那个开关。
+    """
+    base = client.get("/api/system/process-settings").json()
+    assert base["auto_transcribe"] is True and base["auto_analyze"] is True
+
+    # 关掉再读回来：False 是显式选择，必须能覆盖默认的 True。
     put = client.put(
         "/api/system/process-settings",
         json={**{k: base[k] for k in (
             "min_heat", "min_likes_floor", "budget", "top_pct", "weight_like",
             "weight_comment", "weight_play", "video_max_mb", "cover_max_mb",
             "low_confidence_threshold", "classify_enabled", "use_cover",
-        )}, "auto_transcribe": True, "auto_analyze": True},
+        )}, "auto_transcribe": False, "auto_analyze": False},
     )
     assert put.status_code == 200, put.text
     after = client.get("/api/system/process-settings").json()
-    assert after["auto_transcribe"] is True and after["auto_analyze"] is True
+    assert after["auto_transcribe"] is False and after["auto_analyze"] is False
+
+    # 处理队列页顶部一次只切一个开关，所以 PUT 只带一个键。另一个键必须原样保留：
+    # 整批写入若把缺省键按默认值补齐，切「转录」会顺手把「速览」打开。
+    single = client.put(
+        "/api/system/process-settings", json={"auto_transcribe": True},
+    )
+    assert single.status_code == 200, single.text
+    final = client.get("/api/system/process-settings").json()
+    assert final["auto_transcribe"] is True and final["auto_analyze"] is False

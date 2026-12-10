@@ -73,9 +73,20 @@ _DEFAULTS: dict[str, tuple[object, str]] = {
     "process_cover_max_mb": (5.0, _FLOAT),
     # 判类置信度低于此值 → 标 low_confidence 供人工复核（设计 §4 默认 0.6）。
     "process_low_confidence_threshold": (0.6, _FLOAT),
-    # 默认关闭：自动加工耗资源，默认让用户显式开启。
-    "process_auto_transcribe": (False, _BOOL),
-    "process_auto_analyze": (False, _BOOL),
+    # 默认开启：用户要的是「素材进来就能用」，不是「先找到一个开关」。
+    #
+    # 改默认前这里是 False，理由是「自动加工耗资源」。那条理由在实现上仍然成立，
+    # 但代价被算在了错的人头上：新用户同步完一批视频，看到的是一库没有文字、
+    # 不能检索的素材，而让它们动起来需要先知道「设置 → 视频理解 → 自动转录新素材」
+    # 这个路径。默认关等于把一个必做的决定藏起来让他去找。
+    #
+    # 风险已经由两道闸门兜住，不会变成「一升级就烧钱」：
+    # - 没配文字分析模型时，`analyze` 步骤被 `workflow_engine._apply_model_slot_gate`
+    #   标成 `skipped`，不建 job、不重试、不告警（CFG-34）；
+    # - 转录是本地 whisper，不产生模型费用，只占长任务车道（默认 1 槽）。
+    # 想关掉的用户在处理队列页顶部有一条常驻开关，也能按来源单独覆盖。
+    "process_auto_transcribe": (True, _BOOL),
+    "process_auto_analyze": (True, _BOOL),
 }
 
 # 类型目录（枚举 -> 中文），设计 §4 的 16 类 + other。

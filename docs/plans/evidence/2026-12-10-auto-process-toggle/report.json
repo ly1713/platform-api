@@ -1,0 +1,175 @@
+{
+  "passed": true,
+  "base": "http://127.0.0.1:9322",
+  "checks": [
+    {
+      "name": "默认自动转录 = 开",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "默认自动速览 = 开",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "处理队列页有自动加工条",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "条上写明「自动加工」",
+      "ok": true,
+      "detail": "自动加工\n视频下载完成后自动处理新素材\n转录\n开\n速览\n开\n按来源单独设"
+    },
+    {
+      "name": "条上有两个开关",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "两个开关初始都是开（读过默认值）",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "没配文字分析模型时提示速览会跳过",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "警告里给出模型分配入口",
+      "ok": true,
+      "detail": "速览会跳过：还没配文字分析模型。 去模型接入分配 →"
+    },
+    {
+      "name": "自动加工条在首屏内（无需滚动）",
+      "ok": true,
+      "detail": {
+        "x": 286,
+        "y": 254.578125,
+        "width": 1112,
+        "height": 60.1875
+      }
+    },
+    {
+      "name": "点关转录后后端 auto_transcribe=False",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "切转录没有顺手改掉速览",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "界面开关同步变关",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "有「速览依赖转录」的说明",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "说明里点出转录会照常跑",
+      "ok": true,
+      "detail": "速览读的是转录文本，所以转录会照常跑；关掉转录只能省下速览这一步。"
+    },
+    {
+      "name": "再点一次恢复 auto_transcribe=True",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "恢复后速览仍是 True",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "点关速览后后端 auto_analyze=False",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "关速览后转录保持 True",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "速览关掉后不再显示依赖说明",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "速览关掉后不再催配模型",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "设置页仍有指向开关的条目（指路牌）",
+      "ok": true,
+      "detail": [
+        "自动转录 / 自动速览"
+      ]
+    },
+    {
+      "name": "指路牌是一个链接",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "指路牌指向处理队列",
+      "ok": true,
+      "detail": "#/pipeline"
+    },
+    {
+      "name": "视频理解页这个位置没有第二个开关",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "点指路牌跳到处理队列页",
+      "ok": true,
+      "detail": "http://127.0.0.1:9322/#/pipeline"
+    },
+    {
+      "name": "390px 无横向溢出",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "窄屏下自动加工条仍在",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "无 console error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 page error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 5xx",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "screenshots": [
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/pipeline-bar-both-on.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/pipeline-top.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/pipeline-warn-no-text-model.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/pipeline-bar-analyze-only.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/pipeline-transcribe-only.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/settings-signpost.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle/pipeline-narrow.png"
+  ]
+}

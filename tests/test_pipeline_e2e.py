@@ -453,6 +453,13 @@ def test_download_path_respects_inflight_budget(session, monkeypatch):
 
     # 预算=3，逐条下载 8 条爆款：每条都够 L3 门槛，但累计在途只能到 3。
     session.add(SystemSetting(key="process_budget", value="3"))
+    # 显式关掉自动转录 / 自动速览。
+    # 它们现在默认开启（CFG-36），会给**每条**下载完的素材直接入队转录，
+    # 与本用例验的「高级档在途预算封顶」是两条互不相干的路。不关掉的话，
+    # 下面 `transcribe == 3` 这条断言（它只是「预算放行了 3 条工作流」的代理指标）
+    # 会被 8 条自动转录污染，读起来像预算漏了。
+    session.add(SystemSetting(key="process_auto_transcribe", value="false"))
+    session.add(SystemSetting(key="process_auto_analyze", value="false"))
     session.commit()
 
     for i in range(8):
