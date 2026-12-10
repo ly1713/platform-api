@@ -1,0 +1,27 @@
+{
+  "passed": false,
+  "base": "http://192.168.2.4:9100",
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "checks": {
+    "1440": {
+      "title": "星采 Stargather · 素材管理加工",
+      "h1": "把收藏夹，变成用得上的个人素材库",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "hasPasswordInput": true,
+      "status": 200,
+      "overflow": false
+    },
+    "390": {
+      "title": "星采 Stargather · 素材管理加工",
+      "h1": "把收藏夹，变成用得上的个人素材库",
+      "scrollWidth": 402,
+      "innerWidth": 390,
+      "hasPasswordInput": true,
+      "status": 200,
+      "overflow": true
+    }
+  }
+}
