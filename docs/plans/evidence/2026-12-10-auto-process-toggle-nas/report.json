@@ -1,0 +1,94 @@
+{
+  "passed": true,
+  "base": "http://192.168.2.4:9100",
+  "read_only": true,
+  "checks": [
+    {
+      "name": "实例版本是 v1.0.36",
+      "ok": true,
+      "detail": "v1.0.36"
+    },
+    {
+      "name": "数据库与代码同版本",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "生产库 auto_transcribe 为开",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "生产库 auto_analyze 为开",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "处理队列页有自动加工条",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "自动加工条在首屏内（无需滚动）",
+      "ok": true,
+      "detail": {
+        "x": 286,
+        "y": 254.578125,
+        "width": 1112,
+        "height": 60.1875
+      }
+    },
+    {
+      "name": "界面上两个开关都是开",
+      "ok": true,
+      "detail": 2
+    },
+    {
+      "name": "条上写明「自动加工」",
+      "ok": true,
+      "detail": "自动加工 | 视频下载完成后自动处理新素材 | 转录 | 开 | 速览 | 开 | 按来源单独设"
+    },
+    {
+      "name": "设置页视频理解 pane 里有指路牌链接",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "设置页不再有第二个开关",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "390px 无横向溢出",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "无 console error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 page error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 5xx",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "screenshots": [
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-pipeline-bar.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-pipeline-top.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-settings-signpost.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-assets.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-models.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-followed.png",
+    "docs/plans/evidence/2026-12-10-auto-process-toggle-nas/nas-pipeline-narrow.png"
+  ]
+}
