@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.domain.capabilities import CRAWL_PLATFORMS
 from app.modules import crawler
+from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
 from app.services import foundation
 from app.domain.metrics import normalize_metrics
 
@@ -148,6 +149,14 @@ async def search_platform(
             with_comments=False,
             cookie=_account_cookie(account),
         )
+    except PlatformAuthError as exc:
+        raise KeywordSearchError(
+            f"账号登录态已失效，请重新登录该平台：{exc}", status_code=502
+        ) from exc
+    except PlatformRateLimitError as exc:
+        raise KeywordSearchError(
+            f"平台风控/限流，请稍后再试：{exc}", status_code=502
+        ) from exc
     except Exception as exc:  # noqa: BLE001 平台侧异常要变成可读错误，不能让调用方看成 500
         raise KeywordSearchError(f"抓取失败: {exc}", status_code=502) from exc
 
@@ -271,6 +280,16 @@ async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None
             with_comments=False,
             cookie=cookie,
         )
+    except PlatformAuthError as exc:
+        account.status = "expired"
+        account.status_message = str(exc)[:512]
+        account.last_checked_at = datetime.utcnow()
+        return _finish(db, run, "error", error=f"账号登录态已失效，请重新登录：{exc}")
+    except PlatformRateLimitError as exc:
+        from app.core import fetch_cache
+
+        fetch_cache.set_cooldown(db, f"cooldown:{task.platform}:{account.id}:crawl")
+        return _finish(db, run, "error", error=f"平台风控冷却：{exc}")
     except Exception as exc:  # noqa: BLE001 抓取异常不应让平台崩
         return _finish(db, run, "error", error=f"抓取失败: {exc}")
 

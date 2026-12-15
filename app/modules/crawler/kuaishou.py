@@ -8,6 +8,13 @@ import asyncio
 import httpx
 
 from app.core import rate_limit
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    PlatformRateLimitError,
+    classify_failure,
+    raise_for_http_status,
+)
 
 _GRAPHQL_URL = "https://www.kuaishou.com/graphql"
 # 与 client._UA 保持一致；各平台模块各自持有常量，避免与 client 相互 import。
@@ -98,13 +105,36 @@ async def search_kuaishou(keyword: str, cookie: str, limit: int, sort: str) -> l
                 "query": query,
             }
             resp = await c.post(_GRAPHQL_URL, json=body)
-            payload = resp.json() or {}
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="kuaishou",
+                context="快手搜索失败",
+                risk_statuses=(403, 412),
+            )
+            try:
+                payload = resp.json() or {}
+            except ValueError as exc:
+                raise PlatformAuthError(
+                    "快手搜索失败：Cookie 可能已失效（返回非 JSON）", platform="kuaishou"
+                ) from exc
+            if not isinstance(payload, dict):
+                raise PlatformApiError("快手搜索失败：平台返回格式异常", platform="kuaishou")
             # GraphQL 响应为 {"data": {"visionSearchPhoto": ...}}；兼容直接给内层的构造
             data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
             result = data.get("visionSearchPhoto") or {}
             if result.get("result") != 1 or result.get("feeds") is None:
-                raise RuntimeError(
-                    "快手搜索失败：Cookie 可能失效或被风控（result != 1 或缺失 feeds）"
+                detail = result.get("error") or result.get("message") or ""
+                if detail:
+                    raise classify_failure(
+                        "kuaishou",
+                        detail,
+                        code=result.get("result"),
+                        context="快手搜索失败",
+                    )
+                raise PlatformRateLimitError(
+                    "快手搜索失败：Cookie 可能失效或被风控（result != 1 或缺失 feeds）",
+                    platform="kuaishou",
+                    code=result.get("result"),
                 )
             session_id = result.get("searchSessionId") or session_id
             before = len(items)

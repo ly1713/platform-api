@@ -373,7 +373,12 @@ async def test_douyin_creator_defensive_parsing(monkeypatch):
         return {"status_code": 8, "followings": [{"sec_uid": "X"}]}
 
     monkeypatch.setattr(douyin, "following_list", failed)
-    assert await douyin.DouyinAdapter().list_sources({"cookie": "ck", "sec_user_id": "SEC"}, "creator") == []
+    # 非 0 状态码不再被当成「没有更多」静默返回 []：必须抛平台异常让上层记失败
+    # （否则 Cookie 失效/风控会伪装成「关注列表为空」的成功同步，ACC3）。
+    from app.modules.platform_http import PlatformApiError
+
+    with pytest.raises(PlatformApiError):
+        await douyin.DouyinAdapter().list_sources({"cookie": "ck", "sec_user_id": "SEC"}, "creator")
 
 
 # ---------------------------------------------------------------- API 接线

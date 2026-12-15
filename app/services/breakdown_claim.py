@@ -22,6 +22,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import events
@@ -31,6 +32,7 @@ from app.services import claim_lease
 from app.services.claim_lease import (
     ClaimConflict,
     ClaimExhausted,
+    ClaimRetry,
     is_live,
     lease_deadline,
     now_utc,
@@ -68,7 +70,7 @@ def _ensure_breakdown_row(db: Session, asset_id: int) -> ViralBreakdown:
 
 
 class _BreakdownStore:
-    """把 ``breakdown_claim`` 接进通用租约算法。"""
+    """把 ``breakdown_claim`` 接进通用租约算法（事务边界由本类掌握）。"""
 
     label = "素材"
 
@@ -77,6 +79,15 @@ class _BreakdownStore:
 
     def get(self, asset_id: int) -> BreakdownClaim | None:
         return get_claim(self.db, asset_id)
+
+    def lock(self, asset_id: int) -> BreakdownClaim | None:
+        # PostgreSQL 下 FOR UPDATE 会把并发认领串行化；SQLite 忽略该子句，
+        # 冲突由 asset_id 唯一约束兜底（见 commit 的 ClaimRetry）。
+        return self.db.scalar(
+            select(BreakdownClaim)
+            .where(BreakdownClaim.asset_id == asset_id)
+            .with_for_update()
+        )
 
     def new(self, asset_id: int) -> BreakdownClaim:
         row = BreakdownClaim(asset_id=asset_id)
@@ -89,22 +100,44 @@ class _BreakdownStore:
         if row.status in ("pending", "error"):
             row.status = "doing"
             row.error = ""
-        events.publish(
-            "breakdown_claim",
-            {
-                "asset_id": claim.asset_id,
-                "agent": agent_name,
-                "lease_until": claim.lease_until.isoformat(),
-            },
-            db=self.db,
-        )
-        self.db.commit()
-        self.db.refresh(claim)
+        # events.publish 会 flush 整个 session，因此并发插入撞上唯一约束时
+        # IntegrityError 可能在 publish 里就抛出——必须和 _flush 包在同一层
+        # 捕获里，统一回滚并转成 ClaimRetry，交给通用算法重读重判（MOD6）。
+        try:
+            events.publish(
+                "breakdown_claim",
+                {
+                    "asset_id": claim.asset_id,
+                    "agent": agent_name,
+                    "lease_until": claim.lease_until.isoformat(),
+                },
+                db=self.db,
+            )
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ClaimRetry() from exc
 
     def on_renewed(self, claim: BreakdownClaim, agent_name: str) -> None:
         _ensure_breakdown_row(self.db, claim.asset_id)
-        self.db.commit()
-        self.db.refresh(claim)
+        self._flush()
+
+    def _flush(self) -> None:
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ClaimRetry() from exc
+
+    def commit(self) -> None:
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ClaimRetry() from exc
+
+    def rollback(self) -> None:
+        self.db.rollback()
 
 
 def claim_breakdown(

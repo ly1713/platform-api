@@ -37,6 +37,15 @@ class ClaimExhausted(ClaimConflict):
     """该素材的认领次数已用尽，不再外放。"""
 
 
+class ClaimRetry(Exception):
+    """存储层在提交认领时撞上唯一约束/写冲突（并发认领同一素材）。
+
+    由 :class:`ClaimStore` 的实现抛出（抛之前必须先回滚自己的事务）。通用算法收到
+    它后重读一行重判：此时能看到对方刚写进去的租约，返回 409，而不是把 IntegrityError
+    漏成 500，也不会「两个 agent 都以为自己抢到了」（MOD6）。
+    """
+
+
 def now_utc() -> datetime:
     return datetime.utcnow()
 
@@ -68,17 +77,27 @@ class ClaimOutcome:
 class ClaimStore(Protocol):
     """一个业务接入租约所需的最小接口。
 
-    刻意只有四个方法：业务要提供的只是「怎么存取那张表」和「认领成功后产物该变成
-    什么状态」。多一个方法，通用算法里就会多一处 if 分支，最终退化成 if 大杂烩。
+    认领是「读-判-写」三步，必须在**同一个事务、同一把行锁**里完成，否则两个并发
+    认领会同时读到「没人认领」然后都写 token，两个都以为自己抢到了（MOD6）。所以
+    存储适配器除了取/建行与业务钩子，还要提供事务边界：
+
+    - ``lock``：事务内锁住该素材的认领行（PostgreSQL 用 ``SELECT ... FOR UPDATE``，
+      SQLite 退化为普通 SELECT——SQLite 的写本身串行，冲突由唯一约束兜底）；
+    - ``commit`` / ``rollback``：提交或回滚这次认领；提交撞唯一约束时抛
+      :class:`ClaimRetry`（先回滚再抛），通用算法收到后重读一行重判；
+    - ``on_claimed`` / ``on_renewed``：**只改状态、不提交**（提交统一由 ``commit``）。
     """
 
     label: str
     """用于错误文案（"素材 12 已被 …" 里的主语）。"""
 
     def get(self, asset_id: int) -> Any | None: ...
+    def lock(self, asset_id: int) -> Any | None: ...
     def new(self, asset_id: int) -> Any: ...
     def on_claimed(self, claim: Any, agent_name: str) -> None: ...
     def on_renewed(self, claim: Any, agent_name: str) -> None: ...
+    def commit(self) -> None: ...
+    def rollback(self) -> None: ...
 
 
 def claim(
@@ -90,7 +109,7 @@ def claim(
     max_attempts: int,
     now: datetime | None = None,
 ) -> ClaimOutcome:
-    """认领一条素材。
+    """认领一条素材（原子：行锁 + 单事务提交，并发时只有一个赢家）。
 
     语义（设计 §3.2 / §6）：
 
@@ -104,38 +123,58 @@ def claim(
     """
     current = now or now_utc()
     name = (agent_name or "").strip()[:120] or "unknown"
-    existing = store.get(asset_id)
 
-    if existing is not None and is_live(existing, current):
-        if existing.agent_name == name:
-            # 幂等：同一 agent 在租约内重复认领，续租但不换 token。
-            # 换 token 会让它上一次调用拿到的 token 立刻失效，这是纯粹的坑。
-            existing.lease_until = lease_deadline(lease_minutes, current)
-            store.on_renewed(existing, name)
-            return ClaimOutcome(existing, True)
-        remaining = max(0, int((existing.lease_until - current).total_seconds() // 60))
-        raise ClaimConflict(
-            f"{store.label} {asset_id} 已被 {existing.agent_name} 认领，租约剩余约 {remaining} 分钟"
-        )
+    # 最多两轮：第一轮抢插新行时若撞上并发插入（ClaimRetry），第二轮一定能读到一个
+    # 已提交/已存在的行，据此给出幂等续租或 409，而不是把 IntegrityError 漏成 500。
+    for _ in range(2):
+        existing = store.lock(asset_id)
 
-    if existing is not None and (existing.attempts or 0) >= max_attempts:
-        raise ClaimExhausted(
-            f"{store.label} {asset_id} 已被认领 {existing.attempts} 次仍无人回传，不再外放"
-        )
+        if existing is not None and is_live(existing, current):
+            if existing.agent_name == name:
+                # 幂等：同一 agent 在租约内重复认领，续租但不换 token。
+                # 换 token 会让它上一次调用拿到的 token 立刻失效，这是纯粹的坑。
+                existing.lease_until = lease_deadline(lease_minutes, current)
+                try:
+                    store.on_renewed(existing, name)
+                    store.commit()
+                except ClaimRetry:
+                    continue
+                return ClaimOutcome(existing, True)
+            remaining = max(0, int((existing.lease_until - current).total_seconds() // 60))
+            store.rollback()
+            raise ClaimConflict(
+                f"{store.label} {asset_id} 已被 {existing.agent_name} 认领，租约剩余约 {remaining} 分钟"
+            )
 
-    row = existing if existing is not None else store.new(asset_id)
-    row.agent_name = name
-    row.lease_token = secrets.token_hex(16)
-    row.claimed_at = current
-    row.lease_until = lease_deadline(lease_minutes, current)
-    row.attempts = (row.attempts or 0) + 1
-    store.on_claimed(row, name)
-    return ClaimOutcome(row, False)
+        if existing is not None and (existing.attempts or 0) >= max_attempts:
+            store.rollback()
+            raise ClaimExhausted(
+                f"{store.label} {asset_id} 已被认领 {existing.attempts} 次仍无人回传，不再外放"
+            )
+
+        row = existing if existing is not None else store.new(asset_id)
+        row.agent_name = name
+        row.lease_token = secrets.token_hex(16)
+        row.claimed_at = current
+        row.lease_until = lease_deadline(lease_minutes, current)
+        row.attempts = (row.attempts or 0) + 1
+        try:
+            store.on_claimed(row, name)
+            store.commit()
+        except ClaimRetry:
+            continue
+        return ClaimOutcome(row, False)
+
+    raise ClaimConflict(f"{store.label} {asset_id} 认领并发冲突，请重试")
 
 
 def verify(store: ClaimStore, asset_id: int, lease_token: str, *, now: datetime | None = None) -> Any:
-    """回传/释放前的租约校验：token 必须匹配且未过期。"""
-    row = store.get(asset_id)
+    """回传/释放前的租约校验：token 必须匹配且未过期。
+
+    读取时锁行（与 claim 同口径）：校验通过后调用方在同一事务里写回传结果，
+    锁一直持有到提交，避免「校验通过后被别人接管」的窗口。
+    """
+    row = store.get(asset_id) if not hasattr(store, "lock") else store.lock(asset_id)
     if row is None or not row.lease_token:
         raise ClaimConflict(f"{store.label} {asset_id} 当前无人认领，不接受回传")
     if not lease_token or not secrets.compare_digest(row.lease_token, lease_token):

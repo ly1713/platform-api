@@ -752,12 +752,17 @@ async def browser_qr_start(platform: str) -> QrStart:
         )
     except BrowserQrUnavailable:
         # 真实浏览器路线下 context 是自己起的，异常退出也要关掉，别留下 Chrome 进程
-        # 和 profile 锁（下次启动会直接失败）。
+        # 和 profile 锁（下次启动会直接失败）。Playwright driver 进程同样要停，
+        # 否则每次「拿不到二维码」都会漏一个 node 进程。
         if context is not None:
             try:
                 await context.close()
             except Exception:  # noqa: BLE001
                 pass
+        try:
+            await pw.stop()
+        except Exception:  # noqa: BLE001
+            pass
         if xvfb_proc is not None:
             await _stop_xvfb({"xvfb": xvfb_proc})
         raise
@@ -962,6 +967,8 @@ async def browser_qr_poll(platform: str, session_data: dict) -> QrPoll:
                     else "抖音要求完成滑块验证，且服务器没有可视窗口可供操作。"
                     "请改用「手动粘 Cookie」录入抖音（本机浏览器登录后复制 Cookie）。"
                 ),
+                # 同一次截止时间两边一起延长：API 会话不能按 300s 把用户拖滑块的窗口掐掉。
+                extend_seconds=_CAPTCHA_EXTRA_SECONDS,
             )
         st.pop("captcha_wall", None)
         # 页面当前活跃的码只读一次，诊断与"自愈换图"共用（避免一轮里重复截两次图）。
@@ -1036,6 +1043,7 @@ async def browser_qr_poll(platform: str, session_data: dict) -> QrPoll:
                         "按页面提示完成验证（通常是拖动滑块），完成后会自动继续登录。"
                         "注意：手机上点的确认不算数。"
                     ),
+                    extend_seconds=_CAPTCHA_EXTRA_SECONDS,
                 )
             # 没有可见窗口：留着也没人能操作，如实收口并引导手动 Cookie。
             await _close(session_id)
@@ -1063,6 +1071,8 @@ async def browser_qr_poll(platform: str, session_data: dict) -> QrPoll:
                 # 单独一个 status：前端据此给"已完成确认"的视觉反馈，
                 # 不能和"等待扫码"混在 pending 里（用户会以为没反应）。
                 return QrPoll(status="confirmed", message="已在手机确认，正在获取登录状态…")
+            # 已确认却迟迟落不了盘：终止会话并关掉浏览器，别让进程挂着空转。
+            await _close(session_id)
             return QrPoll(
                 status="error",
                 message="已确认，但迟迟拿不到登录状态，请关闭后重新获取二维码",

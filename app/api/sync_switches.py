@@ -21,8 +21,10 @@ from sqlalchemy.orm import Session
 
 from app.core.crypto import decrypt_credential
 from app.db import get_db
+from app.core.db_ops import commit_or_conflict
 from app.models import PlatformAccount, Subscription
 from app.modules import get_adapter
+from app.services.subscription_service import get_or_create_singleton, get_singleton
 from app import schemas
 from app.core.authz import Action, require
 
@@ -81,13 +83,8 @@ def _active_creator_subs(db: Session, account_id: int) -> list[Subscription]:
 
 
 def _singleton_sub(db: Session, account_id: int, source_type: str) -> Subscription | None:
-    """取该账号下某个「单例源」订阅（收藏/稍后再看各最多一条），软删行也算在内以便复活。"""
-    return db.scalars(
-        select(Subscription).where(
-            Subscription.account_id == account_id,
-            Subscription.source_type == source_type,
-        )
-    ).first()
+    """取该账号下某个「单例源」订阅（委托 subscription_service：活跃优先、收敛多行）。"""
+    return get_singleton(db, account_id, source_type)
 
 
 def _switch_view(db: Session, account: PlatformAccount, source_type: str) -> dict | None:
@@ -187,32 +184,28 @@ async def update_switch(account_id: int, key: str, body: SwitchIn, db: Session =
         remote_id = str(sources[0].get("remote_id") or "").strip()
         if not remote_id:
             raise HTTPException(status_code=400, detail=f"未取到「{_KIND_LABELS[key][0]}」的来源标识，请稍后重试")
-        sub = Subscription(
+        # 上面的 await 期间可能有并发请求先建了同一行：统一走 get_or_create_singleton，
+        # 撞唯一约束时回读复用而不是 500（ACC8）。
+        sub = get_or_create_singleton(
+            db,
             account_id=account.id,
             platform=account.platform,
             source_type=key,
             remote_id=remote_id,
             title=str(sources[0].get("title") or _KIND_LABELS[key][0]),
-            # Account-level sources must remain independently switchable.  If a
-            # user just turned one off and the row is later recreated, opening it
-            # must mean enabled; otherwise the UI reports success while the next
-            # scheduler scan skips it.
-            enabled=body.enabled,
         )
-        # 打开「收藏同步」就等于要下载：只写 enabled 会造出素材库里看不见的孤儿
-        # 内容（NAS 上实测 62 条全部来自收藏）。见 app/domain/subscription_switches.py。
-        set_sync_intent(sub, on=body.enabled)
-        db.add(sub)
-    else:
-        sub.enabled = body.enabled
-        # 同一把伞：开关状态与"下不下"必须一起变。
-        set_sync_intent(sub, on=body.enabled)
-        # 复活被移除过的来源：唯一约束 (account_id, source_type, remote_id) 不看 deleted_at
-        if sub.deleted_at is not None:
-            sub.deleted_at = None
+    # Account-level sources must remain independently switchable: opening it must
+    # mean enabled even when a previously archived row is revived.
+    sub.enabled = body.enabled
+    # 打开「收藏同步」就等于要下载：只写 enabled 会造出素材库里看不见的孤儿
+    # 内容（NAS 上实测 62 条全部来自收藏）。见 app/domain/subscription_switches.py。
+    set_sync_intent(sub, on=body.enabled)
+    # 复活被移除过的来源：唯一约束 (account_id, source_type, remote_id) 不看 deleted_at
+    if sub.deleted_at is not None:
+        sub.deleted_at = None
     if body.only_new is not None:
         sub.only_new = body.only_new
-    db.commit()
+    commit_or_conflict(db, "订阅已存在或正在被并发修改，请刷新后重试")
     db.refresh(sub)
     return {
         "key": key,

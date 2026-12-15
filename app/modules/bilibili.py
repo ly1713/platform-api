@@ -16,6 +16,14 @@ from cryptography.hazmat.primitives.asymmetric import padding
 
 from app.modules.base import CheckResult, QrPoll, QrStart, make_qr_png_b64, register
 from app.modules.crawler import bili_sign
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    PlatformError,
+    PlatformRateLimitError,
+    check_envelope,
+    raise_for_http_status,
+)
 
 
 def _ts_to_iso(value) -> str | None:
@@ -171,26 +179,49 @@ class BilibiliAdapter:
         }
 
     async def check(self, credential: dict) -> CheckResult:
-        async with _http() as client:
-            resp = await client.get(_COOKIE_INFO, cookies=_cookies(credential))
-            data = resp.json()
-            if data.get("code") != 0:
-                return CheckResult(ok=False, message=f"登录态无效: {data.get('message', data.get('code'))}")
-            need_refresh = bool(data.get("data", {}).get("refresh"))
-            # 顺带拿昵称
-            nav = await client.get(_NAV, cookies=_cookies(credential))
-            nav_data = nav.json().get("data", {})
-            name = nav_data.get("uname", "")
-            mid = str(nav_data.get("mid", "") or "")
-            msg = "在线（平台建议刷新 Cookie）" if need_refresh else "在线"
-            return CheckResult(ok=True, message=msg, external_id=mid, display_name=name, need_refresh=need_refresh)
+        try:
+            async with _http() as client:
+                resp = await client.get(_COOKIE_INFO, cookies=_cookies(credential))
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="bilibili",
+                    context="B站登录态校验失败",
+                    risk_statuses=(403, 412),
+                )
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise PlatformAuthError(
+                        "B站登录态校验失败：Cookie 可能已失效（返回非 JSON）",
+                        platform="bilibili",
+                    ) from exc
+                if data.get("code") != 0:
+                    return CheckResult(ok=False, message=f"登录态无效: {data.get('message', data.get('code'))}")
+                need_refresh = bool((data.get("data") or {}).get("refresh"))
+                # 顺带拿昵称与 mid（nav 失败不致命：cookie/info 已确认在线）
+                nav_data: dict = {}
+                try:
+                    nav = await client.get(_NAV, cookies=_cookies(credential))
+                    nav_data = (nav.json() or {}).get("data") or {}
+                except (httpx.HTTPError, ValueError, AttributeError):
+                    nav_data = {}
+                name = nav_data.get("uname", "") or ""
+                mid = str(nav_data.get("mid", "") or "")
+                if not mid:
+                    mid = str(credential.get("dedeuserid") or "").strip()
+                msg = "在线（平台建议刷新 Cookie）" if need_refresh else "在线"
+                return CheckResult(ok=True, message=msg, external_id=mid, display_name=name, need_refresh=need_refresh)
+        except PlatformError as exc:
+            return CheckResult(ok=False, message=str(exc))
+        except (httpx.HTTPError, ValueError) as exc:
+            return CheckResult(ok=False, message=f"请求失败: {exc}")
 
     async def qr_start(self) -> QrStart:
         async with _http() as client:
             resp = await client.get(_QR_GENERATE)
             data = resp.json()
             if data.get("code") != 0:
-                raise RuntimeError(f"申请二维码失败: {data}")
+                raise PlatformApiError(f"申请二维码失败: {data}", platform="bilibili", code=data.get("code"))
             url = data["data"]["url"]
             qrcode_key = data["data"]["qrcode_key"]
             return QrStart(session_data={"qrcode_key": qrcode_key}, qr_image_b64=make_qr_png_b64(url))
@@ -208,7 +239,7 @@ class BilibiliAdapter:
             correspond = await client.get(_CORRESPOND + _correspond_path(), cookies=_cookies(credential))
             match = re.search(r'<div id="1-name">(.+?)</div>', correspond.text)
             if not match:
-                raise RuntimeError("获取 refresh_csrf 失败：响应中找不到 1-name")
+                raise PlatformApiError("获取 refresh_csrf 失败：响应中找不到 1-name", platform="bilibili")
             refresh_csrf = match.group(1)
 
             resp = await client.post(
@@ -223,7 +254,11 @@ class BilibiliAdapter:
             )
             body = resp.json()
             if body.get("code") != 0:
-                raise RuntimeError(f"刷新凭证失败: {body.get('message', body.get('code'))}")
+                raise PlatformApiError(
+                    f"刷新凭证失败: {body.get('message', body.get('code'))}",
+                    platform="bilibili",
+                    code=body.get("code"),
+                )
             cookies = _set_cookie_map(resp)
             new_credential = {
                 "sessdata": cookies.get("SESSDATA") or credential.get("sessdata", ""),
@@ -243,14 +278,33 @@ class BilibiliAdapter:
             )
             confirm_body = confirm.json()
             if confirm_body.get("code") != 0:
-                raise RuntimeError(f"确认刷新失败: {confirm_body.get('message', confirm_body.get('code'))}")
+                raise PlatformApiError(
+                    f"确认刷新失败: {confirm_body.get('message', confirm_body.get('code'))}",
+                    platform="bilibili",
+                    code=confirm_body.get("code"),
+                )
             return new_credential
 
     async def qr_poll(self, session_data: dict) -> QrPoll:
         async with _http() as client:
             resp = await client.get(_QR_POLL, params={"qrcode_key": session_data["qrcode_key"]})
-            body = resp.json()
-            code = body.get("data", {}).get("code")
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="bilibili",
+                context="B站扫码状态查询失败",
+                risk_statuses=(403, 412),
+            )
+            try:
+                body = resp.json()
+            except ValueError as exc:
+                raise PlatformApiError(
+                    "B站扫码状态查询失败：平台返回非 JSON", platform="bilibili"
+                ) from exc
+            if not isinstance(body, dict):
+                raise PlatformApiError("B站扫码状态查询失败：平台返回格式异常", platform="bilibili")
+            if body.get("code") not in (0, None):
+                check_envelope("bilibili", body, context="B站扫码状态查询失败")
+            code = (body.get("data") or {}).get("code")
             if code == _CODE_NOT_SCANNED:
                 return QrPoll(status="pending", message="等待扫码")
             if code == _CODE_SCANNED:
@@ -310,12 +364,30 @@ class BilibiliAdapter:
     async def _list_favorites(self, credential: dict, mid: str) -> list[dict]:
         async with _http() as client:
             resp = await client.get(_FAV_LIST_ALL, params={"up_mid": mid}, cookies=_cookies(credential))
-            data = resp.json().get("data") or {}
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="bilibili",
+                context="B站收藏夹列表拉取失败",
+                risk_statuses=(403, 412),
+            )
+            payload = self._parse_bili_json(resp, "B站收藏夹列表拉取失败")
+            check_envelope("bilibili", payload, context="B站收藏夹列表拉取失败")
+            data = payload.get("data") or {}
         return [
             {"remote_id": str(f["id"]), "title": f.get("title", "")}
             for f in (data.get("list") or [])
             if f.get("id") is not None
         ]
+
+    @staticmethod
+    def _parse_bili_json(resp, context: str) -> dict:
+        try:
+            payload = resp.json()
+        except ValueError as exc:
+            raise PlatformAuthError(f"{context}：Cookie 可能已失效（返回非 JSON）", platform="bilibili") from exc
+        if not isinstance(payload, dict):
+            raise PlatformApiError(f"{context}：平台返回格式异常（非 JSON 对象）", platform="bilibili")
+        return payload
 
     async def _list_collections(self, credential: dict, mid: str) -> list[dict]:
         """合集/系列列表。返回结构不稳定，解析防御式，拿不到就返回 []。"""
@@ -325,7 +397,15 @@ class BilibiliAdapter:
                 params={"mid": mid, "page_num": "1", "page_size": "20"},
                 cookies=_cookies(credential),
             )
-            data = resp.json().get("data") or {}
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="bilibili",
+                context="B站合集列表拉取失败",
+                risk_statuses=(403, 412),
+            )
+            payload = self._parse_bili_json(resp, "B站合集列表拉取失败")
+            check_envelope("bilibili", payload, context="B站合集列表拉取失败")
+            data = payload.get("data") or {}
         items_lists = data.get("items_lists") or {}
         out: list[dict] = []
         for id_key, list_key in (("season_id", "seasons_list"), ("series_id", "series_list")):
@@ -342,7 +422,15 @@ class BilibiliAdapter:
             resp = await client.get(
                 _FOLLOWINGS, params={"mid": mid, "pn": "1", "ps": "20"}, cookies=_cookies(credential)
             )
-            data = resp.json().get("data") or {}
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="bilibili",
+                context="B站关注列表拉取失败",
+                risk_statuses=(403, 412),
+            )
+            payload = self._parse_bili_json(resp, "B站关注列表拉取失败")
+            check_envelope("bilibili", payload, context="B站关注列表拉取失败")
+            data = payload.get("data") or {}
         return [
             {"remote_id": str(f["mid"]), "title": f.get("uname", "")}
             for f in (data.get("list") or [])
@@ -378,14 +466,15 @@ class BilibiliAdapter:
                         params={"mid": mid, "pn": str(page), "ps": str(page_size)},
                         cookies=_cookies(credential),
                     )
-                    if resp.status_code in (403, 412):
-                        raise RuntimeError(f"B站风控校验失败（HTTP {resp.status_code}），请稍后再试")
-                    payload = resp.json()
-                    code = payload.get("code")
-                    if code in (-352, -412, -509):
-                        raise RuntimeError(f"B站风控校验失败（{payload.get('message', code)}），请稍后再试")
-                    if code == -101:
-                        raise RuntimeError("B站账号未登录或登录已过期，请重新登录该账号")
+                    raise_for_http_status(
+                        getattr(resp, "status_code", 200),
+                        platform="bilibili",
+                        context="B站关注列表拉取失败",
+                        risk_statuses=(403, 412),
+                    )
+                    payload = self._parse_bili_json(resp, "B站关注列表拉取失败")
+                    # 非 0 一律抛 PlatformError（认证/风控/业务错误），绝不静默返回空列表。
+                    check_envelope("bilibili", payload, context="B站关注列表拉取失败")
                     data = payload.get("data") or {}
                     rows = data.get("list") or []
                     if not rows:
@@ -432,9 +521,17 @@ class BilibiliAdapter:
                     params={"vmid": vmid},
                     cookies=_cookies(credential),
                 )
-                data = resp.json().get("data") or {}
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="bilibili",
+                    context="B站粉丝数查询失败",
+                    risk_statuses=(403, 412),
+                )
+                payload = self._parse_bili_json(resp, "B站粉丝数查询失败")
+                check_envelope("bilibili", payload, context="B站粉丝数查询失败")
+                data = payload.get("data") or {}
             return int(data.get("follower") or 0)
-        except (httpx.HTTPError, ValueError, TypeError):
+        except (PlatformError, httpx.HTTPError, ValueError, TypeError):
             return 0
 
     async def fetch_source(
@@ -460,9 +557,14 @@ class BilibiliAdapter:
         """稍后再看（/x/v2/history/toview）。接口一次性返回全部，无分页参数。"""
         async with _http() as client:
             resp = await client.get(_WATCH_LATER, cookies=_cookies(credential))
-            payload = resp.json()
-        if payload.get("code") != 0:
-            raise RuntimeError(f"稍后再看拉取失败: {payload.get('message', payload.get('code'))}")
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="bilibili",
+                context="B站稍后再看拉取失败",
+                risk_statuses=(403, 412),
+            )
+            payload = self._parse_bili_json(resp, "B站稍后再看拉取失败")
+        check_envelope("bilibili", payload, context="B站稍后再看拉取失败")
         out: list[dict] = []
         for v in ((payload.get("data") or {}).get("list") or []):
             bvid = str(v.get("bvid") or "")
@@ -502,7 +604,15 @@ class BilibiliAdapter:
                     params={"media_id": remote_id, "pn": str(page), "ps": "20", "platform": "web"},
                     cookies=_cookies(credential),
                 )
-                data = resp.json().get("data") or {}
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="bilibili",
+                    context="B站收藏夹内容拉取失败",
+                    risk_statuses=(403, 412),
+                )
+                payload = self._parse_bili_json(resp, "B站收藏夹内容拉取失败")
+                check_envelope("bilibili", payload, context="B站收藏夹内容拉取失败")
+                data = payload.get("data") or {}
                 medias = data.get("medias") or []
                 if not medias:
                     break
@@ -558,15 +668,15 @@ class BilibiliAdapter:
                 )
                 url = f"https://api.bilibili.com/x/space/wbi/arc/search?{urlencode(params)}"
                 resp = await client.get(url, cookies=cookies)
-                if resp.status_code in (412, 403):
-                    raise RuntimeError("B站风控校验失败（HTTP %s），请稍后再试" % resp.status_code)
-                data = resp.json()
-                code = data.get("code")
-                if code in (-352, -412, -509):
-                    raise RuntimeError(f"B站风控校验失败（{data.get('message', code)}），请稍后再试")
-                if code != 0:
-                    raise RuntimeError(f"B站投稿拉取失败: {data.get('message', code)}")
-                vlist = ((data.get("data") or {}).get("list") or {}).get("vlist") or []
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="bilibili",
+                    context="B站投稿拉取失败",
+                    risk_statuses=(403, 412),
+                )
+                payload = self._parse_bili_json(resp, "B站投稿拉取失败")
+                check_envelope("bilibili", payload, context="B站投稿拉取失败")
+                vlist = ((payload.get("data") or {}).get("list") or {}).get("vlist") or []
                 if not vlist:
                     break
                 for v in vlist:
@@ -589,7 +699,7 @@ class BilibiliAdapter:
                     )
                 if len(items) >= limit:
                     break
-                page_count = ((data.get("data") or {}).get("page") or {}).get("count") or 0
+                page_count = ((payload.get("data") or {}).get("page") or {}).get("count") or 0
                 if page_count and page >= int(page_count):
                     break
                 await _pace()          # 翻页间隔
@@ -655,12 +765,22 @@ async def resolve_play_urls(
     async with _http() as client:
         try:
             view = await client.get(_VIEW, params={"bvid": bvid}, cookies=cookies)
-            if view.status_code in (412, 403):
-                raise RuntimeError(f"B站风控校验失败（HTTP {view.status_code}），请稍后再试")
-            vdata = view.json()
+            raise_for_http_status(
+                getattr(view, "status_code", 200),
+                platform="bilibili",
+                context="B站视频信息查询失败",
+                risk_statuses=(403, 412),
+            )
+            try:
+                vdata = view.json()
+            except ValueError as exc:
+                raise PlatformAuthError(
+                    "B站视频信息查询失败：Cookie 可能已失效（返回非 JSON）", platform="bilibili"
+                ) from exc
+            check_envelope("bilibili", vdata, context="B站视频信息查询失败")
+        except PlatformError:
+            raise
         except (httpx.HTTPError, ValueError):
-            return None
-        if vdata.get("code") != 0:
             return None
         info = vdata.get("data") or {}
         cid = info.get("cid")
@@ -679,12 +799,22 @@ async def resolve_play_urls(
                     },
                     cookies=cookies,
                 )
-                if play.status_code in (412, 403):
-                    raise RuntimeError(f"B站风控校验失败（HTTP {play.status_code}），请稍后再试")
-                pdata = play.json()
+                raise_for_http_status(
+                    getattr(play, "status_code", 200),
+                    platform="bilibili",
+                    context="B站播放地址解析失败",
+                    risk_statuses=(403, 412),
+                )
+                try:
+                    pdata = play.json()
+                except ValueError as exc:
+                    raise PlatformAuthError(
+                        "B站播放地址解析失败：Cookie 可能已失效（返回非 JSON）", platform="bilibili"
+                    ) from exc
+                check_envelope("bilibili", pdata, context="B站播放地址解析失败")
+            except PlatformError:
+                raise
             except (httpx.HTTPError, ValueError):
-                return None
-            if pdata.get("code") != 0:
                 return None
             p = pdata.get("data") or {}
             dash = p.get("dash") or {}

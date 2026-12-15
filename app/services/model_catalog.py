@@ -36,6 +36,9 @@ CATALOG_URL = "https://models.dev/api.json"
 # 目录是全量快照（约 6.7MB），没必要每小时拉。12 小时足够跟上一个模型的发布节奏。
 CATALOG_TTL_SECONDS = 12 * 3600
 CATALOG_TIMEOUT = 30.0
+# 拉取失败后的负缓存：短暂记住「刚失败过」，避免每次查型号都卡 30s 超时重试
+# （一次导入几十个型号 = 几十次超时）。短 TTL 保证恢复后能尽快重新拉到（MOD11）。
+CATALOG_FAILURE_TTL_SECONDS = 60.0
 
 
 def _catalog_url() -> str:
@@ -216,7 +219,7 @@ def _from_row(row: dict, *, matched: str) -> CatalogEntry:
 # ---------------------------------------------------------------------------
 # 远端目录
 # ---------------------------------------------------------------------------
-_cache: dict = {"at": 0.0, "index": None}
+_cache: dict = {"at": 0.0, "index": None, "failed_at": 0.0}
 
 
 def _index_catalog(raw: dict) -> dict[str, list[dict]]:
@@ -247,6 +250,14 @@ async def load_catalog(*, force: bool = False) -> dict[str, list[dict]] | None:
     now = time.time()
     if not force and _cache["index"] is not None and now - _cache["at"] < _catalog_ttl():
         return _cache["index"]
+    if (
+        not force
+        and _cache["index"] is None
+        and _cache["failed_at"]
+        and now - _cache["failed_at"] < CATALOG_FAILURE_TTL_SECONDS
+    ):
+        # 负缓存：刚失败过就别再打上游（否则每次 lookup 都要等一次 30s 超时）。
+        return None
 
     import httpx
 
@@ -259,14 +270,17 @@ async def load_catalog(*, force: bool = False) -> dict[str, list[dict]] | None:
         raw = response.json()
     except Exception as exc:  # noqa: BLE001 目录是增强信息，拉不到不该让导入失败
         logger.warning("拉取模型能力表失败，按未收录处理：%s", type(exc).__name__)
+        _cache["failed_at"] = time.time()
         return _cache["index"]
 
     if not isinstance(raw, dict):
         logger.warning("模型能力表返回的不是 JSON 对象，忽略")
+        _cache["failed_at"] = time.time()
         return _cache["index"]
     index = _index_catalog(raw)
     _cache["index"] = index
     _cache["at"] = now
+    _cache["failed_at"] = 0.0
     logger.info("模型能力表已更新：%s 个型号", len(index))
     return index
 
@@ -275,6 +289,7 @@ def reset_catalog_cache() -> None:
     """清缓存（测试与「刷新能力表」用）。"""
     _cache["at"] = 0.0
     _cache["index"] = None
+    _cache["failed_at"] = 0.0
 
 
 def _completeness(record: dict) -> int:

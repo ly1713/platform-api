@@ -123,6 +123,8 @@ class QrLoginStatus(BaseModel):
     qr_image_base64: str | None = None
     # 随新图一起回传的"这张码还能活多久"，前端据此重置倒计时（抖音 ~59s）。
     qr_image_expires_in: int | None = None
+    # 本次登录会话还剩多少秒（含 captcha 延后）；前端倒计时以此为准。
+    expires_in: int | None = None
 
 # ---------- Transport responses shared by the UI ----------
 # These models intentionally describe the public JSON shape instead of ORM

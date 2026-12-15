@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import events
@@ -28,7 +29,13 @@ from app.core.understand_settings import get_understand_settings
 from app.domain.workflow import StepState
 from app.models import MediaAsset, PipelineRun, PipelineStep, UnderstandingClaim, VideoUnderstanding
 from app.services import claim_lease
-from app.services.claim_lease import ClaimConflict, ClaimExhausted, is_live, now_utc
+from app.services.claim_lease import (
+    ClaimConflict,
+    ClaimExhausted,
+    ClaimRetry,
+    is_live,
+    now_utc,
+)
 
 __all__ = [
     "ClaimConflict",
@@ -75,27 +82,55 @@ class _UnderstandStore:
     def get(self, asset_id: int) -> UnderstandingClaim | None:
         return get_claim(self.db, asset_id)
 
+    def lock(self, asset_id: int) -> UnderstandingClaim | None:
+        # 与拆解同口径：事务内锁行，让并发认领串行化（MOD6）。
+        return self.db.scalar(
+            select(UnderstandingClaim)
+            .where(UnderstandingClaim.asset_id == asset_id)
+            .with_for_update()
+        )
+
     def new(self, asset_id: int) -> UnderstandingClaim:
         row = UnderstandingClaim(asset_id=asset_id)
         self.db.add(row)
         return row
 
     def on_claimed(self, claim: UnderstandingClaim, agent_name: str) -> None:
-        events.publish(
-            "understanding_claim",
-            {
-                "asset_id": claim.asset_id,
-                "agent": agent_name,
-                "lease_until": claim.lease_until.isoformat(),
-            },
-            db=self.db,
-        )
-        self.db.commit()
-        self.db.refresh(claim)
+        # 同 breakdown：publish 的 flush 也可能先撞唯一约束，捕获范围要覆盖它。
+        try:
+            events.publish(
+                "understanding_claim",
+                {
+                    "asset_id": claim.asset_id,
+                    "agent": agent_name,
+                    "lease_until": claim.lease_until.isoformat(),
+                },
+                db=self.db,
+            )
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ClaimRetry() from exc
 
     def on_renewed(self, claim: UnderstandingClaim, agent_name: str) -> None:
-        self.db.commit()
-        self.db.refresh(claim)
+        self._flush()
+
+    def _flush(self) -> None:
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ClaimRetry() from exc
+
+    def commit(self) -> None:
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise ClaimRetry() from exc
+
+    def rollback(self) -> None:
+        self.db.rollback()
 
 
 def claim_understanding(

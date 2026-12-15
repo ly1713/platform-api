@@ -105,10 +105,23 @@ async def run_subscription_sync(
         batch = pick_batch_size(get_sync_settings(db))
         fetch_limit = min(batch, _SYNC_FETCH_LIMIT)
     try:
+        from app.modules.platform_http import PlatformAuthError, PlatformError, PlatformRateLimitError
+
         credential = decrypt_credential(account.credential.ciphertext)
-        items = await _fetch_source_cached(
-            db, subscription, fetch, credential, fetch_limit, force=force, full=full
-        )
+        try:
+            items = await _fetch_source_cached(
+                db, subscription, fetch, credential, fetch_limit, force=force, full=full
+            )
+        except PlatformAuthError as exc:
+            # 登录态失效：明确标账号 expired，后续调用于源头被拦截，等用户重新登录。
+            account.status = "expired"
+            account.status_message = str(exc)[:512]
+            account.last_checked_at = datetime.utcnow()
+            return _finish(db, run, "error", error=f"账号登录态已失效，请重新登录：{exc}")
+        except PlatformRateLimitError as exc:
+            return _finish(db, run, "error", error=f"平台风控冷却：{exc}")
+        except PlatformError as exc:
+            return _finish(db, run, "error", error=f"拉取失败: {exc}")
     except Exception as exc:  # noqa: BLE001 网络/风控异常不应让平台崩
         return _finish(db, run, "error", error=f"拉取失败: {exc}")
 
@@ -185,41 +198,53 @@ async def _fetch_source_cached(
 ) -> list[dict]:
     """带缓存 + 风控冷却的抓取（仅订阅同步路径用）。
 
-    - 15 分钟 TTL：频繁的手动同步不会重复打平台。
-    - 风控冷却：命中风控后冷却期内直接读缓存（无缓存则抛可读异常，不硬重试）。
+    - 15 分钟 TTL：频繁的手动同步不会重复打平台（仅 creator 订阅启用缓存；
+      favorite/collection 保持直取，避免把「内容变化」也缓存住）。
+    - 风控冷却：**所有来源类型**命中风控后都进入冷却，冷却期内直接读缓存
+      （无缓存则抛 :class:`PlatformRateLimitError`，不硬重试）。
     - ``full=True``（全量档）不读缓存：缓存里只有上一次**浅翻**的那十几条，
       拿它做"全量"等于把已经抓过的最新一页再刷一遍，老视频永远进不来。
-
-    只对 **creator 订阅**启用（博主投稿要签名/易风控、且是「关注博主」页高频触发路径）；
-    favorite/collection 保持直取，避免把「内容变化」也缓存住。
     """
     from app.core import fetch_cache
+    from app.modules.platform_http import (
+        PlatformAuthError,
+        PlatformRateLimitError,
+        looks_like_risk as http_looks_like_risk,
+    )
 
-    if sub.source_type != "creator":
-        return await _call_fetch(fetch, credential, sub, limit, full)
-
+    use_cache = sub.source_type == "creator"
     cache_key = f"creator_videos:{sub.platform}:{sub.account_id}:{sub.remote_id}"
     cooldown_key = f"cooldown:{sub.platform}:{sub.account_id}:videos"
-    cached = None if (force or full) else fetch_cache.get_cache(db, cache_key)
-    if cached is not None:
-        return cached.get("items") or []
+    if use_cache and not (force or full):
+        cached = fetch_cache.get_cache(db, cache_key)
+        if cached is not None:
+            return cached.get("items") or []
     if fetch_cache.is_cooling(db, cooldown_key):
         remain = fetch_cache.cooldown_remaining(db, cooldown_key)
-        raise RuntimeError(f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试")
+        raise PlatformRateLimitError(
+            f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试",
+            platform=sub.platform,
+        )
 
     async def _do():
         return await _call_fetch(fetch, credential, sub, limit, full)
 
     try:
         items = await fetch_cache.single_flight(cache_key, _do)
+    except PlatformAuthError:
+        raise
+    except PlatformRateLimitError:
+        fetch_cache.set_cooldown(db, cooldown_key)
+        db.commit()
+        raise
     except Exception as exc:  # noqa: BLE001
-        if fetch_cache.looks_like_risk(str(exc)):
+        if fetch_cache.looks_like_risk(str(exc)) or http_looks_like_risk(str(exc)):
             fetch_cache.set_cooldown(db, cooldown_key)
             db.commit()
         raise
     # 全量抓到的是深页结果，写回缓存会让下一次增量同步"看到"一堆老视频而误判为
     # 新内容；只让增量档维护这份缓存。
-    if not full:
+    if use_cache and not full:
         fetch_cache.set_cache(
             db, cache_key, {"items": items}, ttl_seconds=fetch_cache.TTL_CREATOR_VIDEOS
         )

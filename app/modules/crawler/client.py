@@ -15,6 +15,12 @@ import httpx
 from app.modules.crawler import bili_sign, xhs_sign
 from app.modules.crawler.kuaishou import search_kuaishou
 from app.modules.crawler.zhihu import search_zhihu
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    check_envelope,
+    raise_for_http_status,
+)
 from app.domain.metrics import optional_int as _int_or_none
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -61,9 +67,19 @@ async def search_bilibili(keyword: str, cookie: str, limit: int, sort: str) -> l
             )
             url = f"https://api.bilibili.com/x/web-interface/wbi/search/type?{urlencode(params)}"
             resp = await c.get(url, cookies=cookies)
-            data = resp.json()
-            if data.get("code") != 0:
-                raise RuntimeError(f"B站搜索失败: {data.get('message', data.get('code'))}")
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="bilibili",
+                context="B站搜索失败",
+                risk_statuses=(403, 412),
+            )
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise PlatformAuthError(
+                    "B站搜索失败：Cookie 可能已失效（返回非 JSON）", platform="bilibili"
+                ) from exc
+            check_envelope("bilibili", data, context="B站搜索失败")
             results = (data.get("data") or {}).get("result") or []
             if not results:
                 break
@@ -102,6 +118,7 @@ async def search_douyin(keyword: str, cookie: str, limit: int, sort: str) -> lis
             "/aweme/v1/web/general/search/single/", query, cookie,
             method="GET", referer="https://www.douyin.com/",
         )
+        check_envelope("douyin", data, context="抖音搜索失败")
         results = data.get("data") or []
         if not results:
             break
@@ -148,9 +165,19 @@ async def search_xhs(keyword: str, cookie: str, limit: int, sort: str) -> list[d
             }
             sig = xhs_sign.sign(uri, payload, cookie, "POST")
             resp = await c.post(f"https://edith.xiaohongshu.com{uri}", json=payload, headers=sig)
-            data = resp.json()
-            if not data.get("success"):
-                raise RuntimeError(f"小红书搜索失败: {data.get('msg', '未知，Cookie 可能失效')}")
+            raise_for_http_status(
+                getattr(resp, "status_code", 200),
+                platform="xhs",
+                context="小红书搜索失败",
+                risk_statuses=(461, 471),
+            )
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise PlatformAuthError(
+                    "小红书搜索失败：Cookie 可能已失效（返回非 JSON）", platform="xhs"
+                ) from exc
+            check_envelope("xhs", data, context="小红书搜索失败")
             notes = (data.get("data") or {}).get("items") or []
             if not notes:
                 break
@@ -206,6 +233,7 @@ async def fetch_comments(
             "/aweme/v1/web/comment/list/", query, cookie,
             method="GET", referer="https://www.douyin.com/",
         )
+        check_envelope("douyin", data, context="抖音评论拉取失败")
         roots = data.get("comments") or []
         for it in roots:
             user = it.get("user") or {}
@@ -259,6 +287,7 @@ async def _fetch_douyin_sub_comments(
             "/aweme/v1/web/comment/list/reply/", query, cookie,
             method="GET", referer="https://www.douyin.com/",
         )
+        check_envelope("douyin", data, context="抖音二级评论拉取失败")
         for it in data.get("comments") or []:
             user = it.get("user") or {}
             avatar = (((user.get("avatar_thumb") or {}).get("url_list") or [""])[0])
@@ -287,5 +316,5 @@ async def search(*, platform: str, keyword: str, cookie: str, limit: int = 50, s
     if fn is None:
         raise ValueError(f"暂不支持纯 Python 抓取的平台: {platform}（可走 browser_runtime 兜底）")
     if not cookie:
-        raise RuntimeError(f"{platform} 抓取需要有效 Cookie，请先在账号中心登录该平台")
+        raise PlatformAuthError(f"{platform} 抓取需要有效 Cookie，请先在账号中心登录该平台", platform=platform)
     return await fn(keyword, cookie, limit, sort)

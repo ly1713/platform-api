@@ -856,10 +856,30 @@ class AiProvider(Base):
     """模型供应商实例。访问密钥只存 AES-GCM 密文。"""
 
     __tablename__ = "ai_provider"
+    __table_args__ = (
+        # 星算供应商按「星算账号身份」（邮箱归一化）唯一：多个星算账号各自一行，
+        # 重复登录同一账号认领同一行。空身份（历史行/非星算）不参与约束。
+        Index(
+            "uq_ai_provider_xingsuan_external_account",
+            "external_account_id",
+            unique=True,
+            postgresql_where=text(
+                "preset_key = 'xingsuan' AND external_account_id <> ''"
+            ),
+            sqlite_where=text(
+                "preset_key = 'xingsuan' AND external_account_id <> ''"
+            ),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120))
     preset_key: Mapped[str] = mapped_column(String(64), default="custom")
+    # 外部账号身份（星算=登录邮箱归一化）。preset_key='xingsuan' 时按它认领供应商，
+    # 不再按 base_url 认领（避免接管用户自建的 custom 供应商，ACC10）。
+    external_account_id: Mapped[str] = mapped_column(
+        String(255), default="", server_default=""
+    )
     protocol: Mapped[str] = mapped_column(String(32), default="openai")  # openai/anthropic/gemini
     base_url: Mapped[str] = mapped_column(String(512))
     credential_source: Mapped[str] = mapped_column(String(16), default="api_key")

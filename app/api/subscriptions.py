@@ -10,6 +10,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -20,6 +21,8 @@ from app.modules import get_adapter
 from app.application.commands.sync import SyncCommandError, enqueue_sync
 from app.domain.capabilities import ALL_QUALITIES, require_quality, require_source_type
 from app.core.authz import Action, require
+from app.core.db_ops import commit_or_conflict
+from app.services.subscription_service import duplicate_message, find_exact
 
 router = APIRouter(prefix="/api", tags=["subscriptions"])
 
@@ -222,6 +225,11 @@ def create_subscription(body: SubscriptionIn, db: Session = Depends(get_db)):
     if "enabled" not in body.model_fields_set:
         # 未显式指定时：只有「关注列表」默认开启关系跟踪，收藏/点赞等默认关闭。
         data["enabled"] = body.source_type == "creator"
+    # 重复创建（同一 (account_id, source_type, remote_id)）不再靠唯一约束炸成 500：
+    # 先查一次给出可操作的 409（归档行提示去 restore），并发窗口交给 IntegrityError 兜底。
+    existing = find_exact(db, body.account_id, body.source_type, body.remote_id)
+    if existing is not None:
+        raise HTTPException(status_code=409, detail=duplicate_message(existing))
     sub = Subscription(platform=account.platform, **data)
     # 创建时同样收拢：博主订阅只允许「同步并下载」或「不同步」，不接受半吊子
     # 中间态（只拉不下载 = 素材库里看不见的孤儿内容）。
@@ -231,7 +239,14 @@ def create_subscription(body: SubscriptionIn, db: Session = Depends(get_db)):
         set_sync_intent(sub, on=sync_intent_on({"sync_videos": body.sync_videos,
                                                 "auto_download": body.auto_download}))
     db.add(sub)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raced = find_exact(db, body.account_id, body.source_type, body.remote_id)
+        if raced is not None:
+            raise HTTPException(status_code=409, detail=duplicate_message(raced)) from exc
+        raise HTTPException(status_code=409, detail="订阅冲突，请刷新后重试") from exc
     db.refresh(sub)
     return sub
 
@@ -289,7 +304,7 @@ def update_subscription(sub_id: int, body: SubscriptionIn, db: Session = Depends
     if sub is None or sub.deleted_at is not None:
         raise HTTPException(status_code=404, detail="订阅不存在")
     _apply_subscription_changes(sub, body.model_dump(exclude_unset=True), db)
-    db.commit()
+    commit_or_conflict(db, "订阅修改冲突（可能与其他请求重复），请刷新后重试")
     db.refresh(sub)
     return sub
 
@@ -309,7 +324,7 @@ def patch_subscription(sub_id: int, body: SubscriptionPatch, db: Session = Depen
     if not changes:
         raise HTTPException(status_code=422, detail="至少需要提供一个要修改的字段")
     _apply_subscription_changes(sub, changes, db)
-    db.commit()
+    commit_or_conflict(db, "订阅修改冲突（可能与其他请求重复），请刷新后重试")
     db.refresh(sub)
     return sub
 
@@ -347,7 +362,7 @@ def restore_subscription(sub_id: int, db: Session = Depends(get_db)):
     sources = db.scalars(select(ContentSource).where(ContentSource.subscription_id == sub.id)).all()
     for source in sources:
         source.active = True
-    db.commit()
+    commit_or_conflict(db, "订阅恢复冲突，请刷新后重试")
     db.refresh(sub)
     return sub
 

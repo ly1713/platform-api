@@ -1287,6 +1287,7 @@ export interface QrLoginStatus {
   "account_id"?: number | null
   "qr_image_base64"?: string | null
   "qr_image_expires_in"?: number | null
+  "expires_in"?: number | null
 }
 
 /** QueueAlert */
@@ -2004,6 +2005,9 @@ export interface ApiPaths {
   "/api/accounts/{account_id}/remote-sources": {
     "GET": "remote_sources_api_accounts__account_id__remote_sources_get"
   }
+  "/api/accounts/{account_id}/restore": {
+    "POST": "restore_account_api_accounts__account_id__restore_post"
+  }
   "/api/accounts/{account_id}/storage": {
     "PUT": "update_account_storage_api_accounts__account_id__storage_put"
   }
@@ -2552,6 +2556,7 @@ export type delete_account_api_accounts_account_id_deleteResponse = AccountDelet
 export type check_account_api_accounts_account_id_check_postResponse = CheckResponse
 export type update_credential_api_accounts_account_id_credential_putResponse = AccountOut
 export type remote_sources_api_accounts_account_id_remote_sources_getResponse = RemoteSourceOut[]
+export type restore_account_api_accounts_account_id_restore_postResponse = AccountOut
 export type update_account_storage_api_accounts_account_id_storage_putResponse = AccountOut
 export type update_account_sync_enabled_api_accounts_account_id_sync_enabled_putResponse = AccountOut
 export type list_switches_api_accounts_account_id_sync_switches_getResponse = SwitchListOut
@@ -2696,6 +2701,7 @@ export interface ApiResponses {
   "check_account_api_accounts__account_id__check_post": check_account_api_accounts_account_id_check_postResponse
   "update_credential_api_accounts__account_id__credential_put": update_credential_api_accounts_account_id_credential_putResponse
   "remote_sources_api_accounts__account_id__remote_sources_get": remote_sources_api_accounts_account_id_remote_sources_getResponse
+  "restore_account_api_accounts__account_id__restore_post": restore_account_api_accounts_account_id_restore_postResponse
   "update_account_storage_api_accounts__account_id__storage_put": update_account_storage_api_accounts_account_id_storage_putResponse
   "update_account_sync_enabled_api_accounts__account_id__sync_enabled_put": update_account_sync_enabled_api_accounts_account_id_sync_enabled_putResponse
   "list_switches_api_accounts__account_id__sync_switches_get": list_switches_api_accounts_account_id_sync_switches_getResponse
@@ -3036,6 +3042,9 @@ export interface ApiPathParams {
   "remote_sources_api_accounts__account_id__remote_sources_get": {
   "account_id": number
 }
+  "restore_account_api_accounts__account_id__restore_post": {
+  "account_id": number
+}
   "update_account_storage_api_accounts__account_id__storage_put": {
   "account_id": number
 }
@@ -3321,6 +3330,12 @@ export interface ApiPathParams {
 }
 
 export interface ApiQueryParams {
+  "list_accounts_api_accounts_get": {
+  "include_deleted"?: boolean
+}
+  "get_account_api_accounts__account_id__get": {
+  "include_deleted"?: boolean
+}
   "remote_sources_api_accounts__account_id__remote_sources_get": {
   "source_type"?: string
 }
@@ -3559,6 +3574,7 @@ export const apiRoutes = {
   "check_account_api_accounts__account_id__check_post": { method: "POST", path: "/api/accounts/{account_id}/check" },
   "update_credential_api_accounts__account_id__credential_put": { method: "PUT", path: "/api/accounts/{account_id}/credential" },
   "remote_sources_api_accounts__account_id__remote_sources_get": { method: "GET", path: "/api/accounts/{account_id}/remote-sources" },
+  "restore_account_api_accounts__account_id__restore_post": { method: "POST", path: "/api/accounts/{account_id}/restore" },
   "update_account_storage_api_accounts__account_id__storage_put": { method: "PUT", path: "/api/accounts/{account_id}/storage" },
   "update_account_sync_enabled_api_accounts__account_id__sync_enabled_put": { method: "PUT", path: "/api/accounts/{account_id}/sync-enabled" },
   "list_switches_api_accounts__account_id__sync_switches_get": { method: "GET", path: "/api/accounts/{account_id}/sync-switches" },

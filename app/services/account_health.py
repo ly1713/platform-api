@@ -34,6 +34,19 @@ async def check_account(account: PlatformAccount) -> None:
                 account.status_message = "在线（已自动刷新 Cookie）"
             except Exception as exc:  # noqa: BLE001 刷新失败不判死，留待人工重登
                 account.status_message = f"在线，但 Cookie 自动刷新失败: {exc}"
+    if result.ok and not (result.external_id or "").strip():
+        # 体检通过但适配器没回身份：统一从凭证解析（抖音手动 Cookie 会走 self profile
+        # 并回填 sec_user_id/my_user_id），让同一份凭证重复录入时能按身份去重。
+        from app.services.account_identity import resolve_external_id
+
+        try:
+            resolved = await resolve_external_id(account.platform, plain)
+        except Exception:  # noqa: BLE001 身份解析失败不打断体检
+            resolved = ""
+        if resolved:
+            result.external_id = resolved
+            if account.credential is not None:
+                account.credential.ciphertext = encrypt_credential(plain)
     if result.external_id:
         account.external_id = result.external_id
     if result.display_name and not account.display_name:

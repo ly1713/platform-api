@@ -20,9 +20,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import crypto
+from app.core.db_ops import ConflictError
 from app.models import AiModel, AiProvider, ModelAssignment
 from app.modules import xingsuan_account
 from app.services.model_access_service import (
@@ -97,22 +99,58 @@ def _stored_api_key(provider: AiProvider) -> str:
 
 
 def _upsert_provider(
-    db: Session, *, name: str, base_url: str, api_key: str
+    db: Session,
+    *,
+    name: str,
+    base_url: str,
+    api_key: str,
+    external_account_id: str = "",
 ) -> tuple[AiProvider, bool]:
-    """按 Base URL 认领已有供应商，没有才新建。返回 ``(provider, created)``。"""
-    provider = db.scalar(
-        select(AiProvider).where(
-            AiProvider.base_url == base_url,
-            AiProvider.preset_key == XINGSUAN_PRESET_KEY,
+    """按「星算账号身份」认领已有供应商，没有才新建。返回 ``(provider, created)``。
+
+    不再按 base_url 兜底认领任意供应商（ACC10）：用户自己建的 custom 供应商恰好
+    用了同一个中转地址时会被接管——密钥被覆盖、模型被删。匹配规则：
+
+    1. ``preset_key='xingsuan' AND external_account_id=登录邮箱`` → 同一星算账号；
+    2. 没有命中时，若库里恰好只有一条「历史星算行」（identity 为空）就沿用它并回填
+       identity（迁移前建的供应商，用户不该在登录后看到两个星算供应商）；
+    3. 其它情况一律新建（多星算账号各自一行）。
+
+    调用方没传 identity（旧调用/测试）时退化到只匹配同 base_url 的**星算**供应商。
+    """
+    identity = (external_account_id or "").strip().lower()
+    provider: AiProvider | None = None
+    if identity:
+        provider = db.scalar(
+            select(AiProvider).where(
+                AiProvider.preset_key == XINGSUAN_PRESET_KEY,
+                AiProvider.external_account_id == identity,
+            )
         )
-    )
-    if provider is None:
-        provider = db.scalar(select(AiProvider).where(AiProvider.base_url == base_url))
+        if provider is None:
+            legacy = db.scalars(
+                select(AiProvider)
+                .where(
+                    AiProvider.preset_key == XINGSUAN_PRESET_KEY,
+                    AiProvider.external_account_id == "",
+                )
+                .order_by(AiProvider.id)
+            ).all()
+            if len(legacy) == 1:
+                provider = legacy[0]
+    else:
+        provider = db.scalar(
+            select(AiProvider).where(
+                AiProvider.base_url == base_url,
+                AiProvider.preset_key == XINGSUAN_PRESET_KEY,
+            )
+        )
     created = provider is None
     if created:
         provider = AiProvider(
             name=name,
             preset_key=XINGSUAN_PRESET_KEY,
+            external_account_id=identity,
             protocol="openai",
             base_url=base_url,
             credential_source="api_key",
@@ -121,10 +159,29 @@ def _upsert_provider(
             enabled=True,
         )
         db.add(provider)
-        db.flush()
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            # 并发登录同一星算账号：另一个请求先插了同 identity 的行，回读认领它。
+            db.rollback()
+            raced = db.scalar(
+                select(AiProvider).where(
+                    AiProvider.preset_key == XINGSUAN_PRESET_KEY,
+                    AiProvider.external_account_id == identity,
+                )
+            )
+            if raced is None:
+                raise ConflictError("星算供应商身份冲突，请刷新后重试") from exc
+            return raced, False
         return provider, True
 
     changed = False
+    if identity and provider.external_account_id != identity:
+        provider.external_account_id = identity
+        changed = True
+    if base_url and provider.base_url != base_url:
+        provider.base_url = base_url
+        changed = True
     if name and provider.name != name:
         provider.name = name
         changed = True
@@ -164,7 +221,14 @@ def _replace_models(db: Session, provider: AiProvider, names: list[str]) -> tupl
             wanted.append(key)
     wanted_set = set(wanted)
 
-    existing = db.scalars(select(AiModel).where(AiModel.provider_id == provider.id)).all()
+    existing = list(
+        db.scalars(select(AiModel).where(AiModel.provider_id == provider.id)).all()
+    )
+    if not wanted:
+        # 目录这次没有给出任何模型（上游目录异常/账号暂时不可见）：宁可保留现有
+        # 模型不动，也不要按空清单把整个供应商的模型删光（ACC10 连带风险）。
+        logger.warning("星算返回的模型清单为空，保留供应商 %s 现有模型", provider.id)
+        return existing, [], []
     by_key = {row.model_key: row for row in existing}
     removed = [row for row in existing if row.model_key not in wanted_set]
 
@@ -237,6 +301,7 @@ def provision_account(
     catalog: dict,
     api_key: str,
     account_label: str = "",
+    external_account_id: str = "",
     balance_yuan: float | None = None,
 ) -> ProvisionResult:
     """把一次成功登录的结果落成「供应商 + 密钥 + 模型 + 待探测」。
@@ -253,7 +318,13 @@ def provision_account(
     if account_label:
         name = f"{name}（{account_label}）"
 
-    provider, created = _upsert_provider(db, name=name, base_url=base_url, api_key=api_key)
+    provider, created = _upsert_provider(
+        db,
+        name=name,
+        base_url=base_url,
+        api_key=api_key,
+        external_account_id=external_account_id,
+    )
     if balance_yuan is not None:
         provider.balance_amount = float(balance_yuan)
         provider.balance_error = ""
@@ -278,7 +349,11 @@ def provision_account(
         key_id=str(bucket.get("key_id") or ""),
         key_created=False,
         models=list(declared),
-        probe_requested={"text": True, "image": True, "video": True},
+        # 回填真正会排队的探测项（与 probe_specs 一致），不再写死三项全测。
+        probe_requested={
+            key: any(bool(spec.get(key)) for spec in spec_by_model.values())
+            for key in ("text", "image", "video")
+        },
         removed=removed,
         kept_in_use=kept_in_use,
         to_dict_extra={"provider_created": created, "probe_specs": spec_by_model},

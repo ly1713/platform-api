@@ -15,6 +15,14 @@ from contextlib import asynccontextmanager
 import httpx
 
 from app.modules.base import CheckResult, QrPoll, QrStart, register
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    PlatformError,
+    PlatformRateLimitError,
+    check_envelope,
+    raise_for_http_status,
+)
 
 logger = logging.getLogger("platform.douyin")
 
@@ -343,42 +351,100 @@ async def _fetch_source_json(
     *,
     method: str = "GET",
     referer: str = _HOST,
-) -> dict | None:
+) -> dict:
     """取抖音接口 JSON；纯 HTTP 被 WAF 拦时回退到受管浏览器同源 fetch。
 
-    背景：我的收藏/点赞/收藏短剧这几个接口在纯 HTTP 下会被 WAF 直接挡掉，
+    背景：我的收藏/收藏短剧这几个接口在纯 HTTP 下会被 WAF 直接挡掉，
     响应体是字符串 ``blocked``（HTTP 仍是 200）。纯 Python 补 a_bogus/uifid 也无效
     ——缺的是页面安全 SDK 运行时生成的签名。改用同源 fetch 后平台 SDK 会自行补齐，
-    实测返回正常 JSON。浏览器不可用时保留原行为（返回 None），不把同步整条打挂。
+    实测返回正常 JSON。
+
+    失败一律抛 :class:`PlatformError` 子类（认证失效 / 风控 / 业务错误），
+    绝不再把「Cookie 失效」「被风控」当成「没有更多数据」返回空列表。
     """
     async with _http(cookie, referer) as client:
         resp = await (
             client.get(path, params=params) if method.upper() == "GET"
             else client.post(path, params=params)
         )
-    blocked = resp.status_code == 200 and (resp.text or "").strip() == "blocked"
-    if resp.status_code == 200 and not blocked:
+    status = int(getattr(resp, "status_code", 200) or 200)
+    text = getattr(resp, "text", "") or ""
+    blocked = status == 200 and str(text).strip() == "blocked"
+    if status == 200 and not blocked:
         try:
-            return resp.json()
-        except ValueError:
-            return None  # Cookie 失效时常回空体/HTML，交给上层当"无数据"
+            payload = resp.json()
+        except ValueError as exc:
+            # Cookie 失效时常回空体 / HTML 登录页：不能当作「没有数据」
+            raise PlatformAuthError(
+                "抖音返回了非 JSON 响应，Cookie 可能已失效", platform="douyin"
+            ) from exc
+        return check_envelope("douyin", payload, context="抖音接口返回错误")
     if not blocked:
-        return None  # 非 200 且不是 blocked：维持既有语义（无数据）
-    # 被 WAF 拦 → 浏览器兜底
+        raise_for_http_status(
+            status, platform="douyin", context="抖音接口请求失败", risk_statuses=(403, 412)
+        )
+    # 被 WAF 拦 → 浏览器兜底；兜底也失败就是真实的风控，交给冷却逻辑
     from app.modules import douyin_browser_fetch
 
     try:
-        return await douyin_browser_fetch.fetch_json(
+        payload = await douyin_browser_fetch.fetch_json(
             path, params, cookie, method=method, referer=referer
         )
-    except Exception as exc:  # noqa: BLE001 兜底是增强项：失败只记日志，不打断整批同步
-        logging.getLogger("platform.douyin").warning(
-            "抖音浏览器兜底抓取失败 %s: %s", path, exc
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("抖音浏览器兜底抓取失败 %s: %s", path, exc)
+        raise PlatformRateLimitError(
+            f"抖音接口被风控拦截（{path}），浏览器兜底也失败：{str(exc)[:120]}",
+            platform="douyin",
+        ) from exc
+    return check_envelope("douyin", payload, context="抖音接口返回错误")
+
+
+async def fetch_self_identity(cookie: str) -> dict:
+    """取当前 Cookie 对应的抖音身份（``{sec_uid, uid, nickname}``）。
+
+    手动粘 Cookie 的账号此前 ``external_id`` 永远为空，于是同一份 Cookie 每保存
+    一次就新建一个重复账号。这里走平台自己的 self profile 接口解析身份；
+    失败返回空字段（调用方据此判断是否允许新建账号），不抛异常打断探活。
+    """
+    out = {"sec_uid": "", "uid": "", "nickname": ""}
+    try:
+        async with _http(cookie, _HOST) as client:
+            resp = await client.get(
+                "/aweme/v1/web/user/profile/self",
+                params={"device_platform": "webapp", "aid": "6383"},
+            )
+        if int(getattr(resp, "status_code", 200) or 200) != 200:
+            return out
+        data = resp.json()
+        if not isinstance(data, dict) or data.get("status_code") not in (0, None):
+            return out
+        user = data.get("user") or {}
+        if isinstance(user, dict):
+            out["sec_uid"] = str(user.get("sec_uid") or "")
+            out["uid"] = str(user.get("uid") or "")
+            out["nickname"] = str(user.get("nickname") or "")
+    except Exception:  # noqa: BLE001 身份解析失败不打断探活
+        pass
+    return out
+
+
+def _parse_response(resp, context: str) -> dict:
+    """统一校验抖音响应的 HTTP 状态、JSON 与信封状态码，非 0 一律抛异常。"""
+    status = int(getattr(resp, "status_code", 200) or 200)
+    if status != 200:
+        raise_for_http_status(
+            status, platform="douyin", context=context, risk_statuses=(403, 412)
         )
-        return None
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise PlatformAuthError(
+            "抖音返回了非 JSON 响应，Cookie 可能已失效", platform="douyin"
+        ) from exc
+    return check_envelope("douyin", payload, context=context)
 
 
-async def list_collection(cookie: str, cursor: str = "0", count: str = "10") -> dict | None:
+async def list_collection(cookie: str, cursor: str = "0", count: str = "10") -> dict:
     """收藏列表（dysync SyncCollectVideos）——纯 HTTP 被 WAF 拦时浏览器兜底。"""
     params = dict(COLLECT_PARAMS, cursor=cursor, count=count)
     return await _fetch_source_json(
@@ -386,7 +452,7 @@ async def list_collection(cookie: str, cursor: str = "0", count: str = "10") -> 
     )
 
 
-async def following_list(cookie: str, sec_user_id: str, offset: str = "0", count: str = "20") -> dict | None:
+async def following_list(cookie: str, sec_user_id: str, offset: str = "0", count: str = "20") -> dict:
     """关注列表。
 
     完全照抄抖小云 SyncMyFollows：
@@ -406,12 +472,7 @@ async def following_list(cookie: str, sec_user_id: str, offset: str = "0", count
     referer = "https://www.douyin.com/user/self?showTab=like"
     async with _http(cookie, referer) as client:
         resp = await client.get("/aweme/v1/web/user/following/list", params=params)
-        if resp.status_code != 200:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+    return _parse_response(resp, "抖音关注列表拉取失败")
 
 
 _COLLECT_REFERER = (
@@ -420,71 +481,46 @@ _COLLECT_REFERER = (
 )
 
 
-async def collect_folder_list(cookie: str, cursor: str = "0") -> dict | None:
+async def collect_folder_list(cookie: str, cursor: str = "0") -> dict:
     """自定义收藏夹列表（dysync SyncCollectFolderList -> /aweme/v1/web/collects/list）。"""
     params = dict(COLLECT_FOLDER_LIST_PARAMS, cursor=cursor, count="10")
     async with _http(cookie, _COLLECT_REFERER) as client:
         resp = await client.get("/aweme/v1/web/collects/list", params=params)
-        if resp.status_code != 200:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+    return _parse_response(resp, "抖音收藏夹列表拉取失败")
 
 
 async def collect_folder_videos(
     cookie: str, collects_id: str, cursor: str = "0", count: str = "15"
-) -> dict | None:
+) -> dict:
     """收藏夹内作品（dysync SyncCollectVideosByCollectId -> /aweme/v1/web/collects/video/list）。"""
     params = dict(COLLECT_FOLDER_VIDEO_PARAMS, collects_id=collects_id, cursor=cursor, count=count)
     async with _http(cookie, _COLLECT_REFERER) as client:
         resp = await client.get("/aweme/v1/web/collects/video/list", params=params)
-        if resp.status_code != 200:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+    return _parse_response(resp, "抖音收藏夹内容拉取失败")
 
 
-async def mix_list(cookie: str, cursor: str = "0") -> dict | None:
+async def mix_list(cookie: str, cursor: str = "0") -> dict:
     """收藏的合集列表（dysync SyncMixList -> /aweme/v1/web/mix/listcollection）。"""
     params = dict(MIX_LIST_PARAMS, cursor=cursor, count="10")
     async with _http(cookie, _HOST) as client:
         resp = await client.get("/aweme/v1/web/mix/listcollection", params=params)
-        if resp.status_code != 200:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+    return _parse_response(resp, "抖音合集列表拉取失败")
 
 
-async def mix_videos(cookie: str, mix_id: str, cursor: str = "0", count: str = "15") -> dict | None:
+async def mix_videos(cookie: str, mix_id: str, cursor: str = "0", count: str = "15") -> dict:
     """合集内作品（dysync SyncMixViedosByMixId -> /aweme/v1/web/mix/aweme）。"""
     params = dict(MIX_VIDEO_PARAMS, mix_id=mix_id, cursor=cursor, count=count)
     async with _http(cookie, _HOST) as client:
         resp = await client.get("/aweme/v1/web/mix/aweme", params=params)
-        if resp.status_code != 200:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+    return _parse_response(resp, "抖音合集内容拉取失败")
 
 
-async def series_list(cookie: str, cursor: str = "0") -> dict | None:
+async def series_list(cookie: str, cursor: str = "0") -> dict:
     """收藏的短剧列表（dysync SyncSeriesList -> /aweme/v1/web/series/collections）。"""
     params = dict(SERIES_LIST_PARAMS, cursor=cursor, count="15")
     async with _http(cookie, _HOST) as client:
         resp = await client.get("/aweme/v1/web/series/collections", params=params)
-        if resp.status_code != 200:
-            return None
-        try:
-            return resp.json()
-        except ValueError:
-            return None
+    return _parse_response(resp, "抖音短剧列表拉取失败")
 
 
 async def series_videos(
@@ -618,17 +654,30 @@ class DouyinAdapter:
 
     async def check(self, credential: dict) -> CheckResult:
         cookie = credential.get("cookie", "")
-        sec_user_id = credential.get("sec_user_id", "")
+        sec_user_id = (credential.get("sec_user_id") or "").strip()
+        my_user_id = (credential.get("my_user_id") or "").strip()
         try:
             if sec_user_id:
                 data = await following_list(cookie, sec_user_id)
             else:
                 data = await list_collection(cookie)
+        except PlatformError as exc:
+            return CheckResult(ok=False, message=str(exc))
         except httpx.HTTPError as exc:
             return CheckResult(ok=False, message=f"请求失败: {exc}")
-        if data is not None and data.get("status_code") == 0:
-            return CheckResult(ok=True, message="在线")
-        return CheckResult(ok=False, message="Cookie 已失效或被风控")
+        if not data:
+            return CheckResult(ok=False, message="Cookie 已失效或被风控")
+        external_id = sec_user_id or my_user_id
+        display_name = ""
+        if not external_id:
+            # 手动粘 Cookie 没填 sec_user_id 时，用平台 self profile 解析真实身份，
+            # 避免同一份 Cookie 每保存一次就新建一个重复账号。
+            ident = await fetch_self_identity(cookie)
+            external_id = ident.get("sec_uid") or ident.get("uid") or ""
+            display_name = ident.get("nickname") or ""
+        return CheckResult(
+            ok=True, message="在线", external_id=external_id, display_name=display_name
+        )
 
     async def qr_start(self) -> QrStart:
         from app.modules.browser_qr import browser_qr_start
@@ -674,8 +723,9 @@ class DouyinAdapter:
         try:
             while len(out) < limit:
                 data = await mix_list(cookie, cursor=cursor)
-                if not data or data.get("status_code") != 0:
+                if not data:
                     break
+                check_envelope("douyin", data, context="抖音订阅源列表拉取失败")
                 infos = data.get("mix_infos") or []
                 if not infos:
                     break
@@ -701,8 +751,9 @@ class DouyinAdapter:
         try:
             while len(out) < limit:
                 data = await collect_folder_list(cookie, cursor=cursor)
-                if not data or data.get("status_code") != 0:
+                if not data:
                     break
+                check_envelope("douyin", data, context="抖音订阅源列表拉取失败")
                 folders = data.get("collects_list") or []
                 if not folders:
                     break
@@ -728,8 +779,9 @@ class DouyinAdapter:
         try:
             while len(out) < limit:
                 data = await series_list(cookie, cursor=cursor)
-                if not data or data.get("status_code") != 0:
+                if not data:
                     break
+                check_envelope("douyin", data, context="抖音订阅源列表拉取失败")
                 infos = data.get("series_infos") or []
                 if not infos:
                     break
@@ -763,8 +815,9 @@ class DouyinAdapter:
             while (limit is None or len(out) < limit) and pages < 300:
                 pages += 1
                 data = await following_list(cookie, sec_user_id, offset=str(offset), count=str(count))
-                if not data or data.get("status_code") != 0:
+                if not data:
                     break
+                check_envelope("douyin", data, context="抖音订阅源列表拉取失败")
                 followings = data.get("followings") or []
                 if not followings:
                     break
@@ -821,12 +874,11 @@ class DouyinAdapter:
             while (limit is None or len(out) < limit) and pages < 300:
                 pages += 1
                 data = await following_list(cookie, sec_user_id, offset=str(offset), count=str(count))
-                if data is None:
+                if not data:
                     break
-                if data.get("status_code") not in (0, None):
-                    sc = data.get("status_code")
-                    # 抖音用 status_code 表示失败；带"风控/登录"语义的走异常
-                    raise RuntimeError(f"抖音关注列表拉取失败（status_code={sc}），可能登录失效或被风控")
+                # 非 0 状态码由平台契约抛 PlatformError（认证/风控/业务错误），
+                # 绝不当作「没有更多关注」静默返回空列表。
+                check_envelope("douyin", data, context="抖音关注列表拉取失败")
                 followings = data.get("followings") or []
                 if not followings:
                     break
@@ -917,8 +969,9 @@ class DouyinAdapter:
         while len(items) < limit:
             kw = {cursor_param: cursor, "count": "20", **kwargs}
             data = await fn(cookie, **kw)
-            if not data or data.get("status_code") != 0:
+            if not data:
                 break
+            check_envelope("douyin", data, context="抖音内容拉取失败")
             for aw in data.get("aweme_list") or []:
                 items.append(_aweme_to_item(aw, fallback_author_id=kwargs.get("sec_user_id", "")))
                 if len(items) >= limit:
@@ -962,11 +1015,20 @@ class DouyinAdapter:
                 # 不算签名：抖小云(vulture 稳定在跑)同样不签名，路径正确即可 200。
                 # 保留 a_bogus 相关代码只在被 Argus 拦时才需要，见下方兜底分支。
                 resp = await client.get(f"{base}?{qs}")
-                if resp.status_code in (403, 412) or "ArgusSecurityPlugin" in resp.text:
+                status = int(getattr(resp, "status_code", 200) or 200)
+                text = getattr(resp, "text", "") or ""
+                if status in (403, 412) or "ArgusSecurityPlugin" in text:
                     # 被 Argus 拦时改由页面自身完成签名：在受管浏览器里同源请求。
                     from app.modules.douyin_browser_fetch import fetch_json
 
-                    payload = await fetch_json(base, params, cookie, referer=referer)
+                    try:
+                        payload = await fetch_json(base, params, cookie, referer=referer)
+                    except Exception as exc:  # noqa: BLE001
+                        raise PlatformRateLimitError(
+                            f"抖音博主视频被风控拦截，浏览器兜底失败：{str(exc)[:120]}",
+                            platform="douyin",
+                        ) from exc
+                    check_envelope("douyin", payload, context="抖音博主视频拉取失败")
                     for aw in payload.get("aweme_list") or []:
                         items.append(_aweme_to_item(aw, fallback_author_id=sec_user_id))
                         if len(items) >= limit:
@@ -976,12 +1038,21 @@ class DouyinAdapter:
                     max_cursor = str(payload.get("max_cursor") or payload.get("cursor") or "0")
                     await _pace()
                     continue
+                if status != 200:
+                    raise_for_http_status(
+                        status,
+                        platform="douyin",
+                        context="抖音博主视频拉取失败",
+                        risk_statuses=(403, 412),
+                    )
                 try:
                     data = resp.json()
-                except ValueError:
-                    raise RuntimeError("抖音博主视频拉取失败：Cookie 可能失效或被风控")
-                if data.get("status_code") not in (0, None):
-                    raise RuntimeError(f"抖音博主视频拉取失败: status_code={data.get('status_code')}")
+                except ValueError as exc:
+                    raise PlatformAuthError(
+                        "抖音博主视频拉取失败：Cookie 可能已失效（返回非 JSON）",
+                        platform="douyin",
+                    ) from exc
+                check_envelope("douyin", data, context="抖音博主视频拉取失败")
                 aweme_list = data.get("aweme_list") or []
                 if not aweme_list:
                     break

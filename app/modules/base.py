@@ -45,6 +45,9 @@ class QrPoll:
     # 而会话 TTL 是 300s。前端倒计时必须按前者展示，否则用户看到"还剩 4 分多钟"，
     # 屏幕上那张码其实早已作废。换码时随新图一起回传，前端据此重置倒计时。
     qr_image_expires_in: int | None = None
+    # 需要人工操作（滑块/二次验证）时，请求 API 层把会话截止时间至少往后推这么多秒。
+    # 与浏览器侧的 _CAPTCHA_EXTRA_SECONDS 同源，保证两边对「会话还能活多久」一致。
+    extend_seconds: int | None = None
 
 
 class PlatformAdapter(Protocol):

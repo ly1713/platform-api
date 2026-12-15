@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app import schemas
 from app.config import settings
 from app.core.crypto import decrypt_credential, encrypt_credential, mask
+from app.core.db_ops import ConflictError
 from app.db import get_db
 from app.models import (
     AccountCredential,
@@ -21,6 +22,13 @@ from app.modules import REGISTRY, get_adapter
 from app.modules.base import PlatformAdapter
 from app.modules.browser_qr import BrowserQrUnavailable
 from app.services import qr_sessions
+from app.services.account_identity import (
+    AccountRepository,
+    IdentityConflict,
+    active_conflict_message,
+    deleted_conflict_message,
+    resolve_external_id,
+)
 from app.core.authz import Action, require
 
 router = APIRouter(prefix="/api", tags=["accounts"])
@@ -56,6 +64,30 @@ def _account_out(account: PlatformAccount, root: StorageRoot | None = None) -> s
         except Exception:
             out.credential_preview = {"error": "凭证解密失败（密钥文件是否变更？）"}
     return out
+
+
+def _identity_conflict(
+    db: Session, platform: str, external_id: str, exc: IntegrityError
+) -> ConflictError:
+    """把唯一约束冲突翻译成带原因的 409：优先指出占用的活跃账号或停用账号。"""
+    repo = AccountRepository(db)
+    deleted = repo.deleted_conflict(platform, external_id)
+    if deleted is not None:
+        return IdentityConflict(
+            deleted_conflict_message(deleted), account_id=deleted.id, deleted=True
+        )
+    live = repo.find_by_identity(platform, external_id)
+    if live is not None:
+        return IdentityConflict(active_conflict_message(live), account_id=live.id)
+    return ConflictError("账号身份冲突，请刷新后重试")
+
+
+def _commit_account(db: Session, platform: str, external_id: str) -> None:
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise _identity_conflict(db, platform, external_id, exc) from exc
 
 
 async def _verify_after_login(db: Session, account: PlatformAccount) -> bool:
@@ -104,19 +136,14 @@ async def _verify_after_login(db: Session, account: PlatformAccount) -> bool:
             f"{reason}。请重新扫码登录，或在「更新凭证」里手动粘贴 Cookie 后重试"
         )
     # 身份冲突保护：探活可能带回 external_id，若已被别的账号占用则不覆盖（与 _run_check 同口径）。
-    if account.external_id and account.external_id != before:
-        conflict = db.scalar(
-            select(PlatformAccount).where(
-                PlatformAccount.platform == account.platform,
-                PlatformAccount.external_id == account.external_id,
-                PlatformAccount.id != account.id,
-                PlatformAccount.is_system.is_(False),
-            )
-        )
-        if conflict is not None:
-            account.external_id = before
+    if (account.external_id or "").strip() and account.external_id != before:
+        attempted = account.external_id
+        account.external_id = before
+        try:
+            AccountRepository(db).bind_identity(account, attempted)
+        except IdentityConflict as exc:
             account.status = "error"
-            account.status_message = f"账号身份已被 #{conflict.id} 占用，未自动覆盖，请人工确认"
+            account.status_message = str(exc)
             ok = False
     db.commit()
     _audit(db, account.id, "verify", account.status_message)
@@ -142,26 +169,19 @@ async def _run_check(
 
     plain_before = decrypt_credential(account.credential.ciphertext) if account.credential else {}
     await check_account(account)
-    if account.external_id and account.external_id != before:
-        conflict = db.scalar(
-            select(PlatformAccount).where(
-                PlatformAccount.platform == account.platform,
-                PlatformAccount.external_id == account.external_id,
-                PlatformAccount.id != account.id,
-                PlatformAccount.is_system.is_(False),
-            )
-        )
-        if conflict is not None:
-            account.external_id = before
+    if (account.external_id or "").strip() and account.external_id != before:
+        attempted = account.external_id
+        account.external_id = before
+        try:
+            AccountRepository(db).bind_identity(account, attempted)
+        except IdentityConflict as exc:
             if account.credential is not None and plain_before:
                 account.credential.ciphertext = encrypt_credential(plain_before)
-            account.status, account.status_message = "error", (
-                f"体检身份已被账号 #{conflict.id} 占用，未自动覆盖"
-            )
+            account.status, account.status_message = "error", str(exc)
             account.last_checked_at = datetime.utcnow()
             _audit(db, account.id, "check", account.status_message, actor)
             db.commit()
-            raise HTTPException(status_code=409, detail=account.status_message)
+            raise HTTPException(status_code=409, detail=account.status_message) from exc
     _audit(db, account.id, "check", account.status_message, actor)
     db.commit()
     return schemas.CheckResponse(ok=account.status == "active", status=account.status, message=account.status_message)
@@ -222,7 +242,8 @@ async def qr_login_create(body: schemas.QrLoginCreate):
         session_id=session_id,
         platform=body.platform,
         qr_image_base64=start.qr_image_b64,
-        expires_in=settings.qr_session_ttl,
+        # 用会话自己的绝对截止时间算剩余秒数（与 captcha 延长共用同一口径）。
+        expires_in=qr_sessions.remaining_seconds(session_id) or settings.qr_session_ttl,
         qr_image_expires_in=start.qr_image_expires_in,
     )
 
@@ -255,106 +276,147 @@ async def qr_login_poll(session_id: str, db: Session = Depends(get_db)):
         # 只有「会话真的不存在」或「超过会话 TTL」才会返回 expired —— 那两种情况适配层
         # 自己已经收口。API 层再删一次，会把"正在换码"误判成"整次扫码失败"，
         # 表现为用户刚扫码就弹"二维码已过期"，而手机端其实已确认。
+        # 命中滑块/二次验证：把会话截止时间同步延长（与浏览器侧共用同一口径），
+        # 否则用户正拖滑块时 API 层会按 300s 把会话判过期。
+        extend = getattr(poll, "extend_seconds", None)
+        if extend:
+            qr_sessions.extend_deadline(session_id, int(extend))
+        if poll.status == "scanned":
+            qr_sessions.set_phase(session_id, "scanned")
+        elif poll.status in ("confirmed", "captcha"):
+            qr_sessions.set_phase(session_id, "confirming")
+        elif poll.status == "pending":
+            qr_sessions.set_phase(session_id, "pending")
         if poll.status == "error":
             # error 是真正的失败（如风控拦截）：结束会话，但**记住原因**。
-            qr_sessions.finish(session_id, poll.status, poll.message)
+            qr_sessions.finish_qr(session_id, "error", None, poll.message)
         return schemas.QrLoginStatus(
             status=poll.status,
             message=poll.message,
             qr_image_base64=poll.qr_image_b64,
             # 用 getattr：适配器可能返回旧结构的 QrPoll（无此字段），别因此 500。
             qr_image_expires_in=getattr(poll, "qr_image_expires_in", None),
+            expires_in=qr_sessions.remaining_seconds(session_id),
         )
 
-    # 登录成功 → 决定"更新哪个账号 / 要不要新建"：
-    # 先占位，防止两个并发轮询同时走到这里各建一个账号；真正结果在落库后再记。
-    if not qr_sessions.claim(session_id, "success", poll.message):
-        # 已有并发的一轮在处理（或刚结束）：回放终态，绝不重复落库。
-        status, message, account_id = qr_sessions.terminal_status(session_id) or (
-            "success",
-            poll.message,
-            None,
+    # 登录成功 → 进入 verifying 阶段并抢处理权：
+    # - 并发轮询只能有一个抢到；其余拿 busy → 返回 pending 让前端稍后再拉，
+    #   绝不提前返回 success 但 account_id 为 None（ACC4）；
+    # - 真正的终态要等账号事务提交 + 探活完成后由 finish_qr 写入。
+    outcome = qr_sessions.begin_verify(session_id)
+    if outcome == "busy":
+        return schemas.QrLoginStatus(
+            status="pending",
+            message="正在完成登录校验，请稍候…",
+            expires_in=qr_sessions.remaining_seconds(session_id),
         )
-        return schemas.QrLoginStatus(status=status, message=message, account_id=account_id)
+    if outcome != "claimed":
+        replay = qr_sessions.terminal_status(session_id)
+        if replay is not None:
+            status, message, account_id = replay
+            return schemas.QrLoginStatus(status=status, message=message, account_id=account_id)
+        return schemas.QrLoginStatus(status="expired", message="会话不存在或已过期，请重新发起")
+
     #   0. 「重新扫码」带了 account_id：直接覆盖那一个，不猜身份
     #      （扫码失败过的账号往往没有 external_id，靠身份匹配必然 409，用户无法原地重试）
     #   1. 有身份标识：按 (platform, external_id) 精确匹配并更新；匹配不到则新建
     #   2. 无身份标识：仅当该平台没有任何真实账号时允许创建首个无身份账号；
     #      已有任何真实账号则 409，绝不靠“只有一个”覆盖或猜身份
-    account = None
-    if sess.account_id is not None:
-        account = db.get(PlatformAccount, sess.account_id)
-        if account is None or account.status == "deleted":
-            account = None  # 目标账号没了/已停用：退回按身份处理
-        elif account.platform != sess.platform:
-            # 平台对不上就不敢覆盖，退回常规路径（防止前端传错 id）
-            logger.warning(
-                "qr_relogin_account_mismatch account=%s want=%s got=%s",
-                sess.account_id, sess.platform, account.platform,
+    repo = AccountRepository(db)
+    try:
+        account = None
+        if sess.account_id is not None:
+            candidate = repo.get(sess.account_id)
+            if candidate is not None and candidate.platform != sess.platform:
+                # 平台对不上就不敢覆盖，退回常规路径（防止前端传错 id）
+                logger.warning(
+                    "qr_relogin_account_mismatch account=%s want=%s got=%s",
+                    sess.account_id, sess.platform, candidate.platform,
+                )
+                candidate = None
+            account = candidate
+        if account is None and poll.external_id:
+            account = repo.find_by_identity(sess.platform, poll.external_id)
+            if account is None:
+                deleted = repo.deleted_conflict(sess.platform, poll.external_id)
+                if deleted is not None:
+                    detail = deleted_conflict_message(deleted)
+                    qr_sessions.finish_qr(session_id, "error", None, detail)
+                    raise HTTPException(status_code=409, detail=detail)
+        # 注意：只有当**这次没有指定目标账号**、且平台没给身份、而库里确实已有该平台
+        # 账号时才 409。若用户点了「重新扫码」并带了 account_id，即使这次没拿到身份，
+        # 目标账号也已经确定，不该再拦（否则扫码失败过的账号永远无法原地重试）。
+        if account is None and not poll.external_id:
+            if repo.has_live(sess.platform):
+                detail = (
+                    f"{adapter.label} 已有账号，且本次登录未返回可唯一识别的身份，"
+                    "无法安全判断归属。请手动录入或在账号中心处理。"
+                )
+                # 会话到此为止（浏览器上下文适配层已关）；记下原因，免得后续轮询
+                # 又回一句与事实无关的"会话不存在或已过期"。
+                qr_sessions.finish_qr(session_id, "error", None, detail)
+                raise HTTPException(status_code=409, detail=detail)
+        if account is None:
+            account = PlatformAccount(
+                platform=sess.platform,
+                display_name=sess.display_name or poll.display_name,
+                # 先建空身份行再统一走 bind_identity：冲突检测/恢复提示只有一处实现。
+                external_id="",
+                credential_kind=adapter.credential_kind,
             )
-            account = None
-    if account is None and poll.external_id:
-        account = db.scalar(
-            select(PlatformAccount).where(
-                PlatformAccount.platform == sess.platform,
-                PlatformAccount.external_id == poll.external_id,
-                PlatformAccount.is_system.is_(False),
-            )
-        )
-    # 注意：只有当**这次没有指定目标账号**、且平台没给身份、而库里确实已有该平台
-    # 账号时才 409。若用户点了「重新扫码」并带了 account_id，即使这次没拿到身份，
-    # 目标账号也已经确定，不该再拦（否则扫码失败过的账号永远无法原地重试）。
-    if account is None and not poll.external_id:
-        existing = db.scalars(
-            select(PlatformAccount)
-            .where(
-                PlatformAccount.platform == sess.platform,
-                PlatformAccount.is_system.is_(False),
-            )
-            .order_by(PlatformAccount.id)
-        ).all()
-        if existing:
-            detail = (
-                f"{adapter.label} 已有账号，且本次登录未返回可唯一识别的身份，"
-                "无法安全判断归属。请手动录入或在账号中心处理。"
-            )
-            # 会话到此为止（浏览器上下文适配层已关）；记下原因，免得后续轮询
-            # 又回一句与事实无关的"会话不存在或已过期"。
-            qr_sessions.finish(session_id, "error", detail)
-            raise HTTPException(status_code=409, detail=detail)
-    if account is None:
-        account = PlatformAccount(
-            platform=sess.platform,
-            display_name=sess.display_name or poll.display_name,
-            external_id=poll.external_id,
-            credential_kind=adapter.credential_kind,
-        )
-        db.add(account)
-        db.flush()
-        _audit(db, account.id, "create", "扫码登录创建")
-    else:
-        # 补上后拿到的身份/昵称，让账号卡片显示得更完整
-        if poll.external_id:
-            account.external_id = poll.external_id
-        if poll.display_name and not sess.display_name:
-            account.display_name = poll.display_name
-        _audit(db, account.id, "update", "扫码登录更新凭证")
-    _save_credential(db, account, poll.credential or {})
-    # ⚠️ 关键：扫码成功只代表"平台把登录态写进了浏览器"，**不等于账号能用**。
-    # Cookie 可能不完整（抖音登录态分散在 sessionid/sid_tt/LOGIN_STATUS/localStorage，
-    # 缺一项就调不通）、web 接口还要签名、也可能立刻被风控。
-    # 旧实现直接写 status="active" + last_checked_at=now()，等于**凭空编了一个"在线"**，
-    # 比手动粘 Cookie 那条路（会真去探活）还松——于是"导入成功"的账号可能在同步时才炸。
-    # 这里改成：先落凭证，再**真去平台探一次活**，用真实结果决定状态。
-    db.flush()
-    account.status, account.status_message = "unchecked", "登录成功，正在验证账号可用性…"
-    account.last_checked_at = None
-    db.commit()
-    verified = await _verify_after_login(db, account)
+            db.add(account)
+            db.flush()
+            repo.bind_identity(account, poll.external_id)
+            _audit(db, account.id, "create", "扫码登录创建")
+        else:
+            # 补上后拿到的身份/昵称，让账号卡片显示得更完整
+            repo.bind_identity(account, poll.external_id)
+            if poll.display_name and not sess.display_name:
+                account.display_name = poll.display_name
+            _audit(db, account.id, "update", "扫码登录更新凭证")
+        _save_credential(db, account, poll.credential or {})
+        # ⚠️ 关键：扫码成功只代表"平台把登录态写进了浏览器"，**不等于账号能用**。
+        # Cookie 可能不完整（抖音登录态分散在 sessionid/sid_tt/LOGIN_STATUS/localStorage，
+        # 缺一项就调不通）、web 接口还要签名、也可能立刻被风控。
+        # 旧实现直接写 status="active" + last_checked_at=now()，等于**凭空编了一个"在线"**，
+        # 比手动粘 Cookie 那条路（会真去探活）还松——于是"导入成功"的账号可能在同步时才炸。
+        # 这里改成：先落凭证，再**真去平台探一次活**，用真实结果决定状态。
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            db.rollback()
+            raise _identity_conflict(db, sess.platform, poll.external_id, exc) from exc
+        account.status, account.status_message = "unchecked", "登录成功，正在验证账号可用性…"
+        account.last_checked_at = None
+        _commit_account(db, sess.platform, poll.external_id)
+    except IdentityConflict as exc:
+        qr_sessions.finish_qr(session_id, "error", None, str(exc))
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 任何落库异常都必须收口会话，不能卡在 verifying
+        logger.exception("qr_login_persist_failed session=%s", session_id[:12])
+        db.rollback()
+        qr_sessions.finish_qr(session_id, "error", None, f"登录落库失败：{str(exc)[:200]}")
+        raise HTTPException(status_code=500, detail="登录落库失败，请重试") from exc
+
+    try:
+        verified = await _verify_after_login(db, account)
+    except Exception as exc:  # noqa: BLE001 验活炸了也要给出如实终态
+        logger.exception("qr_login_verify_failed session=%s", session_id[:12])
+        message = f"登录成功但验证失败：{str(exc)[:200]}"
+        try:
+            account.status, account.status_message = "error", message
+            account.last_checked_at = datetime.utcnow()
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+        qr_sessions.finish_qr(session_id, "error", account.id, message)
+        return schemas.QrLoginStatus(status="error", message=message, account_id=account.id)
     if not verified:
         # 验证没通过：凭证保留（可能只是临时风控，用户可原地重试），
         # 但状态必须如实标异常，绝不冒充"在线"。
-        qr_sessions.finish(session_id, "error", account.status_message)
+        qr_sessions.finish_qr(session_id, "error", account.id, account.status_message)
         return schemas.QrLoginStatus(
             status="error",
             message=account.status_message,
@@ -362,7 +424,7 @@ async def qr_login_poll(session_id: str, db: Session = Depends(get_db)):
         )
     # 成功也是终态：浏览器关闭后若前端还有一轮在途轮询回来，要回放"成功"，
     # 而不是让它撞上"会话不存在"、把界面从成功打回失败。
-    qr_sessions.finish_success(session_id, account.id, account.status_message)
+    qr_sessions.finish_qr(session_id, "success", account.id, account.status_message)
     return schemas.QrLoginStatus(
         status="success",
         message=account.status_message,
@@ -372,15 +434,8 @@ async def qr_login_poll(session_id: str, db: Session = Depends(get_db)):
 
 # ---------- 账号 CRUD ----------
 @router.get("/accounts", response_model=list[schemas.AccountOut], dependencies=[Depends(require(Action.ACCOUNT_READ))])
-def list_accounts(db: Session = Depends(get_db)):
-    accounts = db.scalars(
-        select(PlatformAccount)
-        .where(
-            PlatformAccount.is_system.is_(False),
-            PlatformAccount.status != "deleted",
-        )
-        .order_by(PlatformAccount.id)
-    ).all()
+def list_accounts(include_deleted: bool = False, db: Session = Depends(get_db)):
+    accounts = AccountRepository(db).list(include_deleted=include_deleted)
     roots = {r.id: r for r in db.scalars(select(StorageRoot)).all()}
     return [_account_out(a, roots.get(a.storage_root_id)) for a in accounts]
 
@@ -392,43 +447,34 @@ async def create_account(body: schemas.AccountCreate, db: Session = Depends(get_
         plain = adapter.parse_manual_input(body.credential)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    external_id = str(
-        body.credential.get("sec_user_id")
-        or body.credential.get("dedeuserid")
-        or body.credential.get("user_id")
-        or ""
-    )
-    account = None
-    if external_id:
-        account = db.scalar(
-            select(PlatformAccount).where(
-                PlatformAccount.platform == body.platform,
-                PlatformAccount.external_id == external_id,
-                PlatformAccount.is_system.is_(False),
-            )
+    # 身份解析统一入口：抖音手动 Cookie 没填 sec_user_id 时会走 self profile 解析并回填，
+    # 保证同一份 Cookie 重复保存按身份去重，而不是每次新建一条空身份账号。
+    external_id = await resolve_external_id(body.platform, plain)
+    repo = AccountRepository(db)
+    account = repo.find_by_identity(body.platform, external_id) if external_id else None
+    if account is None and not external_id and repo.has_live(body.platform):
+        detail = (
+            f"{adapter.label} 已有账号，且本次录入未返回可唯一识别的身份，"
+            "无法安全判断归属。请填写平台身份字段（如 sec_user_id / DedeUserID / 用户 ID）"
+            "或改用扫码登录。"
         )
+        raise HTTPException(status_code=409, detail=detail)
     if account is None:
+        # 先确认身份没被占用（含已停用账号，给出恢复提示）
+        repo.ensure_identity_free(body.platform, external_id)
         account = PlatformAccount(
             platform=body.platform,
             display_name=body.display_name,
-            external_id=external_id,
+            external_id="",
             credential_kind=adapter.credential_kind,
         )
         db.add(account)
+        db.flush()
         try:
-            db.flush()
-        except IntegrityError:
-            # 并发下另一个请求已抢先创建同一身份：回退为更新该账号。
+            repo.bind_identity(account, external_id)
+        except IdentityConflict:
             db.rollback()
-            account = db.scalar(
-                select(PlatformAccount).where(
-                    PlatformAccount.platform == body.platform,
-                    PlatformAccount.external_id == external_id,
-                    PlatformAccount.is_system.is_(False),
-                )
-            )
-            if account is None:
-                raise HTTPException(status_code=409, detail="账号身份冲突，请重试")
+            raise
         audit_action = "create"
         audit_detail = "手动录入"
     else:
@@ -438,7 +484,7 @@ async def create_account(body: schemas.AccountCreate, db: Session = Depends(get_
         audit_detail = "手动录入去重更新"
     _save_credential(db, account, plain)
     _audit(db, account.id, audit_action, audit_detail)
-    db.commit()
+    _commit_account(db, body.platform, external_id)
     if not body.skip_check:
         await _run_check(db, account)
     db.refresh(account)
@@ -446,8 +492,8 @@ async def create_account(body: schemas.AccountCreate, db: Session = Depends(get_
 
 
 @router.get("/accounts/{account_id}", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_READ))])
-def get_account(account_id: int, db: Session = Depends(get_db)):
-    account = db.get(PlatformAccount, account_id)
+def get_account(account_id: int, include_deleted: bool = False, db: Session = Depends(get_db)):
+    account = AccountRepository(db).get(account_id, include_deleted=include_deleted)
     if account is None:
         raise HTTPException(status_code=404, detail="账号不存在")
     return _account_out(account)
@@ -455,19 +501,23 @@ def get_account(account_id: int, db: Session = Depends(get_db)):
 
 @router.put("/accounts/{account_id}/credential", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def update_credential(account_id: int, body: schemas.CredentialUpdate, db: Session = Depends(get_db)):
-    account = db.get(PlatformAccount, account_id)
+    repo = AccountRepository(db)
+    account = repo.get(account_id)
     if account is None:
-        raise HTTPException(status_code=404, detail="账号不存在")
+        raise HTTPException(status_code=404, detail="账号不存在或已停用")
     adapter = _adapter_or_400(account.platform)
     try:
         plain = adapter.parse_manual_input(body.credential)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+    external_id = await resolve_external_id(account.platform, plain)
+    if external_id:
+        repo.bind_identity(account, external_id)
     _save_credential(db, account, plain)
     account.status, account.status_message = "unchecked", "凭证已更新，正在验证…"
     account.last_checked_at = None
     _audit(db, account.id, "update", "手动更新凭证")
-    db.commit()
+    _commit_account(db, account.platform, external_id or account.external_id or "")
     if not body.skip_check:
         # 用户主动更新凭证 = 主动要验证，沉默期也放行（manual=True）。
         await _run_check(db, account, manual=True)
@@ -501,9 +551,9 @@ def update_account_storage(
 
     两个账户可以指向同一个根（共用目录），也可以各指一个（独立目录），两种都合法。
     """
-    account = db.get(PlatformAccount, account_id)
+    account = AccountRepository(db).get(account_id)
     if account is None:
-        raise HTTPException(status_code=404, detail="账号不存在")
+        raise HTTPException(status_code=404, detail="账号不存在或已停用")
     root = None
     if body.storage_root_id is not None:
         root = db.get(StorageRoot, body.storage_root_id)
@@ -521,12 +571,37 @@ def update_account_storage(
     return _account_out(account, root)
 
 
+@router.post("/accounts/{account_id}/restore", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
+def restore_account(account_id: int, db: Session = Depends(get_db)):
+    """恢复已停用（软删除）的账号：清掉 deleted 状态，凭证保持停用前的版本。
+
+    身份冲突检查仍然生效：若停用期间该身份已被别的活跃账号占用，拒绝恢复并给出
+    占用者，避免两个账号共享同一个 external_id。
+    """
+    repo = AccountRepository(db)
+    account = repo.get(account_id, include_deleted=True)
+    if account is None:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    if account.status != "deleted":
+        return _account_out(account)
+    repo.ensure_identity_free(account.platform, account.external_id, exclude_id=account.id)
+    account.status = "unchecked"
+    account.status_message = "账号已恢复，凭证仍为停用前的版本，请体检确认登录态"
+    account.last_checked_at = None
+    _audit(db, account.id, "update", "恢复停用账号")
+    db.commit()
+    db.refresh(account)
+    return _account_out(account)
+
+
 @router.post("/accounts/{account_id}/check", response_model=schemas.CheckResponse, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def check_account(account_id: int, db: Session = Depends(get_db)):
     """手动体检：**沉默期也放行**（用户主动要验证账号，不是我们替他发请求）。"""
-    account = db.get(PlatformAccount, account_id)
+    # 已停用账号要拿到具体 409 文案（"不能体检；请恢复账号"），而不是含糊的 404；
+    # 是否存在由 repo 统一判断（系统账号不可见）。
+    account = AccountRepository(db).get(account_id, include_deleted=True)
     if account is None:
-        raise HTTPException(status_code=404, detail="账号不存在")
+        raise HTTPException(status_code=404, detail="账号不存在或已停用")
     return await _run_check(db, account, manual=True)
 
 
@@ -537,6 +612,11 @@ def delete_account(account_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="账号不存在")
     if account.is_system:
         raise HTTPException(status_code=400, detail="系统账号不能删除")
+    if account.status == "deleted":
+        content_count = db.scalar(
+            select(func.count(ContentItem.id)).where(ContentItem.account_id == account.id)
+        ) or 0
+        return {"ok": True, "soft_deleted": True, "kept_contents": content_count}
     content_count = db.scalar(
         select(func.count(ContentItem.id)).where(ContentItem.account_id == account.id)
     ) or 0

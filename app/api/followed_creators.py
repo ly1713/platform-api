@@ -20,6 +20,7 @@
 - POST   /api/followed-creators/{id}/restore  从归档复原
 """
 
+import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -33,6 +34,7 @@ from app.core.crypto import decrypt_credential
 from app.db import get_db
 from app.models import ContentSource, CreatorProfile, PlatformAccount, Subscription
 from app.modules import get_adapter
+from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
 from app.services.foundation import follower_count_of, upsert_creator
 from app.application.commands.sync import SyncCommandError, enqueue_sync
 from app.core.authz import Action, require
@@ -42,6 +44,20 @@ router = APIRouter(
 )
 
 # 支持「关注列表」的平台（其余平台关注列表暂未抽离）
+# 同一账号的关注刷新按账号互斥：拉取（single_flight）之外的「读 existing → 插入 →
+# 提交」也必须串行，否则两个并发刷新各自读到空集、都插同一批 author_id，整批撞
+# 唯一约束回滚（ACC9）。多进程部署下仍由 commit_or_conflict 兜底成 409。
+_refresh_locks: dict[int, asyncio.Lock] = {}
+
+
+def _account_refresh_lock(account_id: int) -> asyncio.Lock:
+    lock = _refresh_locks.get(account_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _refresh_locks[account_id] = lock
+    return lock
+
+
 _PLATFORMS = {"bilibili", "douyin"}
 
 # 逐条补粉丝/获赞的上限（避免关注几百人时刷新过慢；超出留 0，UI 显示 —）
@@ -268,6 +284,24 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
 
         try:
             items = await fetch_cache.single_flight(cache_key, _fetch)
+        except PlatformAuthError as exc:
+            # 登录态失效：明确标账号 expired，等用户重新登录。
+            account.status = "expired"
+            account.status_message = str(exc)[:512]
+            account.last_checked_at = datetime.utcnow()
+            db.commit()
+            raise HTTPException(
+                status_code=502,
+                detail=f"账号登录态已失效，请重新登录：{exc}",
+            )
+        except PlatformRateLimitError as exc:
+            fetch_cache.set_cooldown(db, cooldown_key)
+            db.commit()
+            remain = fetch_cache.cooldown_remaining(db, cooldown_key)
+            raise HTTPException(
+                status_code=502,
+                detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
+            )
         except Exception as exc:  # noqa: BLE001
             if fetch_cache.looks_like_risk(str(exc)):
                 fetch_cache.set_cooldown(db, cooldown_key)
@@ -285,79 +319,85 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
         fetch_cache.set_cache(db, cache_key, {"items": items}, ttl_seconds=fetch_cache.TTL_FOLLOWINGS)
         db.commit()
 
-    # 已入库的 creator 订阅：按 remote_id 索引，用于判断"新增还是更新"。
-    # 必须包含**软删**的行：唯一约束 (account_id, source_type, remote_id) 不看 deleted_at，
-    # 若把它排除在外，重复关注同一个博主时既建不了新行、又不会复活旧行，会永久消失。
-    existing = {
-        s.remote_id: s
-        for s in db.scalars(
-            select(Subscription).where(
-                Subscription.account_id == account.id, Subscription.source_type == "creator"
-            )
-        ).all()
-    }
+    async with _account_refresh_lock(account.id):
+        # 已入库的 creator 订阅：按 remote_id 索引，用于判断"新增还是更新"。
+        # 必须包含**软删**的行：唯一约束 (account_id, source_type, remote_id) 不看 deleted_at，
+        # 若把它排除在外，重复关注同一个博主时既建不了新行、又不会复活旧行，会永久消失。
+        existing = {
+            s.remote_id: s
+            for s in db.scalars(
+                select(Subscription).where(
+                    Subscription.account_id == account.id, Subscription.source_type == "creator"
+                )
+            ).all()
+        }
 
-    count = 0
-    archived_seen = 0
-    for item in items:
-        author_id = str(item.get("author_id") or "").strip()
-        if not author_id:
-            continue
-        count += 1
-        sub = existing.get(author_id)
-        if sub is not None and sub.deleted_at is not None:
-            # 平台仍在关注、但用户归档过：计入「保持归档」的提示人数，
-            # 让前端能解释「拉了多少人 / 其中多少在归档里」。
-            archived_seen += 1
-        if sub is None:
-            # 新关注：默认**开启关注关系跟踪**（对齐抖小云：关注列表默认同步），
-            # 但「同步该博主名下视频」（sync_videos）默认关闭，需要用户手动打开。
-            sub = Subscription(
-                account_id=account.id,
-                platform=account.platform,
-                source_type="creator",
-                remote_id=author_id,
-                title=str(item.get("author_name") or author_id),
-                enabled=True,
+        count = 0
+        archived_seen = 0
+        for item in items:
+            author_id = str(item.get("author_id") or "").strip()
+            if not author_id:
+                continue
+            count += 1
+            sub = existing.get(author_id)
+            if sub is not None and sub.deleted_at is not None:
+                # 平台仍在关注、但用户归档过：计入「保持归档」的提示人数，
+                # 让前端能解释「拉了多少人 / 其中多少在归档里」。
+                archived_seen += 1
+            if sub is None:
+                # 新关注：默认**开启关注关系跟踪**（对齐抖小云：关注列表默认同步），
+                # 但「同步该博主名下视频」（sync_videos）默认关闭，需要用户手动打开。
+                sub = Subscription(
+                    account_id=account.id,
+                    platform=account.platform,
+                    source_type="creator",
+                    remote_id=author_id,
+                    title=str(item.get("author_name") or author_id),
+                    enabled=True,
+                )
+                db.add(sub)
+                # 同一页里同一个 author_id 重复出现时，后面的迭代必须命中这一行，
+                # 否则会重复 INSERT 撞唯一约束（或同一页生成两条）。
+                existing[author_id] = sub
+            else:
+                # **归档是用户意图，刷新不许推翻。**
+                #
+                # 这里原来会无脑复活软删行（``sub.deleted_at = None``），理由是"平台
+                # 侧还在关注，所以不是取关"。但「归档」按钮在界面上明确写着
+                # 「归档后它不再出现在关注列表」——用户点归档就是要求它别回来。
+                # 两者的区别不是数据，而是**意图**：这条行只会在用户点归档时被软删，
+                # 平台上真取关我们从来不去动它（见函数末尾"不回收已取关的人"）。
+                # 所以「有软删时间戳」= 用户归档过，与平台是否还关注无关。
+                #
+                # 这个缺陷被"只拉前 200 个"长期掩盖：关注 500+、归档 34 个时，大部分
+                # 归档的人根本不在前 200 条里，永远遇不到。一旦取数改成拉全（本次
+                # 修复），下一次刷新就会把 33 个归档博主一次性全部拽回列表。
+                # 保持归档状态，只更新资料（昵称/头像可能变了），不动 deleted_at。
+                if not sub.title:
+                    sub.title = str(item.get("author_name") or author_id)
+            # 顺带补一次标题（昵称可能改过）
+            if item.get("author_name"):
+                sub.title = str(item["author_name"])
+            # 博主资料写 creator_profile（与关系状态分表，各存一份）
+            upsert_creator(
+                db,
+                account.platform,
+                author_id,
+                author_name=str(item.get("author_name") or ""),
+                avatar=str(item.get("avatar") or ""),
+                bio=str(item.get("signature") or ""),
+                follower_count=int(item.get("follower_count") or 0),
+                verified=bool(item.get("verified", False)),
+                homepage_url=str(item.get("home_url") or ""),
+                raw=item.get("raw") or {},
             )
-            db.add(sub)
-        else:
-            # **归档是用户意图，刷新不许推翻。**
-            #
-            # 这里原来会无脑复活软删行（``sub.deleted_at = None``），理由是"平台
-            # 侧还在关注，所以不是取关"。但「归档」按钮在界面上明确写着
-            # 「归档后它不再出现在关注列表」——用户点归档就是要求它别回来。
-            # 两者的区别不是数据，而是**意图**：这条行只会在用户点归档时被软删，
-            # 平台上真取关我们从来不去动它（见函数末尾"不回收已取关的人"）。
-            # 所以「有软删时间戳」= 用户归档过，与平台是否还关注无关。
-            #
-            # 这个缺陷被"只拉前 200 个"长期掩盖：关注 500+、归档 34 个时，大部分
-            # 归档的人根本不在前 200 条里，永远遇不到。一旦取数改成拉全（本次
-            # 修复），下一次刷新就会把 33 个归档博主一次性全部拽回列表。
-            # 保持归档状态，只更新资料（昵称/头像可能变了），不动 deleted_at。
-            if not sub.title:
-                sub.title = str(item.get("author_name") or author_id)
-        # 顺带补一次标题（昵称可能改过）
-        if item.get("author_name"):
-            sub.title = str(item["author_name"])
-        # 博主资料写 creator_profile（与关系状态分表，各存一份）
-        upsert_creator(
-            db,
-            account.platform,
-            author_id,
-            author_name=str(item.get("author_name") or ""),
-            avatar=str(item.get("avatar") or ""),
-            bio=str(item.get("signature") or ""),
-            follower_count=int(item.get("follower_count") or 0),
-            verified=bool(item.get("verified", False)),
-            homepage_url=str(item.get("home_url") or ""),
-            raw=item.get("raw") or {},
-        )
 
-    # 不再回收已取关的人：刷新只负责"新增 + 更新"，**绝不动用户设置的同步开关**。
-    # 原因：平台关注列表可能因为分页/风控只返回一部分，若据此判定"取关了"并关闭同步，
-    # 会把用户明明开着的同步误关掉。要停止跟踪某个人，请显式「移除」。
-    db.commit()
+        # 不再回收已取关的人：刷新只负责"新增 + 更新"，**绝不动用户设置的同步开关**。
+        # 原因：平台关注列表可能因为分页/风控只返回一部分，若据此判定"取关了"并关闭同步，
+        # 会把用户明明开着的同步误关掉。要停止跟踪某个人，请显式「移除」。
+        from app.core.db_ops import commit_or_conflict
+
+        commit_or_conflict(db)
     return {"count": count, "cached": from_cache, "cooling": cooling, "archived": archived_seen}
 
 

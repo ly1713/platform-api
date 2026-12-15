@@ -233,8 +233,9 @@ async def test_favorite_falls_back_to_browser_when_blocked(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_browser_fallback_failure_does_not_crash(monkeypatch):
-    """兜底失败（如浏览器不可用）只返回空，不把整批同步打挂。"""
+    """兜底也失败时抛平台风控异常（而不是伪装成「空收藏」的成功同步）。"""
     from app.modules import douyin, douyin_browser_fetch
+    from app.modules.platform_http import PlatformRateLimitError
 
     _patch(monkeypatch, {"listcollection": "blocked"})
 
@@ -242,5 +243,5 @@ async def test_browser_fallback_failure_does_not_crash(monkeypatch):
         raise RuntimeError("浏览器兜底抓取需要 Playwright")
 
     monkeypatch.setattr(douyin_browser_fetch, "fetch_json", boom)
-    items = await douyin.DouyinAdapter().fetch_source({"cookie": "c=1"}, "favorite", "", 10)
-    assert items == []
+    with pytest.raises(PlatformRateLimitError):
+        await douyin.DouyinAdapter().fetch_source({"cookie": "c=1"}, "favorite", "", 10)

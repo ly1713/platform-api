@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -838,7 +838,14 @@ async def _xingsuan_login_flow(body: schemas.XingsuanLoginIn) -> tuple[schemas.X
     bucket["_api_key"] = api_key
     bucket["_key_created"] = bool(material.get("created"))
     bucket["_balance_yuan"] = balance
-    return schemas.XingsuanLoginOut(status="ok", message=""), {"catalog": catalog, "bucket": bucket}
+    # 星算账号身份 = 登录邮箱归一化（登录响应里的 user.email 优先，缺失时用请求邮箱）。
+    # 供应商按它认领/新建，不再按 base_url 认领（ACC10）。
+    identity = (outcome.user_email or email or "").strip().lower()
+    return schemas.XingsuanLoginOut(status="ok", message=""), {
+        "catalog": catalog,
+        "bucket": bucket,
+        "external_account_id": identity,
+    }
 
 
 @router.post("/xingsuan/login", response_model=schemas.XingsuanLoginOut)
@@ -864,6 +871,7 @@ async def xingsuan_login(
         catalog=catalog,
         api_key=str(bucket.get("_api_key") or ""),
         account_label=account_label,
+        external_account_id=str(context.get("external_account_id") or ""),
         balance_yuan=bucket.get("_balance_yuan"),
     )
     db.commit()
@@ -997,39 +1005,55 @@ def reconcile_probes(
     stale, is cancelled before reconciliation.  A live (freshly heartbeating)
     worker is left alone.  The list payload is returned for an immediate refresh.
     """
+    from app.core import queue
+    from app.domain.jobs import JobFinalOutcome
     from app.services.run_reconciler import reconcile_runs
 
     started = time.time()
     minutes = (body or ProbeReconcileBody()).older_than_minutes
     cutoff = datetime.utcnow() - timedelta(minutes=minutes)
-    job_ids = [
-        row.id
-        for row in db.scalars(
-            select(JobQueue).where(
-                JobQueue.job_type == "probe_model",
-                JobQueue.status.in_(("queued", "running")),
+    # 只碰「过期」的探测任务：queued 看创建时间（从未被领取），running 看最近活动
+    # （心跳/领取时间）。新建的 queued 可能只是 worker 还没轮到，不能一刀切误杀。
+    # 终态统一走 queue.finalize_job：模型 probe_status、告警、事件一并收口，
+    # 不再裸 UPDATE 任务行把模型留在 testing（MOD5）。
+    stale_jobs = db.scalars(
+        select(JobQueue).where(
+            JobQueue.job_type == "probe_model",
+            JobQueue.status.in_(("queued", "running")),
+            func.coalesce(
+                JobQueue.heartbeat_at, JobQueue.locked_at, JobQueue.created_at
             )
-        ).all()
-        if not (
-            (row.heartbeat_at or row.locked_at or row.updated_at or row.created_at) >= cutoff
+            < cutoff,
         )
-    ]
-    if job_ids:
-        db.execute(
-            update(JobQueue)
-            .where(JobQueue.id.in_(job_ids))
-            .values(
-                status="error",
-                error="模型检测超时，已由前端终止；可重新检测",
-                updated_at=datetime.utcnow(),
-                heartbeat_at=None,
-            )
+    ).all()
+    recovered_by_job = 0
+    for job in stale_jobs:
+        raw_model_id = (job.payload or {}).get("model_id")
+        model = None
+        try:
+            model = db.get(AiModel, int(raw_model_id))
+        except (TypeError, ValueError):
+            model = None
+        was_testing = model is not None and model.probe_status == "testing"
+        queue.finalize_job(
+            db,
+            job,
+            JobFinalOutcome.FAILED,
+            error="模型检测超时，已由前端终止；可重新检测",
+            retry=False,
+            commit=False,
         )
+        if was_testing and model is not None and model.probe_status == "failed":
+            recovered_by_job += 1
+    if stale_jobs:
         db.commit()
     counts = reconcile_runs(db, older_than_minutes=minutes)
     rows = db.scalars(select(AiModel).order_by(AiModel.id)).all()
     _api_log(db, actor, "model_access.reconcile_probes", "ok", started)
-    return {"recovered": counts.get("probe", 0), "models": [_model_payload(db, row) for row in rows]}
+    return {
+        "recovered": recovered_by_job + counts.get("probe", 0),
+        "models": [_model_payload(db, row) for row in rows],
+    }
 
 
 @router.post("/models/import", response_model=schemas.ModelImportOut)
