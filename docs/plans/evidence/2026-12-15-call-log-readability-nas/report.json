@@ -1,0 +1,342 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "版本接口可用且 app_version = v1.0.38",
+      "ok": true,
+      "detail": [
+        200,
+        "v1.0.38",
+        "7c0e3627721dd9cfb508140d29c9b5c2089bdd99"
+      ]
+    },
+    {
+      "name": "数据库迁移已同步（db_in_sync=true）",
+      "ok": true,
+      "detail": [
+        "0040",
+        "0040",
+        true
+      ]
+    },
+    {
+      "name": "调用日志渲染出行",
+      "ok": true,
+      "detail": 100
+    },
+    {
+      "name": "折叠态每行 ≤ 90px",
+      "ok": true,
+      "detail": 62
+    },
+    {
+      "name": "结果列全是中文结果（成功/失败/被拒绝），不是 ok/error/denied",
+      "ok": true,
+      "detail": [
+        "成功"
+      ]
+    },
+    {
+      "name": "「谁在调」不是裸数字 Key 编号",
+      "ok": true,
+      "detail": [
+        "mac-local-admin-full"
+      ]
+    },
+    {
+      "name": "主行参数没有 None 或 key=value 原始串",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "耗时是人话（毫秒 / 秒 / 不到 1 毫秒）",
+      "ok": true,
+      "detail": [
+        "1 毫秒",
+        "10 毫秒",
+        "12 毫秒",
+        "14 毫秒",
+        "15 毫秒",
+        "17 毫秒",
+        "2 毫秒",
+        "2.1 秒",
+        "20 毫秒",
+        "21 毫秒",
+        "3 毫秒",
+        "3.7 秒",
+        "34 毫秒",
+        "4 毫秒",
+        "4.6 秒",
+        "42 毫秒",
+        "43 毫秒",
+        "5 毫秒",
+        "54 毫秒",
+        "6 毫秒",
+        "69 毫秒",
+        "7 毫秒",
+        "77 毫秒",
+        "8 毫秒",
+        "9 毫秒",
+        "97 毫秒"
+      ]
+    },
+    {
+      "name": "点行能展开详情",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "展开行 ≤ 280px 且不超过视口三分之一",
+      "ok": true,
+      "detail": 79
+    },
+    {
+      "name": "展开区没有横向溢出",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "展开区列出工具标识 / 原始参数 / 调用方 / 记录编号",
+      "ok": true,
+      "detail": [
+        "原始参数",
+        "工具标识",
+        "耗时",
+        "记录编号",
+        "调用方"
+      ]
+    },
+    {
+      "name": "再点收起，详情行消失",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "按 Key 筛选：只剩这把 Key 的记录",
+      "ok": true,
+      "detail": [
+        100,
+        100,
+        [
+          "mac-local-admin-full"
+        ]
+      ]
+    },
+    {
+      "name": "点下拉框的清除按钮也能恢复",
+      "ok": true,
+      "detail": [
+        100,
+        100
+      ]
+    },
+    {
+      "name": "390px 下整页没有横向溢出",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "tableScrolls": true,
+        "leadVisible": true
+      }
+    },
+    {
+      "name": "390px 下表格在自己的容器里横向滚动",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "tableScrolls": true,
+        "leadVisible": true
+      }
+    },
+    {
+      "name": "390px 下展开详情不横向溢出",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "detailOverflowX": 0,
+        "height": 101
+      }
+    }
+  ],
+  "skipped": [
+    {
+      "name": "带名字的 Key / 种子记录断言",
+      "why": "只读模式未造数据"
+    },
+    {
+      "name": "失败记录有解释",
+      "why": "当前日志里没有失败记录"
+    },
+    {
+      "name": "被拒绝记录有解释",
+      "why": "当前日志里没有被拒绝记录"
+    },
+    {
+      "name": "按结果筛选：只剩所选结果",
+      "why": "当前日志只有一个结果或没有记录，无法筛出子集"
+    },
+    {
+      "name": "筛选为空时给出空态说明和「清除筛选」",
+      "why": "未应用结果筛选"
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "version": {
+      "app_version": "v1.0.38",
+      "git_commit": "7c0e3627721dd9cfb508140d29c9b5c2089bdd99",
+      "build_time": "2026-12-15T16:36:03Z",
+      "version_source": "release_image",
+      "db_revision": "0040",
+      "db_head": "0040",
+      "db_in_sync": true
+    },
+    "collapsed": [
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看素材评论",
+        "params": "素材 #10080",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看素材评论",
+        "params": "素材 #10081",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看转录文字",
+        "params": "素材 #10080",
+        "status": "成功",
+        "duration": "1 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看转录文字",
+        "params": "素材 #10081",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看素材评论",
+        "params": "素材 #10082",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看素材评论",
+        "params": "素材 #10084",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看转录文字",
+        "params": "素材 #10082",
+        "status": "成功",
+        "duration": "1 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看转录文字",
+        "params": "素材 #10084",
+        "status": "成功",
+        "duration": "4 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看素材评论",
+        "params": "素材 #10086",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看素材评论",
+        "params": "素材 #10083",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看转录文字",
+        "params": "素材 #10086",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "mac-local-admin-full",
+        "action": "查看转录文字",
+        "params": "素材 #10083",
+        "status": "成功",
+        "duration": "4 毫秒",
+        "height": 62
+      }
+    ],
+    "expanded": {
+      "text": "分页读取素材的热门评论 工具标识 get_asset_comments 原始参数 asset=10080 调用方 mac-local-admin-full（前缀 sk-bNP7dgW…，编号 #8） 耗时 2 毫秒 记录编号 #531",
+      "facts": [
+        {
+          "k": "工具标识",
+          "v": "get_asset_comments"
+        },
+        {
+          "k": "原始参数",
+          "v": "asset=10080"
+        },
+        {
+          "k": "调用方",
+          "v": "mac-local-admin-full（前缀 sk-bNP7dgW…，编号 #8）"
+        },
+        {
+          "k": "耗时",
+          "v": "2 毫秒"
+        },
+        {
+          "k": "记录编号",
+          "v": "#531"
+        }
+      ],
+      "summary": "分页读取素材的热门评论",
+      "note": "",
+      "height": 79,
+      "docOverflowX": 0,
+      "detailOverflowX": 0
+    },
+    "filter_key": {
+      "key": "mac-local-admin-full",
+      "rows": 100,
+      "who": [
+        "mac-local-admin-full"
+      ]
+    },
+    "narrow": {
+      "docOverflowX": 0,
+      "tableScrolls": true,
+      "leadVisible": true
+    },
+    "narrow_detail": {
+      "docOverflowX": 0,
+      "detailOverflowX": 0,
+      "height": 101
+    }
+  }
+}
