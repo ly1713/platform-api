@@ -16,11 +16,12 @@
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+
+from app.ops.health import health_is_target
 
 logger = logging.getLogger("platform.updater.engine")
 
@@ -71,44 +72,12 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def health_is_target(probe, version: str, expected_commit: str = "") -> bool:
-    """Decide whether a health probe proves *the target* version is serving.
-
-    Accepts a structured dict from the real updater (preferred) and a plain
-    bool for older injected probes/tests.  A 200 from the old container must
-    never pass: the version and DB revision are part of the contract.
-    """
-    if isinstance(probe, bool):
-        return probe
-    if not isinstance(probe, dict):
-        return False
-    if not probe.get("reachable", True):
-        return False
-    version_ok = (
-        str(probe.get("app_version") or "") == str(version)
-        and probe.get("db_in_sync") is True
-    )
-    if not version_ok:
-        return False
-    if not expected_commit:
-        return True
-    actual = str(probe.get("git_commit") or "").strip()
-    expected = str(expected_commit).strip()
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", actual):
-        return False
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", expected):
-        return False
-    # Short SHAs are accepted in either direction, but the actual commit must
-    # be present.  A missing commit never proves a same-named release.
-    return bool(actual) and (actual.startswith(expected[:12]) or expected.startswith(actual[:12]))
-
-
 class UpgradeEngine:
     """依赖注入式升级编排器（进程内单例，供边车使用）。"""
 
     def __init__(
         self, *, backup, pull, recreate, health, rollback, pin=None,
-        restore=None, stop=None, prepare_rollback=None,
+        restore=None, stop=None, prepare_rollback=None, validate_backup=None,
         health_retries=30, health_interval=3.0,
     ):
         self._backup = backup
@@ -131,6 +100,9 @@ class UpgradeEngine:
         # （只 create，不 start）。避免“先停新服务，随后才发现旧镜像拉不到”
         # 把可恢复的失败变成整站不可用。
         self._prepare_rollback = prepare_rollback or (lambda version: {"ok": True})
+        # validate_backup(path)：在停止任何服务之前校验备份归档结构；校验失败
+        # 说明 DB 未被本流程动过，此时仍需把旧镜像服务拉回来（不恢复数据库）。
+        self._validate_backup = validate_backup or (lambda path: {"ok": True})
         self._health_retries = health_retries
         self._health_interval = health_interval
         self._lock = threading.Lock()
@@ -304,6 +276,30 @@ class UpgradeEngine:
                 job.error = f"{message}；无备份可恢复，已阻止自动回滚，请人工处理"
                 self._step(job, "rollback", "error", job.error)
                 return
+            # Validate the archive *before* stopping anything.  A missing,
+            # corrupt or unsafe backup used to be discovered only after
+            # platform-api/platform-worker had been stopped, leaving the whole
+            # site down.  On validation failure the DB has not been touched,
+            # so bring the old services back without attempting a restore.
+            validated = self._validate_backup(job.backup_path)
+            if not validated.get("ok"):
+                detail = validated.get("error") or validated
+                rb = self._rollback(target)
+                if rb.get("ok"):
+                    job.status = "failed"
+                    job.error = (
+                        f"{message}；升级前备份校验失败（数据库未恢复）：{detail}；"
+                        "已回滚旧版本服务"
+                    )
+                    self._step(job, "rollback", "ok", "")
+                else:
+                    job.status = "failed"
+                    job.error = (
+                        f"{message}；升级前备份校验失败（数据库未恢复）：{detail}；"
+                        f"回滚也失败：{rb.get('error') or rb}，请人工处理"
+                    )
+                    self._step(job, "rollback", "error", job.error)
+                return
             prepared = self._prepare_rollback(target)
             if not prepared.get("ok"):
                 job.status = "failed"
@@ -330,9 +326,30 @@ class UpgradeEngine:
             job.db_restored = bool(rest.get("db_restored"))
             job.data_restored = bool(rest.get("data_restored"))
             if not job.db_restored:
-                job.status = "failed"
-                job.error = f"{message}；升级前备份恢复失败：{rest.get('error') or rest}，请人工处理"
-                self._step(job, "rollback", "error", job.error)
+                # The restore failed after services were stopped.  Never leave
+                # the site down: bring the old API back for diagnostics, but
+                # keep the worker stopped because the DB/data may be half-way.
+                self._step(
+                    job,
+                    "db_restore",
+                    "error",
+                    f"备份恢复失败：{rest.get('error') or rest}",
+                )
+                rb = self._rollback(target, api_only=True)
+                if rb.get("ok"):
+                    job.status = "failed"
+                    job.error = (
+                        f"{message}；升级前备份恢复失败：{rest.get('error') or rest}；"
+                        "已恢复旧 API（worker 保持停止），请人工处理"
+                    )
+                    self._step(job, "rollback", "ok", "")
+                else:
+                    job.status = "failed"
+                    job.error = (
+                        f"{message}；升级前备份恢复失败：{rest.get('error') or rest}；"
+                        f"回滚也失败：{rb.get('error') or rb}，请人工处理"
+                    )
+                    self._step(job, "rollback", "error", job.error)
                 return
             self._step(job, "db_restore", "ok", job.backup_path)
             if job.data_restored:

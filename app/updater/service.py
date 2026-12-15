@@ -15,14 +15,21 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
+from pathlib import Path
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, field_validator
 
 from app.config import settings
+from app.ops import archive as ops_archive
+from app.ops import compose as ops_compose
+from app.ops import health as ops_health
+from app.ops import restore as ops_restore
 from app.updater.engine import UpgradeBusy, UpgradeEngine
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -47,6 +54,34 @@ def _compose(*args: str, env: dict | None = None, timeout: int = 600) -> subproc
     )
 
 
+def _ops_runner(args, **kwargs):
+    """Route app.ops compose calls through this module's ``_compose`` hook.
+
+    Keeping the single ``_compose`` seam means production always uses
+    ``_COMPOSE_FILE`` while tests can monkeypatch ``_compose`` without knowing
+    about app.ops.  Non-compose docker commands (manifest inspect, image
+    inspect) go straight to :mod:`subprocess`, where the existing test hooks
+    also apply.
+    """
+    argv = [str(part) for part in args]
+    if argv[:2] == ["docker", "compose"]:
+        rest: list[str] = []
+        index = 2
+        while index < len(argv):
+            if argv[index] == "-f" and index + 1 < len(argv):
+                index += 2
+                continue
+            rest.append(argv[index])
+            index += 1
+        timeout = kwargs.get("timeout")
+        try:
+            timeout = int(timeout) if timeout is not None else 600
+        except (TypeError, ValueError):
+            timeout = 600
+        return _compose(*rest, env=kwargs.get("env"), timeout=timeout)
+    return subprocess.run(args, **kwargs)
+
+
 def _compose_images(version: str, services: list[str] | None = None) -> list[str]:
     """解析给定服务在目标版本下会用的镜像引用。
 
@@ -55,15 +90,11 @@ def _compose_images(version: str, services: list[str] | None = None) -> list[str
     边车读到过期快照，见 OPS-19），提前发现比事后对着 `denied` 猜要好。
     """
     targets = services or list(_UPGRADABLE_SERVICES)
-    r = _compose("config", "--format", "json", env=dict(os.environ, PLATFORM_VERSION=version))
-    if r.returncode != 0:
-        return []
-    import json
-
-    try:
-        config = json.loads(r.stdout or "{}")
-    except ValueError:
-        return []
+    config = ops_compose.compose_config(
+        compose_file=_COMPOSE_FILE,
+        env=dict(os.environ, PLATFORM_VERSION=version),
+        runner=_ops_runner,
+    )
     out: list[str] = []
     for name in targets:
         image = str(((config.get("services") or {}).get(name) or {}).get("image") or "").strip()
@@ -155,10 +186,12 @@ def _pull_failure_is_fatal(r: subprocess.CompletedProcess, version: str) -> bool
 
 def _present_services() -> list[str]:
     """返回 compose 里实际定义的可升级服务（容忍某个服务缺失，避免整体失败）。"""
-    r = _compose("config", "--services")
+    r = ops_compose.compose(
+        "config", "--services", compose_file=_COMPOSE_FILE, runner=_ops_runner
+    )
     if r.returncode != 0:
         return list(_UPGRADABLE_SERVICES)
-    defined = set(r.stdout.split())
+    defined = set((r.stdout or "").split())
     return [s for s in _UPGRADABLE_SERVICES if s in defined]
 
 
@@ -168,11 +201,13 @@ def _do_backup(version: str) -> dict:
     """强制备份：pg_dump + data 卷 + manifest，产出带时间戳的 tar.gz。
 
     与 scripts/backup.sh 同契约：备份失败即返回 ok=False，引擎据此中止升级。
+    Archive creation, member validation and the ``.sha256`` sidecar go through
+    :mod:`app.ops.archive` so the updater, scripts and restore share one
+    implementation.
     """
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     os.makedirs(_BACKUP_DIR, exist_ok=True)
-    work = os.path.join(_BACKUP_DIR, f".work-{ts}")
-    os.makedirs(work, exist_ok=True)
+    work = tempfile.mkdtemp(prefix=f".work-{ts}-", dir=_BACKUP_DIR)
     try:
         # 1) 数据库
         dump_path = os.path.join(work, "db.dump")
@@ -180,7 +215,8 @@ def _do_backup(version: str) -> dict:
         with open(dump_path, "wb") as fh:
             dump = subprocess.run(
                 [
-                    "docker", "compose", "-f", _COMPOSE_FILE, "exec", "-T", _POSTGRES_SERVICE,
+                    *ops_compose.compose_args(_COMPOSE_FILE),
+                    "exec", "-T", _POSTGRES_SERVICE,
                     "pg_dump", "-U", os.environ.get("POSTGRES_USER", "platform"),
                     "-d", os.environ.get("POSTGRES_DB", "platform"), "-Fc",
                 ],
@@ -190,33 +226,35 @@ def _do_backup(version: str) -> dict:
             err = (dump.stderr or b"")[-300:].decode("utf-8", "replace")
             return {"ok": False, "error": f"pg_dump 失败：{err}"}
 
-        # 2) data 目录（含 secret.key）。data 卷以只读方式挂进本容器，直接 tar 即可，
-        #    不依赖宿主卷名推导（worktree/改名都不会出错）。
+        # 2) data 目录（含 secret.key）。data 卷以只读方式挂进本容器，直接打包即可，
+        #    不依赖宿主卷名推导（worktree/改名都不会出错）。跳过 SQLite/WAL/pid 文件。
         data_tar = os.path.join(work, "data.tar.gz")
         if not os.path.isdir(_DATA_DIR):
             return {"ok": False, "error": f"data 目录不存在（{_DATA_DIR}），拒绝无备份升级"}
-        vol = subprocess.run(
-            ["tar", "czf", data_tar, "-C", _DATA_DIR, "."],
-            capture_output=True, text=True, timeout=300, check=False,
-        )
-        if vol.returncode != 0 or not os.path.exists(data_tar) or os.path.getsize(data_tar) == 0:
+        try:
+            ops_archive.make_data_tar(_DATA_DIR, data_tar)
+        except (OSError, ops_archive.ArchiveError) as exc:
+            return {"ok": False, "error": f"data 目录备份失败（secret.key 兜底），已中止：{exc}"}
+        if not os.path.exists(data_tar) or os.path.getsize(data_tar) == 0:
             return {"ok": False, "error": "data 目录备份失败（secret.key 兜底），已中止"}
 
-        # 3) manifest + 打包
-        import json
-
-        with open(os.path.join(work, "manifest.json"), "w", encoding="utf-8") as fh:
-            json.dump({"version": version, "created_at": ts, "includes": ["db.dump", "data.tar.gz"]}, fh)
-
+        # 3) manifest + 打包（带成员校验与 .sha256 校验文件）
+        manifest = {
+            "version": version,
+            "created_at": ts,
+            "database": "postgresql",
+            "db_file": "db.dump",
+        }
         pkg = os.path.join(_BACKUP_DIR, f"backup-{version}-{ts}.tar.gz")
-        tar = subprocess.run(
-            ["tar", "czf", pkg, "-C", work, "."], capture_output=True, text=True, timeout=300, check=False
-        )
-        if tar.returncode != 0 or not os.path.exists(pkg):
-            return {"ok": False, "error": f"打包备份失败：{tar.stderr[-200:]}"}
+        try:
+            ops_archive.create_package(work, pkg, manifest, ["db.dump", "data.tar.gz"])
+        except (OSError, ops_archive.ArchiveError) as exc:
+            return {"ok": False, "error": f"打包备份失败：{exc}"}
+        if not os.path.exists(pkg):
+            return {"ok": False, "error": "打包备份失败：未生成备份文件"}
         return {"ok": True, "path": pkg}
     finally:
-        subprocess.run(["rm", "-rf", work], check=False)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _do_pull(version: str) -> dict:
@@ -233,7 +271,9 @@ def _do_pull(version: str) -> dict:
     services = _present_services()
     if not services:
         return {"ok": False, "error": "未在 compose 中找到可升级服务"}
-    r = _compose("pull", *services, env=env)
+    r = ops_compose.compose(
+        "pull", *services, compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner
+    )
     if _pull_failure_is_fatal(r, version):
         detail = (r.stderr or r.stdout or "")[-300:].strip() or f"退出码 {r.returncode}"
         # 拉取失败时才追加「是不是读到了过期 compose」的诊断。
@@ -256,8 +296,10 @@ def _do_recreate(version: str) -> dict:
     missing = [ref for ref in _compose_images(version) if not _image_exists_locally(ref)]
     if missing:
         return {"ok": False, "error": f"目标镜像不在本机：{', '.join(missing)}，已保持现有容器不动"}
-    r = _compose("up", "-d", "--no-deps", *services, env=env)
-    return {"ok": r.returncode == 0, "error": r.stderr[-300:]}
+    r = ops_compose.compose(
+        "up", "-d", "--no-deps", *services, compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner
+    )
+    return {"ok": r.returncode == 0, "error": (r.stderr or "")[-300:]}
 
 
 def _do_stop(*services: str) -> dict:
@@ -265,8 +307,10 @@ def _do_stop(*services: str) -> dict:
     targets = [s for s in services if s in _UPGRADABLE_SERVICES]
     if not targets:
         return {"ok": True}
-    r = _compose("stop", *targets)
-    return {"ok": r.returncode == 0, "error": r.stderr[-200:]}
+    r = ops_compose.compose(
+        "stop", *targets, compose_file=_COMPOSE_FILE, runner=_ops_runner
+    )
+    return {"ok": r.returncode == 0, "error": (r.stderr or "")[-200:]}
 
 
 def _prepare_rollback(version: str) -> dict:
@@ -275,37 +319,35 @@ def _prepare_rollback(version: str) -> dict:
         return {"ok": False, "error": "无可用旧版本号"}
     env = dict(os.environ, PLATFORM_VERSION=version)
     services = _present_services() or list(_UPGRADABLE_SERVICES)
-    r = _compose("create", "--pull=never", "--force-recreate", "--no-deps", *services, env=env)
+    r = ops_compose.compose(
+        "create", "--pull=never", "--force-recreate", "--no-deps", *services,
+        compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner,
+    )
     if r.returncode == 0:
         return {"ok": True}
-    pull = _compose("pull", *services, env=env)
+    pull = ops_compose.compose(
+        "pull", *services, compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner
+    )
     if _pull_failure_is_fatal(pull, version):
-        return {"ok": False, "error": f"create 失败({r.stderr[-150:]})，拉取也失败({pull.stderr[-150:]})"}
-    r = _compose("create", "--pull=never", "--force-recreate", "--no-deps", *services, env=env)
-    return {"ok": r.returncode == 0, "error": r.stderr[-200:]}
+        return {
+            "ok": False,
+            "error": f"create 失败({(r.stderr or '')[-150:]})，拉取也失败({(pull.stderr or '')[-150:]})",
+        }
+    r = ops_compose.compose(
+        "create", "--pull=never", "--force-recreate", "--no-deps", *services,
+        compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner,
+    )
+    return {"ok": r.returncode == 0, "error": (r.stderr or "")[-200:]}
 
 
 def _probe_api_version() -> dict:
-    """Read the main API's structured version endpoint once."""
-    import urllib.request
-    import json
+    """Read the main API's structured version endpoint once.
 
-    try:
-        with urllib.request.urlopen(_API_HEALTH_URL, timeout=5) as resp:
-            if resp.status != 200:
-                return {"reachable": False, "status": resp.status}
-            body = json.loads(resp.read().decode("utf-8") or "{}")
-            return {
-                "reachable": True,
-                "status": 200,
-                "app_version": str(body.get("app_version") or ""),
-                "git_commit": str(body.get("git_commit") or ""),
-                "db_in_sync": body.get("db_in_sync") is True,
-                "db_revision": body.get("db_revision") or "",
-                "db_head": body.get("db_head") or "",
-            }
-    except Exception:  # noqa: BLE001 探测失败即视为不健康，交由引擎回滚
-        return {"reachable": False, "error": "version endpoint unreachable"}
+    Delegates to :func:`app.ops.health.probe` (same implementation as scripts
+    and the release state machine).  A failure is returned as evidence so the
+    engine can decide whether to roll back.
+    """
+    return ops_health.probe(_API_HEALTH_URL, timeout=5)
 
 
 def _do_health(version: str) -> dict:
@@ -323,32 +365,12 @@ def _updater_image_available(version: str) -> bool:
     决定 pin 要不要一并写 ``PLATFORM_UPDATER_VERSION``。没有配套镜像时跟着写，
     下次重建边车会 `manifest unknown`、一键升级入口直接消失，所以**必须**先探。
     只查远端 manifest（不拉镜像）：`docker manifest inspect` 不落盘，代价小。
+    解析逻辑统一在 :func:`app.ops.compose.updater_image_available`（强制带
+    ``--profile updater`` 并覆盖两个版本变量）。
     """
-    import json
-
-    # 必须把两个版本变量都显式传进去：.env 里钉着旧边车版本，compose 会用它而不是
-    # 主版本；不覆盖就变成「探测旧 tag 存不存在」，永远返回 True，pin 写了个空。
-    env = dict(os.environ, PLATFORM_VERSION=version, PLATFORM_UPDATER_VERSION=version)
-    # `--profile updater` 不能省：边车服务挂在 profile 下，compose config 默认
-    # **不展开** profile 服务，输出里根本没有 platform-updater → 解出空 image →
-    # 探测恒为 False → 边车永远不跟着升。2026-12-09 NAS 上实测踩到：日志说
-    # "没有配套边车镜像"，但该 tag 在 GHCR 上明明存在。
-    r = _compose("--profile", "updater", "config", "--format", "json", env=env)
-    if r.returncode != 0:
-        return False
-    try:
-        config = json.loads(r.stdout or "{}")
-    except ValueError:
-        return False
-    ref = str(
-        ((config.get("services") or {}).get("platform-updater") or {}).get("image") or ""
-    ).strip()
-    if not ref:
-        return False
-    probe = subprocess.run(
-        ["docker", "manifest", "inspect", ref], capture_output=True, text=True, timeout=120, check=False
+    return ops_compose.updater_image_available(
+        version, compose_file=_COMPOSE_FILE, runner=_ops_runner
     )
-    return probe.returncode == 0
 
 
 def _do_pin(version: str) -> dict:
@@ -413,17 +435,21 @@ def _do_rollback(version: str, *, api_only: bool = False) -> dict:
     # 网络抖动），它会先把现有容器停掉再报错，把「本来还能跑的服务」变成全站不可用。
     missing = [ref for ref in _compose_images(version, services) if not _image_exists_locally(ref)]
     if missing:
-        pull = _compose("pull", *services, env=env)
+        pull = ops_compose.compose(
+            "pull", *services, compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner
+        )
         if _pull_failure_is_fatal(pull, version):
             return {
                 "ok": False,
                 "error": (
                     f"回滚目标镜像不在本机（{', '.join(missing)}），拉取也失败"
-                    f"（{pull.stderr[-150:]}）；现有容器未改动"
+                    f"（{(pull.stderr or '')[-150:]}）；现有容器未改动"
                 ),
             }
-    up = _compose("up", "-d", "--no-deps", *services, env=env)
-    return {"ok": up.returncode == 0, "error": up.stderr[-200:]}
+    up = ops_compose.compose(
+        "up", "-d", "--no-deps", *services, compose_file=_COMPOSE_FILE, env=env, runner=_ops_runner
+    )
+    return {"ok": up.returncode == 0, "error": (up.stderr or "")[-200:]}
 
 
 def _data_volume_name() -> str:
@@ -431,48 +457,16 @@ def _data_volume_name() -> str:
 
     Deriving ``<directory>_platform-data`` breaks on renamed checkouts and
     custom COMPOSE_PROJECT_NAME values.  The updater has the compose file, so
-    Compose itself is the source of truth.
+    Compose itself is the source of truth (shared helper in app.ops.compose).
     """
-    r = _compose("config", "--format", "json")
-    if r.returncode != 0:
-        return ""
-    import json
-
-    try:
-        config = json.loads(r.stdout or "{}")
-    except ValueError:
-        return ""
-    volumes = config.get("volumes") or {}
-    entry = volumes.get("platform-data") or {}
-    name = str(entry.get("name") or "")
-    if name:
-        return name
-    # Compose normally materializes names in `config --format json`.  If this
-    # Compose version omits it, use the documented project + logical-name rule.
-    project = str(config.get("name") or os.environ.get("COMPOSE_PROJECT_NAME") or "")
-    return f"{project}_platform-data" if project else ""
+    return ops_compose.compose_volume_name(
+        "platform-data", compose_file=_COMPOSE_FILE, runner=_ops_runner
+    )
 
 
 def _unsafe_archive_member(member) -> bool:
-    """Whether an archive member could write outside its extraction root.
-
-    Data archives are produced by this product, but restore runs with a
-    writable volume and must not rely on producer trust.  Reject absolute or
-    parent-traversing names and link targets.  A leading ``./`` is normal.
-    """
-    def unsafe_path(value: str) -> bool:
-        if not value:
-            return False
-        if value.startswith("/"):
-            return True
-        parts = value.replace("\\", "/").split("/")
-        return any(part == ".." for part in parts)
-
-    if unsafe_path(member.name):
-        return True
-    if (member.issym() or member.islnk()) and unsafe_path(str(member.linkname or "")):
-        return True
-    return False
+    """Backward-compatible wrapper around :func:`app.ops.archive.unsafe_member`."""
+    return ops_archive.unsafe_member(member)
 
 
 def _restore_data_volume(data_tar_path: str) -> dict:
@@ -519,9 +513,31 @@ rm -rf /data/.restore-stage /data/.restore-old
     return {"ok": True, "volume": volume}
 
 
+def _validate_backup(backup_path: str) -> dict:
+    """Preflight backup validation used by the engine *before* stopping services.
+
+    Rejects missing/corrupt/unsafe archives before any container is stopped.
+    It only validates; the actual restore still runs after the stop.
+    """
+    if not backup_path or not os.path.isfile(backup_path):
+        return {"ok": False, "error": f"备份不存在：{backup_path}"}
+    try:
+        ops_restore.validate_package(
+            backup_path,
+            allowed=("manifest.json", "data.tar.gz", "db.dump"),
+            require_members=("manifest.json", "db.dump", "data.tar.gz"),
+            require_includes=("db.dump", "data.tar.gz"),
+            checksum_required=False,
+        )
+        return {"ok": True}
+    except Exception as exc:  # noqa: BLE001 - evidence for engine decision
+        return {"ok": False, "error": str(exc)}
+
+
 def _do_restore(backup_path: str) -> dict:
     """Restore both the database and data volume from a pre-upgrade backup.
 
+    Validation/checksum/archive handling is shared with ``app.ops.restore``.
     The manifest is the contract: only packages produced by ``_do_backup`` or
     ``scripts/backup.sh`` are accepted.  A backup that lacks either half is
     rejected before the live DB is touched.  The result reports the two halves
@@ -531,81 +547,41 @@ def _do_restore(backup_path: str) -> dict:
     data volumes can be many gigabytes and the updater sidecar must not be the
     process that runs out of memory during a rollback.
     """
-    import json
-    import tarfile
-    import tempfile
-
     failure = {"ok": False, "db_restored": False, "data_restored": False}
     if not backup_path or not os.path.isfile(backup_path):
         return {**failure, "error": f"备份不存在：{backup_path}"}
 
     work = tempfile.mkdtemp(prefix="platform-restore-")
-    dump_path = os.path.join(work, "db.dump")
-    data_path = os.path.join(work, "data.tar.gz")
     try:
         try:
-            with tarfile.open(backup_path, "r:gz") as tar:
-                # Both the updater and scripts/backup.sh create the package
-                # with ``tar -C <work> .``, so real member names are
-                # ``./manifest.json`` etc.  Tests used bare names and missed
-                # this.  Normalize only the leading ``./``; nested or absolute
-                # paths remain distinct and are rejected as unknown members.
-                members: dict[str, tarfile.TarInfo] = {}
-                for member in tar.getmembers():
-                    name = re.sub(r"^\./+", "", member.name)
-                    if name in ("manifest.json", "db.dump", "data.tar.gz"):
-                        members[name] = member
-                required = ("manifest.json", "db.dump", "data.tar.gz")
-                missing = [name for name in required if name not in members]
-                if missing:
-                    return {**failure, "error": f"备份缺少 {', '.join(missing)}，拒绝恢复"}
+            ops_restore.validate_package(
+                backup_path,
+                allowed=("manifest.json", "data.tar.gz", "db.dump"),
+                require_members=("manifest.json", "db.dump", "data.tar.gz"),
+                require_includes=("db.dump", "data.tar.gz"),
+                checksum_required=False,
+            )
+            _, files = ops_restore.prepare_package(
+                backup_path,
+                Path(work),
+                allowed=("manifest.json", "data.tar.gz", "db.dump"),
+                checksum_required=False,
+            )
+        except Exception as exc:  # noqa: BLE001 - reported as restore failure
+            return {**failure, "error": str(exc)}
 
-                manifest_file = tar.extractfile(members["manifest.json"])
-                if manifest_file is None:
-                    raise ValueError("manifest.json 不可读")
-                manifest = json.load(manifest_file)
-                declared = set(manifest.get("includes") or [])
-                if not {"db.dump", "data.tar.gz"} <= declared:
-                    return {
-                        **failure,
-                        "error": "manifest 未同时声明 db.dump 与 data.tar.gz，拒绝恢复",
-                    }
-
-                for name, target in (("db.dump", dump_path), ("data.tar.gz", data_path)):
-                    source = tar.extractfile(members[name])
-                    if source is None:
-                        return {**failure, "error": f"无法读取 {name}"}
-                    with open(target, "wb") as out:
-                        while chunk := source.read(1024 * 1024):
-                            out.write(chunk)
-        except (OSError, tarfile.TarError, ValueError) as exc:
-            return {**failure, "error": f"读取备份失败：{exc}"}
-
-        if not os.path.getsize(dump_path):
+        dump_path = files.get("db.dump")
+        data_path = files.get("data.tar.gz")
+        if dump_path is None or not dump_path.is_file() or dump_path.stat().st_size == 0:
             return {**failure, "error": "db.dump 为空"}
-        if not os.path.getsize(data_path):
+        if data_path is None or not data_path.is_file() or data_path.stat().st_size == 0:
             return {**failure, "error": "data.tar.gz 为空，拒绝恢复"}
-
-        # Validate the nested archive without loading it.  A missing or
-        # truncated data archive must never leave a restored DB paired with the
-        # wrong files/key.
-        try:
-            with tarfile.open(data_path, "r:gz") as nested:
-                first = nested.next()
-                if first is None:
-                    return {**failure, "error": "data.tar.gz 没有可用文件，拒绝恢复"}
-                if _unsafe_archive_member(first):
-                    return {**failure, "error": "data.tar.gz 含越界路径，拒绝恢复"}
-                for member in nested:
-                    if _unsafe_archive_member(member):
-                        return {**failure, "error": "data.tar.gz 含越界路径，拒绝恢复"}
-        except (OSError, tarfile.TarError) as exc:
-            return {**failure, "error": f"data.tar.gz 无法解压：{exc}"}
 
         with open(dump_path, "rb") as dump_stream:
             restore = subprocess.run(
                 [
-                    "docker", "compose", "-f", _COMPOSE_FILE, "exec", "-T", _POSTGRES_SERVICE,
+                    *ops_compose.compose_args(_COMPOSE_FILE),
+                    "exec", "-T", _POSTGRES_SERVICE,
                     "pg_restore", "-U", os.environ.get("POSTGRES_USER", "platform"),
                     "-d", os.environ.get("POSTGRES_DB", "platform"), "--clean", "--if-exists",
                     "--no-owner", "--no-privileges",
@@ -619,7 +595,7 @@ def _do_restore(backup_path: str) -> dict:
             err = (restore.stderr or b"")[-300:].decode("utf-8", "replace")
             return {**failure, "error": f"pg_restore 失败：{err}"}
 
-        data = _restore_data_volume(data_path)
+        data = _restore_data_volume(str(data_path))
         if not data.get("ok"):
             return {
                 "ok": False, "db_restored": True, "data_restored": False,
@@ -627,8 +603,6 @@ def _do_restore(backup_path: str) -> dict:
             }
         return {"ok": True, "db_restored": True, "data_restored": True}
     finally:
-        import shutil
-
         shutil.rmtree(work, ignore_errors=True)
 
 
@@ -636,6 +610,7 @@ _engine = UpgradeEngine(
     backup=_do_backup, pull=_do_pull, recreate=_do_recreate,
     health=_do_health, rollback=_do_rollback, pin=_do_pin,
     restore=_do_restore, stop=_do_stop, prepare_rollback=_prepare_rollback,
+    validate_backup=_validate_backup,
 )
 
 

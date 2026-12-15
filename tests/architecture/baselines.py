@@ -28,7 +28,6 @@ BARE_HTTP_CLIENTS: frozenset[str] = frozenset({
 
 RAW_URLOPEN: frozenset[str] = frozenset({
     'app/desktop.py',
-    'app/updater/service.py',
 })
 
 BLOCKING_SUBPROCESS_FILES: frozenset[str] = frozenset({

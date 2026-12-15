@@ -14,6 +14,11 @@ from baselines import BARE_HTTP_CLIENTS, RAW_URLOPEN
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app"
 EGRESS = "app/core/egress.py"
+# Permanent exception: app/ops is standard-library-only so it can run under the
+# host's system python3 during an upgrade (it must not import egress/config).
+# health.probe is the single shared version/db_in_sync probe used by scripts
+# and the updater sidecar.
+OPS_HEALTH = "app/ops/health.py"
 
 _HTTPX_CALL_ATTRS = {
     "AsyncClient",
@@ -106,7 +111,11 @@ def test_no_bare_httpx_clients_outside_egress():
 
 
 def test_no_raw_urlopen_outside_whitelist():
-    offenders = _scan(sorted(APP.rglob("*.py")), _urlopen_offending_lines)
+    offenders = {
+        path: lines
+        for path, lines in _scan(sorted(APP.rglob("*.py")), _urlopen_offending_lines).items()
+        if path != OPS_HEALTH
+    }
     allowed = set(RAW_URLOPEN)
     new = sorted(set(offenders) - allowed)
     stale = sorted(allowed - set(offenders))

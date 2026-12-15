@@ -239,21 +239,36 @@ def test_upgrade_ui_sends_and_surfaces_expected_release_commit():
 
 
 def test_local_upgrade_uses_local_backup_and_installs_transcription():
+    """Source upgrades delegate to app.ops.release (backup → stop → migrate → start).
+
+    The shell scripts are thin wrappers around ``scripts/ops.py``; the old
+    inline bash implementation was replaced so source and Docker installs share
+    one state machine and one validation path.
+    """
     upgrade = (ROOT / "scripts" / "upgrade.sh").read_text(encoding="utf-8")
     backup_local = (ROOT / "scripts" / "backup-local.sh").read_text(encoding="utf-8")
     restore_local = (ROOT / "scripts" / "restore-local.sh").read_text(encoding="utf-8")
-    assert 'PLATFORM_VERSION="$TARGET" ./scripts/backup-local.sh' in upgrade
-    assert "--extra transcribe" in upgrade
-    assert '"$ROOT/scripts/lib/local-install.sh"' in upgrade
-    assert "local_stop" in upgrade
-    assert "local_start" in upgrade
+    release = (ROOT / "app" / "ops" / "release.py").read_text(encoding="utf-8")
+    backup_src = (ROOT / "app" / "ops" / "backup.py").read_text(encoding="utf-8")
+    restore_src = (ROOT / "app" / "ops" / "restore.py").read_text(encoding="utf-8")
+
+    assert 'exec python3 "$ROOT/scripts/ops.py" upgrade-local' in upgrade
+    assert 'exec python3 "$ROOT/scripts/ops.py" upgrade-docker' in upgrade
+    assert "MODE" in upgrade
     assert "platform-api-dev" not in upgrade
-    assert "platform.db" in backup_local
-    assert "pg_dump" in backup_local
-    assert "manifest.json" in restore_local
-    assert "local_stop" in restore_local
-    assert "local_start" in restore_local
-    assert "sha256sum -c" in restore_local
+    assert 'exec python3 "$ROOT/scripts/ops.py" backup-local' in backup_local
+    assert 'exec python3 "$ROOT/scripts/ops.py" restore-local' in restore_local
+
+    assert "backup.backup_local(" in release
+    assert "restore.restore_local" in release
+    assert '"--extra"' in release and '"transcribe"' in release
+    assert "sqlite_snapshot(" in backup_src
+    assert "pg_dump" in backup_src
+    assert "platform.db" in backup_src
+    assert "verify_checksum" in restore_src
+    assert "manifest.json" in restore_src
+    assert "validate_data_tar" in restore_src
+    assert "svc.stop()" in restore_src and "svc.start()" in restore_src
 
 
 def test_docker_upgrade_pins_the_target_version_back_to_env():
@@ -264,24 +279,44 @@ def test_docker_upgrade_pins_the_target_version_back_to_env():
     `docker compose up -d`（宿主机重启、手工排障、watchdog 拉起）都会按 .env
     重建，**降级回会 OOM 的旧版**——修好的东西等于没修。网页一键升级早就会 pin
     （app/updater/versionstate.py），命令行路径漏了整整一版。
+
+    状态机已统一到 app.ops.release.upgrade_docker：健康检查（版本 + db_in_sync）
+    通过后才 upsert .env；边车镜像不存在时不能跟着写，否则会把边车钉到不存在的 tag。
     """
     upgrade = (ROOT / "scripts" / "upgrade.sh").read_text(encoding="utf-8")
-    # 必须在 `up -d` 之后、报"就绪"之前 pin：升级失败时不该改动 .env。
-    assert "pin_env_version.py" in upgrade
-    assert upgrade.index("docker compose up -d") < upgrade.index("pin_env_version.py")
-    # 边车镜像不存在时不能跟着写：会把边车钉到不存在的 tag，一键升级入口消失。
-    assert "docker manifest inspect" in upgrade
-    assert "--pin-updater" in upgrade
+    release = (ROOT / "app" / "ops" / "release.py").read_text(encoding="utf-8")
+    assert 'exec python3 "$ROOT/scripts/ops.py" upgrade-docker' in upgrade
+    body = release[release.index("def upgrade_docker(") :]
+    assert body.index('steps.append("verify")') < body.index('steps.append("commit")')
+    assert body.index('steps.append("commit")') < body.index(
+        "envfile.upsert_env(env_path, updates)"
+    )
+    assert "compose.updater_image_available(" in body
+    assert 'updates["PLATFORM_UPDATER_VERSION"] = target' in body
+    assert "pin_env_version.py" not in upgrade
 
 
 def test_local_upgrade_rebuilds_frontend_before_restarting():
+    """Source upgrades build the new release (including the SPA) before stop.
+
+    ``prepare_local_release`` runs git archive → uv sync → frontend build into
+    the new release directory while the old version is still serving; only then
+    does ``upgrade_local`` stop the old service, migrate and start the new one.
+    """
     upgrade = (ROOT / "scripts" / "upgrade.sh").read_text(encoding="utf-8")
-    assert "npx vite build --outDir \"$STATIC_STAGE\"" in upgrade
-    assert "test -f \"$STATIC_STAGE/index.html\"" in upgrade
-    assert "mv \"$STATIC_STAGE\" app/static" in upgrade
-    assert upgrade.index("build:release") < upgrade.index("alembic upgrade head") if "build:release" in upgrade else True
-    assert upgrade.index("npx vite build") < upgrade.index("systemctl --user restart")
-    assert upgrade.index("npx vite build") < upgrade.index("launchctl kickstart")
+    release = (ROOT / "app" / "ops" / "release.py").read_text(encoding="utf-8")
+    assert 'exec python3 "$ROOT/scripts/ops.py" upgrade-local' in upgrade
+    prep = release[release.index("def prepare_local_release(") : release.index("def _detect_local_version(")]
+    assert '"npx", "vite", "build"' in prep
+    assert "--emptyOutDir" in prep
+    assert 'static_dir / "index.html"' in prep
+    body = release[release.index("def upgrade_local(") : release.index("def _truthy_health(")]
+    assert body.index('steps.append("prepare")') < body.index("old_svc.stop()")
+    assert body.index("old_svc.stop()") < body.index('steps.append("deploy")')
+    assert body.index("_run_local_migrations(") < body.index('steps.append("verify")')
+    assert body.index('steps.append("verify")') < body.index('steps.append("commit")')
+    assert body.index('steps.append("commit")') < body.index("_switch_current(base, candidate)")
+    assert "systemctl --user restart" not in upgrade
 
 
 def test_installer_builds_frontend_to_staging_before_swapping():
@@ -331,36 +366,150 @@ def test_local_install_help_documents_env_file_and_quotes_paths():
 
 def test_local_restore_validates_before_stopping_and_restores_sqlite_stage(tmp_path):
     """A restore must not take the service down before validating the archive."""
+    import json
+    import tarfile
+
+    from app.ops import archive, restore
+
     if shutil.which("bash") is None:
         pytest.skip("bash is not installed")
     script = (ROOT / "scripts" / "restore-local.sh").read_text(encoding="utf-8")
-    assert script.index('[ -f "$ENV_FILE" ]') < script.index("local_stop_services")
-    assert script.index('[ -s "$WORK/manifest.json" ]') < script.index("local_stop_services")
-    assert script.index("local_stop_services") < script.index("local_start_services")
-    assert 'cp "$WORK/platform.db" "$STAGE/platform.db"' in script
+    assert 'exec python3 "$ROOT/scripts/ops.py" restore-local' in script
+    source = (ROOT / "app" / "ops" / "restore.py").read_text(encoding="utf-8")
+    body = source[source.index("def restore_local(") : source.index("def _volume_script(")]
+    assert body.index("validate_data_tar(data_tar)") < body.index("svc.stop()")
+    assert body.index("svc.stop()") < body.index("started_new = True")
+    assert 'stage / "platform.db"' in body
+
+    env_file = tmp_path / ".env.local-install"
+    env_file.write_text("PLATFORM_PORT=9100\n", encoding="utf-8")
+    pkg = tmp_path / "incomplete.tar.gz"
+    with tarfile.open(pkg, "w:gz") as tar:
+        manifest = tmp_path / "manifest.json"
+        manifest.write_text(
+            json.dumps(
+                {
+                    "version": "v1.0.0",
+                    "database": "sqlite",
+                    "includes": ["platform.db"],
+                }
+            ),
+            encoding="utf-8",
+        )
+        tar.add(manifest, arcname="manifest.json")
+    archive.write_checksum(pkg)
+
+    class FakeServices:
+        stopped = False
+        started = False
+
+        def load_env(self):
+            return {
+                "PLATFORM_DATA_DIR": str(tmp_path / "data"),
+                "PLATFORM_DATABASE_URL": f"sqlite:///{tmp_path / 'data' / 'platform.db'}",
+            }
+
+        def stop(self):
+            self.stopped = True
+
+        def start(self):
+            self.started = True
+
+    svc = FakeServices()
+    with pytest.raises(restore.RestoreError, match="data.tar.gz"):
+        restore.restore_local(
+            tmp_path,
+            pkg,
+            env_file=env_file,
+            services=svc,
+            wait_timeout=0.1,
+            wait_interval=0.01,
+        )
+    assert svc.stopped is False, "校验失败前不得停服"
+    assert svc.started is False
 
 
-def test_local_runtime_rejects_occupied_port_and_detaches_processes():
-    text = (ROOT / "scripts" / "lib" / "local-install.sh").read_text(encoding="utf-8")
-    assert "local_port_in_use" in text
-    assert "拒绝启动" in text
-    # Detaching must be portable: the old assertion demanded the literal
-    # ``setsid uv run ...``, and that is exactly why macOS shipped broken.
-    # `setsid` is util-linux-only and absent on macOS, so the launcher died with
-    # ``setsid: command not found`` at step 5 after four "successful" steps.
-    # 收缩后仍然成立的不变式：两种派生方式都在，且都由 `command -v setsid`
-    # 守卫——即「没有 setsid 也必须有可用的启动路径」。
-    assert 'command -v setsid' in text
-    assert text.count("nohup uv run") == 2
-    assert text.count("setsid uv run") == 2
-    # $! 必须直接是服务进程：不能把启动包进 shell 函数再 `&`（会多一层包装
-    # shell，pid 文件记错，restore/upgrade 停不掉旧进程）。所以两种写法都不许
-    # 出现在 `(...)&` 子壳里。
-    assert "( exec uv run" not in text
-    for line in text.splitlines():
-        if "uv run uvicorn app.main:app" in line and not line.lstrip().startswith("#"):
-            assert line.rstrip().endswith("&"), line
-            assert "(" not in line, line
+def test_local_runtime_rejects_occupied_port_and_detaches_processes(tmp_path):
+    """Runtime controls live in app/ops/services.py (portable, stdlib only).
+
+    Occupied port must be refused (otherwise the health probe can be answered
+    by an unrelated service), and child processes must start in a new session
+    so they survive the installer shell without ``setsid`` (absent on macOS).
+    """
+    from app.ops import services
+
+    wrapper = (ROOT / "scripts" / "lib" / "local-install.sh").read_text(encoding="utf-8")
+    assert "ops.py" in wrapper
+    for subcommand in ("local-kind", "local-stop", "local-start"):
+        assert f" {subcommand} --root" in wrapper
+    source = (ROOT / "app" / "ops" / "services.py").read_text(encoding="utf-8")
+    assert "start_new_session=True" in source
+    assert "拒绝启动" in source
+    assert "port_in_use" in source
+
+    env_file = tmp_path / ".env.local-install"
+    data_dir = tmp_path / "data"
+    env_file.write_text(
+        f"PLATFORM_HOST=127.0.0.1\nPLATFORM_PORT=54381\nPLATFORM_DATA_DIR={data_dir}\n",
+        encoding="utf-8",
+    )
+
+    class Proc:
+        returncode = 1
+        stdout = b""
+        stderr = b""
+
+    def pid_kind_runner(args, **kwargs):
+        return Proc()
+
+    called = []
+
+    def fake_popen(*args, **kwargs):
+        called.append((args, kwargs))
+        raise AssertionError("occupied port must not spawn processes")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(services, "port_in_use", lambda host, port: True)
+        svc = services.LocalServices(
+            tmp_path,
+            env_file=env_file,
+            runner=pid_kind_runner,
+            popen=fake_popen,
+            environ={},
+            sleep=lambda _: None,
+        )
+        with pytest.raises(services.ServiceError, match="拒绝启动"):
+            svc.start()
+    assert called == []
+
+    class FakeProcess:
+        pid = 4242
+
+    spawned = []
+
+    def fake_popen_ok(args, **kwargs):
+        spawned.append((list(args), kwargs))
+        return FakeProcess()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(services, "port_in_use", lambda host, port: False)
+        mp.setattr(services, "_pid_exists", lambda pid: True)
+        mp.setattr(services, "pid_is_ours", lambda pid, expected, **kw: True)
+        svc = services.LocalServices(
+            tmp_path,
+            env_file=env_file,
+            runner=pid_kind_runner,
+            popen=fake_popen_ok,
+            environ={},
+            sleep=lambda _: None,
+        )
+        result = svc.start()
+    assert result["ok"] is True
+    assert len(spawned) == 2
+    commands = [args for args, _ in spawned]
+    assert any("uvicorn" in " ".join(args) for args in commands)
+    assert any("app.workers.runner" in " ".join(args) for args in commands)
+    assert all(kwargs.get("start_new_session") is True for _, kwargs in spawned)
 
 
 def test_release_workflow_runs_transcription_smoke_before_release_publish():

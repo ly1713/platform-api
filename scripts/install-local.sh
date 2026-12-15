@@ -161,23 +161,31 @@ SERVE_FRONTEND="true"
 
 ENV_FILE="${PLATFORM_LOCAL_ENV_FILE:-$ROOT/.env.local-install}"
 mkdir -p "$(dirname "$ENV_FILE")"
-cat > "$ENV_FILE" <<EOF
-# 由 scripts/install-local.sh 生成（无 Docker 安装）。可手工调整后重启。
-PLATFORM_HOST=$HOST
-PLATFORM_PORT=$PORT
-PLATFORM_DATABASE_URL=$DB_URL
-PLATFORM_SERVE_FRONTEND=$SERVE_FRONTEND
-PLATFORM_DATA_DIR=$DATA_DIR
-PLATFORM_CREDENTIAL_KEY_FILE=$KEY_FILE
-PLATFORM_AUTO_CREATE_TABLES=false
-PLATFORM_RUN_MIGRATIONS=true
-EOF
+# Values are shell-quoted by app/ops/envfile.py and the file is created 0600:
+# a database URL with spaces/$/quotes must not expand or execute when sourced.
+PLATFORM_WRITE_HOST="$HOST" \
+PLATFORM_WRITE_PORT="$PORT" \
+PLATFORM_WRITE_DATABASE_URL="$DB_URL" \
+PLATFORM_WRITE_SERVE_FRONTEND="$SERVE_FRONTEND" \
+PLATFORM_WRITE_DATA_DIR="$DATA_DIR" \
+PLATFORM_WRITE_CREDENTIAL_KEY_FILE="$KEY_FILE" \
+  python3 "$ROOT/scripts/ops.py" write-local-env --path "$ENV_FILE"
 
 # ---- 常驻服务（可选）：Linux 用 systemd --user，macOS 用 launchd ----
 # API 与 worker 必须同时常驻：只有 API 时下载/转录/同步任务会永久排队。
 install_service() {
   local PY_BIN
   PY_BIN="$(cd "$ROOT" && uv run python -c 'import sys;print(sys.executable)')"
+  xml_escape() { python3 "$ROOT/scripts/ops.py" xml-escape "$1"; }
+  systemd_env() { python3 "$ROOT/scripts/ops.py" systemd-env "$1" "$2"; }
+  local ESC_ROOT ESC_DB_URL ESC_DATA_DIR ESC_KEY_FILE ESC_PY_BIN ESC_HOST ESC_PORT
+  ESC_ROOT="$(xml_escape "$ROOT")"
+  ESC_DB_URL="$(xml_escape "$DB_URL")"
+  ESC_DATA_DIR="$(xml_escape "$DATA_DIR")"
+  ESC_KEY_FILE="$(xml_escape "$KEY_FILE")"
+  ESC_PY_BIN="$(xml_escape "$PY_BIN")"
+  ESC_HOST="$(xml_escape "$HOST")"
+  ESC_PORT="$(xml_escape "$PORT")"
   if [ "$(uname -s)" = "Darwin" ]; then
     local AGENTS="$HOME/Library/LaunchAgents"
     mkdir -p "$AGENTS" "$DATA_DIR/service-logs"
@@ -189,24 +197,24 @@ install_service() {
 <plist version="1.0"><dict>
   <key>Label</key><string>com.stargather.platform-api</string>
   <key>ProgramArguments</key><array>
-    <string>$PY_BIN</string><string>-m</string><string>uvicorn</string>
-    <string>app.main:app</string><string>--host</string><string>$HOST</string>
-    <string>--port</string><string>$PORT</string>
+    <string>${ESC_PY_BIN}</string><string>-m</string><string>uvicorn</string>
+    <string>app.main:app</string><string>--host</string><string>${ESC_HOST}</string>
+    <string>--port</string><string>${ESC_PORT}</string>
   </array>
-  <key>WorkingDirectory</key><string>$ROOT</string>
+  <key>WorkingDirectory</key><string>${ESC_ROOT}</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PLATFORM_DATABASE_URL</key><string>$DB_URL</string>
+    <key>PLATFORM_DATABASE_URL</key><string>${ESC_DB_URL}</string>
     <key>PLATFORM_SERVE_FRONTEND</key><string>$SERVE_FRONTEND</string>
-    <key>PLATFORM_DATA_DIR</key><string>$DATA_DIR</string>
-    <key>PLATFORM_CREDENTIAL_KEY_FILE</key><string>$KEY_FILE</string>
+    <key>PLATFORM_DATA_DIR</key><string>${ESC_DATA_DIR}</string>
+    <key>PLATFORM_CREDENTIAL_KEY_FILE</key><string>${ESC_KEY_FILE}</string>
     <key>PLATFORM_AUTO_CREATE_TABLES</key><string>false</string>
     <key>PLATFORM_RUN_MIGRATIONS</key><string>true</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$DATA_DIR/service-logs/api-out.log</string>
-  <key>StandardErrorPath</key><string>$DATA_DIR/service-logs/api-err.log</string>
+  <key>StandardOutPath</key><string>${ESC_DATA_DIR}/service-logs/api-out.log</string>
+  <key>StandardErrorPath</key><string>${ESC_DATA_DIR}/service-logs/api-err.log</string>
 </dict></plist>
 PLIST_EOF
     cat > "$PLIST_WORKER" <<PLIST_EOF
@@ -215,21 +223,21 @@ PLIST_EOF
 <plist version="1.0"><dict>
   <key>Label</key><string>com.stargather.platform-worker</string>
   <key>ProgramArguments</key><array>
-    <string>$PY_BIN</string><string>-m</string><string>app.workers.runner</string>
+    <string>${ESC_PY_BIN}</string><string>-m</string><string>app.workers.runner</string>
   </array>
-  <key>WorkingDirectory</key><string>$ROOT</string>
+  <key>WorkingDirectory</key><string>${ESC_ROOT}</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PLATFORM_DATABASE_URL</key><string>$DB_URL</string>
-    <key>PLATFORM_DATA_DIR</key><string>$DATA_DIR</string>
-    <key>PLATFORM_CREDENTIAL_KEY_FILE</key><string>$KEY_FILE</string>
+    <key>PLATFORM_DATABASE_URL</key><string>${ESC_DB_URL}</string>
+    <key>PLATFORM_DATA_DIR</key><string>${ESC_DATA_DIR}</string>
+    <key>PLATFORM_CREDENTIAL_KEY_FILE</key><string>${ESC_KEY_FILE}</string>
     <key>PLATFORM_AUTO_CREATE_TABLES</key><string>false</string>
     <key>PLATFORM_RUN_MIGRATIONS</key><string>false</string>
     <key>PYTHONUNBUFFERED</key><string>1</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$DATA_DIR/service-logs/worker-out.log</string>
-  <key>StandardErrorPath</key><string>$DATA_DIR/service-logs/worker-err.log</string>
+  <key>StandardOutPath</key><string>${ESC_DATA_DIR}/service-logs/worker-out.log</string>
+  <key>StandardErrorPath</key><string>${ESC_DATA_DIR}/service-logs/worker-err.log</string>
 </dict></plist>
 PLIST_EOF
     launchctl unload "$PLIST_API" 2>/dev/null || true
@@ -252,14 +260,14 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$ROOT
-Environment=PLATFORM_DATABASE_URL=$DB_URL
-Environment=PLATFORM_SERVE_FRONTEND=$SERVE_FRONTEND
-Environment=PLATFORM_DATA_DIR=$DATA_DIR
-Environment=PLATFORM_CREDENTIAL_KEY_FILE=$KEY_FILE
-Environment=PLATFORM_AUTO_CREATE_TABLES=false
-Environment=PLATFORM_RUN_MIGRATIONS=true
-Environment=PYTHONUNBUFFERED=1
-ExecStart=$PY_BIN -m uvicorn app.main:app --host $HOST --port $PORT
+$(systemd_env PLATFORM_DATABASE_URL "$DB_URL")
+$(systemd_env PLATFORM_SERVE_FRONTEND "$SERVE_FRONTEND")
+$(systemd_env PLATFORM_DATA_DIR "$DATA_DIR")
+$(systemd_env PLATFORM_CREDENTIAL_KEY_FILE "$KEY_FILE")
+$(systemd_env PLATFORM_AUTO_CREATE_TABLES "false")
+$(systemd_env PLATFORM_RUN_MIGRATIONS "true")
+$(systemd_env PYTHONUNBUFFERED "1")
+ExecStart=$PY_BIN -m uvicorn app.main:app --host "$HOST" --port "$PORT"
 Restart=always
 RestartSec=2
 TimeoutStopSec=20
@@ -277,12 +285,12 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=$ROOT
-Environment=PLATFORM_DATABASE_URL=$DB_URL
-Environment=PLATFORM_DATA_DIR=$DATA_DIR
-Environment=PLATFORM_CREDENTIAL_KEY_FILE=$KEY_FILE
-Environment=PLATFORM_AUTO_CREATE_TABLES=false
-Environment=PLATFORM_RUN_MIGRATIONS=false
-Environment=PYTHONUNBUFFERED=1
+$(systemd_env PLATFORM_DATABASE_URL "$DB_URL")
+$(systemd_env PLATFORM_DATA_DIR "$DATA_DIR")
+$(systemd_env PLATFORM_CREDENTIAL_KEY_FILE "$KEY_FILE")
+$(systemd_env PLATFORM_AUTO_CREATE_TABLES "false")
+$(systemd_env PLATFORM_RUN_MIGRATIONS "false")
+$(systemd_env PYTHONUNBUFFERED "1")
 ExecStart=$PY_BIN -m app.workers.runner
 Restart=always
 RestartSec=2
@@ -306,14 +314,11 @@ if [ "$AS_SERVICE" = "1" ]; then
   say "[5/5] 注册为常驻服务（$([ "$(uname -s)" = "Darwin" ] && echo launchd || echo systemd)）"
   install_service
   say "服务已启动，等待就绪…"
-  for i in $(seq 1 45); do
-    if curl -fsS "http://127.0.0.1:$PORT/api/system/version" >/dev/null 2>&1; then
-      echo; say "已就绪 ✅  http://127.0.0.1:$PORT/（首次访问设置管理员密码）"
-      echo "$(curl -s "http://127.0.0.1:$PORT/api/system/version")"
-      exit 0
-    fi
-    sleep 2
-  done
+  if python3 "$ROOT/scripts/ops.py" local-wait-healthy --root "$ROOT" --env-file "$ENV_FILE" --timeout 90 --interval 2 >/dev/null 2>&1; then
+    echo; say "已就绪 ✅  http://127.0.0.1:$PORT/（首次访问设置管理员密码）"
+    echo "$(curl -s "http://127.0.0.1:$PORT/api/system/version")"
+    exit 0
+  fi
   warn "服务已注册但 90 秒内未就绪，请查日志（见上面的路径）。"
   exit 1
 fi
@@ -327,28 +332,22 @@ fi
 
 say "[5/5] 以生产模式启动（API + worker，托管前端正式包）"
 # 只停本安装目录记录的进程；不能按端口 pkill，否则会杀掉用户同端口的其他服务。
-# shellcheck disable=SC1091
-. "$ROOT/scripts/lib/local-install.sh"
-local_stop
-sleep 1
-local_start
+python3 "$ROOT/scripts/ops.py" local-stop --root "$ROOT" --env-file "$ENV_FILE"
+python3 "$ROOT/scripts/ops.py" local-start --root "$ROOT" --env-file "$ENV_FILE"
 
 say "等待就绪…"
-for i in $(seq 1 45); do
-  if curl -fsS "http://127.0.0.1:$PORT/api/system/version" >/dev/null 2>&1; then
-    echo
-    say "已就绪 ✅"
-    echo "     网页：   http://127.0.0.1:$PORT/   （首次访问设置管理员密码）"
-    echo "     接口：   http://127.0.0.1:$PORT/api/system/version"
-    echo "     日志：   $DATA_DIR/server.log（API）、$DATA_DIR/worker.log（worker）"
-    echo "     数据：   $DATA_DIR   （含 SQLite 与 secret.key，备份整个目录）"
-    echo "     worker：已在后台启动（下载/转录/同步由它执行）"
-    echo
-    echo "$(curl -s "http://127.0.0.1:$PORT/api/system/version")"
-    exit 0
-  fi
-  sleep 2
-done
+if python3 "$ROOT/scripts/ops.py" local-wait-healthy --root "$ROOT" --env-file "$ENV_FILE" --timeout 90 --interval 2 >/dev/null 2>&1; then
+  echo
+  say "已就绪 ✅"
+  echo "     网页：   http://127.0.0.1:$PORT/   （首次访问设置管理员密码）"
+  echo "     接口：   http://127.0.0.1:$PORT/api/system/version"
+  echo "     日志：   $DATA_DIR/server.log（API）、$DATA_DIR/worker.log（worker）"
+  echo "     数据：   $DATA_DIR   （含 SQLite 与 secret.key，备份整个目录）"
+  echo "     worker：已在后台启动（下载/转录/同步由它执行）"
+  echo
+  echo "$(curl -s "http://127.0.0.1:$PORT/api/system/version")"
+  exit 0
+fi
 
 warn "90 秒内未就绪。请看日志：$DATA_DIR/server.log"
 exit 1

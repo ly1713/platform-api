@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tomllib
@@ -52,6 +53,23 @@ class BuildInfo:
     build_time: str
 
 
+def _release_meta() -> dict:
+    """Metadata written by a local release directory (``releases/<tag>``).
+
+    A release prepared by ``scripts/upgrade.sh`` is extracted from a git tag
+    into a directory without ``.git``; without this marker the version
+    endpoint would report ``<pyproject>-dev+unknown``.  The marker makes the
+    checked-out release self-describing (tag, full commit, build time).
+    """
+    try:
+        data = json.loads((_ROOT / ".release-meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return data
+
+
 def load_build_info() -> BuildInfo:
     """返回构建版本信息。已按 `lru_cache` 缓存，但测试需要可重载，故不缓存本函数。"""
     injected_version = os.environ.get("PLATFORM_BUILD_VERSION", "").strip()
@@ -59,6 +77,15 @@ def load_build_info() -> BuildInfo:
     build_time = os.environ.get("PLATFORM_BUILD_TIME", "").strip() or ""
     if injected_version:
         return BuildInfo(version=injected_version, commit=commit, build_time=build_time)
+    meta = _release_meta()
+    meta_version = str(meta.get("version") or "").strip()
+    if meta_version:
+        meta_commit = str(meta.get("commit") or "").strip()
+        return BuildInfo(
+            version=meta_version,
+            commit=meta_commit or commit,
+            build_time=str(meta.get("built_at") or "").strip(),
+        )
     # 本地开发回退：明确标注 dev，避免被误当成正式发布版本
     return BuildInfo(version=f"{_pyproject_version()}-dev+{commit}", commit=commit, build_time=build_time)
 
@@ -71,10 +98,16 @@ def build_provenance() -> dict[str, str]:
     distinction so operators can audit which artifact is actually live.
     """
     info = load_build_info()
+    if os.environ.get("PLATFORM_BUILD_VERSION", "").strip():
+        source = "release_image"
+    elif str(_release_meta().get("version") or "").strip():
+        source = "release_checkout"
+    else:
+        source = "source_checkout"
     return {
         "version": info.version,
         "commit": info.commit,
-        "source": "release_image" if os.environ.get("PLATFORM_BUILD_VERSION", "").strip() else "source_checkout",
+        "source": source,
     }
 
 
