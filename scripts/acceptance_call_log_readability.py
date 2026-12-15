@@ -439,63 +439,78 @@ async def main() -> int:
                 await opt.click()
                 await page.wait_for_timeout(450)
 
-            await pick_option(0, "失败")
-            filtered = await _read(page, ROWS_INFO)
-            badge_failed = await page.locator(".log-total").inner_text()
-            report["target"]["filter_failed"] = {
-                "rows": len(filtered),
-                "badge": badge_failed,
-                "statuses": sorted({r["status"] for r in filtered}),
-            }
-            check(
-                "按结果=失败筛选：只剩失败记录",
-                len(filtered) > 0
-                and all(r["status"] == "失败" for r in filtered)
-                and len(filtered) < total,
-                [len(filtered), total],
+            # 种子模式优先挑「失败」；只读模式（NAS 等）从现有日志里挑一个有子集的结果，
+            # 没有子集可筛就跳过，不假设生产日志一定含失败记录。
+            status_counts: dict[str, int] = {}
+            for r in all_rows:
+                status_counts[r["status"]] = status_counts.get(r["status"], 0) + 1
+            candidates = [st for st, n in status_counts.items() if 0 < n < total]
+            filter_status = "失败" if seeded and "失败" in candidates else (
+                candidates[0] if candidates else None
             )
-            check(
-                "筛选后计数写成「共 N 条（全部 M 条）」",
-                "全部" in badge_failed and badge_before != badge_failed,
-                [badge_before, badge_failed],
-            )
-            await page.screenshot(path=str(out / "log-filtered.png"), full_page=True)
+            if filter_status:
+                await pick_option(0, filter_status)
+                filtered = await _read(page, ROWS_INFO)
+                badge_failed = await page.locator(".log-total").inner_text()
+                report["target"]["filter_status"] = {
+                    "status": filter_status,
+                    "rows": len(filtered),
+                    "badge": badge_failed,
+                    "statuses": sorted({r["status"] for r in filtered}),
+                }
+                check(
+                    f"按结果={filter_status}筛选：只剩{filter_status}记录",
+                    len(filtered) > 0
+                    and all(r["status"] == filter_status for r in filtered)
+                    and len(filtered) < total,
+                    [len(filtered), total],
+                )
+                check(
+                    "筛选后计数写成「共 N 条（全部 M 条）」",
+                    "全部" in badge_failed and badge_before != badge_failed,
+                    [badge_before, badge_failed],
+                )
+                await page.screenshot(path=str(out / "log-filtered.png"), full_page=True)
 
-            # 再叠加一个在「失败」下必然为空的 Key → 落到空态。
-            # 从现有行里挑一个没有失败记录的 Key（验收种子 Key 自己带一条失败调用，不能选它）；
-            # 找不到就跳过空态断言，不硬挑一个可能真有失败记录的 Key。
-            failed_who = {r["who"] for r in filtered}
-            empty_key = next((r["who"] for r in all_rows if r["who"] not in failed_who), None)
-            if empty_key:
-                await pick_option(1, empty_key)
-                empty_text = await _read(
-                    page, "() => (document.querySelector('.ui-empty') || {}).innerText || ''"
-                )
-                report["target"]["empty_filtered"] = empty_text
-                check(
-                    "筛选为空时给出空态说明和「清除筛选」",
-                    "没有符合筛选条件的记录" in empty_text and "清除筛选" in empty_text,
-                    empty_text[:120],
-                )
-                await page.locator('.ui-empty button:has-text("清除筛选")').click()
-                await page.wait_for_timeout(500)
-                restored = await _read(page, ROWS_INFO)
-                badge_restored = await page.locator(".log-total").inner_text()
-                check(
-                    "点「清除筛选」恢复全部记录",
-                    len(restored) == total and "全部" not in badge_restored,
-                    [len(restored), total, badge_restored],
-                )
+                # 再叠加一个在该结果下必然为空的 Key → 落到空态。
+                # 从现有行里挑一个没有该结果记录的 Key（验收种子 Key 自己带一条失败调用，不能选它）；
+                # 找不到就跳过空态断言，不硬挑一个可能真有该结果记录的 Key。
+                failed_who = {r["who"] for r in filtered}
+                empty_key = next((r["who"] for r in all_rows if r["who"] not in failed_who), None)
+                if empty_key:
+                    await pick_option(1, empty_key)
+                    empty_text = await _read(
+                        page, "() => (document.querySelector('.ui-empty') || {}).innerText || ''"
+                    )
+                    report["target"]["empty_filtered"] = empty_text
+                    check(
+                        "筛选为空时给出空态说明和「清除筛选」",
+                        "没有符合筛选条件的记录" in empty_text and "清除筛选" in empty_text,
+                        empty_text[:120],
+                    )
+                    await page.locator('.ui-empty button:has-text("清除筛选")').click()
+                    await page.wait_for_timeout(500)
+                    restored = await _read(page, ROWS_INFO)
+                    badge_restored = await page.locator(".log-total").inner_text()
+                    check(
+                        "点「清除筛选」恢复全部记录",
+                        len(restored) == total and "全部" not in badge_restored,
+                        [len(restored), total, badge_restored],
+                    )
+                else:
+                    report.setdefault("skipped", []).append(
+                        {"name": "筛选为空的空态断言", "why": "当前日志里找不到没有该结果的 Key"}
+                    )
+                    # 没走空态时结果筛选还开着，先用下拉框清除按钮清掉再测 Key 筛选。
+                    status_sel = page.locator(".log-filters .el-select").nth(0)
+                    await status_sel.locator(".el-select__wrapper").hover()
+                    await page.wait_for_timeout(200)
+                    await status_sel.locator(".el-select__clear").click()
+                    await page.wait_for_timeout(500)
             else:
-                report.setdefault("skipped", []).append(
-                    {"name": "筛选为空的空态断言", "why": "当前日志里找不到没有失败记录的 Key"}
-                )
-                # 没走空态时「失败」筛选还开着，先用下拉框清除按钮清掉再测 Key 筛选。
-                status_sel = page.locator(".log-filters .el-select").nth(0)
-                await status_sel.locator(".el-select__wrapper").hover()
-                await page.wait_for_timeout(200)
-                await status_sel.locator(".el-select__clear").click()
-                await page.wait_for_timeout(500)
+                skip("按结果筛选：只剩所选结果", "当前日志只有一个结果或没有记录，无法筛出子集")
+                skip("筛选为空时给出空态说明和「清除筛选」", "未应用结果筛选")
+                await page.screenshot(path=str(out / "log-filtered.png"), full_page=True)
 
             # 按 Key 筛选：优先用验收种子 Key，只读模式下取当前日志里出现最多的一把 Key。
             who_counts: dict[str, int] = {}
