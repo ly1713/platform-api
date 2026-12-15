@@ -177,6 +177,24 @@ async def main() -> int:
         seeded = _seed(base, token)
         report["target"]["seeded"] = {k: v for k, v in seeded.items() if k != "raw_key"}
 
+    expected_version = os.environ.get("ACCEPTANCE_EXPECT_VERSION", "").strip()
+    if expected_version:
+        if not token:
+            raise SystemExit("ACCEPTANCE_EXPECT_VERSION 需要 ACCEPTANCE_TOKEN（管理员）")
+        st, info = _http(base, "GET", "/api/system/version", token)
+        info = info if isinstance(info, dict) else {}
+        report["target"]["version"] = info
+        check(
+            f"版本接口可用且 app_version = {expected_version}",
+            st == 200 and info.get("app_version") == expected_version,
+            [st, info.get("app_version"), info.get("git_commit")],
+        )
+        check(
+            "数据库迁移已同步（db_in_sync=true）",
+            info.get("db_in_sync") is True,
+            [info.get("db_revision"), info.get("db_head"), info.get("db_in_sync")],
+        )
+
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
         context = await browser.new_context(viewport={"width": 1440, "height": 900})
