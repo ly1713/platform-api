@@ -19,13 +19,22 @@ from app.models import AiModel, AiProvider, ModelAssignment, ModelCallAttempt
 from app.modules import model_protocols
 
 
-WORK_TYPES = ("text_analysis", "cover_classify", "video_understanding", "prefilter")
-# **四个槽位全部可以留空**，留空永远是用户的选择，与执行方、与任何开关都无关。
+WORK_TYPES = (
+    "text_analysis",
+    "cover_classify",
+    "video_understanding",
+    "prefilter",
+    "embedding",
+    "reranking",
+)
+# **所有槽位都可以留空**，留空永远是用户的选择，与执行方、与任何开关都无关。
 # 每个槽位留空的含义都是「这一步不运行」，而不是「配置坏了」：
 # - 初筛（prefilter）本来就是省钱手段，不配就把全文交给主模型；
 # - 视频理解可以不做：不想花这个钱，或者想自己通过 MCP / 外部 Agent 去做；
 # - 文字分析 + 封面判类是「分析 / 拆解 / 理解判类」的必经之路，留空等于那两个
-#   功能整体不工作——但这仍然是一个**合法选择**（只用平台的同步与素材库）。
+#   功能整体不工作——但这仍然是一个**合法选择**（只用平台的同步与素材库）；
+# - 语义检索（embedding）不配 = 素材库只有字面筛选，没有人会因此报错；
+# - 重排（reranking）只是二审，不配就用向量相似度的原序，功能照常可用。
 #
 # 关键约束：留空必须表现为「跳过」（``workflow_engine`` 把步骤标成 skipped），
 # 绝不能落到「调用时找不到模型 → 抛 ModelConfigError → 记成一条失败任务」。
@@ -36,11 +45,24 @@ OPTIONAL_WORK_TYPES = frozenset(WORK_TYPES)
 # 是「什么都不要自动填」，而不是「可以乱填」。真正驱动 ``ready`` 判断的仍是
 # ``required_work_types()``。
 REQUIRED_WORK_TYPES: tuple[str, ...] = tuple(w for w in WORK_TYPES if w not in OPTIONAL_WORK_TYPES)
+# 语义检索的两个槽位与其余四个**不是同一类工作**，这一点必须显式表达，否则
+# 「工作分配」会把它们画成和「文字分析」一样的卡片，用户会以为不配就没素材了。
+#
+# 区别在于：那四个槽位是「加工链路上的一步」——素材进来后按顺序跑，产出写回
+# 素材字段；这两个是「素材库的一个检索能力」——素材不动，只在用户主动搜索时
+# 被调用。所以：
+# - 它们不参与 ``ready`` / ``skipped_work_types`` 判定（不配不影响任何加工步骤）；
+# - 星算登录后的自动配置**不**碰它们（登录不该悄悄开始按次计费地给 9266 条
+#   素材建索引）；
+# - 界面上单独成组，标题说的是「能搜到什么」而不是「会跑什么」。
+RETRIEVAL_WORK_TYPES: tuple[str, ...] = ("embedding", "reranking")
 _WORK_TYPE_LABELS = {
     "text_analysis": "文字分析",
     "cover_classify": "封面判类",
     "video_understanding": "视频理解",
     "prefilter": "初筛（本地小模型）",
+    "embedding": "语义检索（向量）",
+    "reranking": "搜索结果重排",
 }
 _CAPABILITY_REQUIREMENTS = {
     "text_analysis": ("text", "json"),
@@ -48,6 +70,11 @@ _CAPABILITY_REQUIREMENTS = {
     "video_understanding": ("json", "video"),
     # 初筛只读文本、只要 JSON，用小模型即可（本地 Ollama / llama.cpp 都行）。
     "prefilter": ("text", "json"),
+    # 向量模型不吃对话请求，只吃 /v1/embeddings：要求的能力维度只有一个。
+    "embedding": ("embedding",),
+    # 重排模型同样不吃对话，但它自己也没有独立的能力维度可测——判据是型号
+    # 类别。能力表把它写成 ``rerank`` 这一维，候选列表据此过滤。
+    "reranking": ("rerank",),
 }
 
 
@@ -97,8 +124,13 @@ def optional_work_types() -> frozenset[str]:
     刻意不看当前设置：留空能不能做，与执行方是哪一档、漏斗开没开都无关。设置带来的
     差别只影响「留空之后会不会真有步骤被跳过」，那由 ``skipped_work_types`` 单独回答
     ——把它混进这里会让「选项在不在」随设置漂移，用户会以为功能时有时无。
+
+    不含语义检索那两个槽位：它们不是「加工链路上的一步」，「留空」这个说法对它们
+    讲不通（留空不会跳过任何步骤，只是素材库少一个搜索入口）。把它们混进来会让
+    setup state 里凭空多出两个「可留空槽位」，而那份清单是给「哪些加工步骤会跳过」
+    用的，多出来的两位没有后果可言。
     """
-    return OPTIONAL_WORK_TYPES
+    return OPTIONAL_WORK_TYPES - frozenset(RETRIEVAL_WORK_TYPES)
 
 
 def required_work_types() -> tuple[str, ...]:
@@ -135,6 +167,11 @@ def work_type_switched_on(db: Session, work_type: str) -> bool:
 
     开着又没配模型 = 留空会真的让步骤跳过去，得提示；没开着又没配 = 什么都没发生。
     """
+    if work_type in RETRIEVAL_WORK_TYPES:
+        # 检索槽位没有「步骤」可跳过：素材加工完全不经过它们，它们只在用户主动
+        # 搜索时被调用。没配 = 素材库少一个搜索入口，没有任何步骤会因此消失。
+        # 返回 True 会让每条素材都算「有步骤被跳过」，状态条永远卡在「有些步骤会跳过」。
+        return False
     if work_type == "video_understanding":
         return platform_runs_video_understanding(db)
     if work_type == "prefilter":

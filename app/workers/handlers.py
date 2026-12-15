@@ -15,7 +15,7 @@ import logging
 import random
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import events, queue
@@ -431,6 +431,12 @@ async def handle_transcribe(db: Session, payload: dict) -> None:
         asset.process_tier = "basic"
     asset.error = ""
     events.publish("asset_status", {"asset_id": asset_id, "transcribe": "done"}, db=db)
+    # 转录是「这条素材的文字变多了」的主要来源，向量的文字指纹因此过期。
+    # 配了嵌入模型就顺手排一次重建（force 不需要：指纹不等自然重建）；
+    # 没配则什么都不发生——这是用户的明确选择，不是失败。
+    from app.services import semantic_search
+
+    semantic_search.enqueue_asset_index(db, [asset_id])
     db.commit()
     # 下游 analyze / understand / breakdown 由 runner 在转录 job 的 success
     # 终态统一放行；handler 不再维护一套并行的链式触发。
@@ -805,6 +811,123 @@ async def handle_probe_model(db: Session, payload: dict, job=None) -> None:
         raise
 
 
+def _log_embed_result(db: Session, job, detail: dict) -> None:
+    """把建索引的统计写进任务日志。
+
+    ``JobOutcome`` 只有 ok/retry/code/message，装不下 ``indexed/skipped/failed``；
+    这些数字是排查「为什么没索引上」的唯一线索，所以写 TaskLog（流水线详情页
+    读的就是它），而不是塞进 message 里等它被截断。
+
+    没有 job 时（单测直接调 handler）什么都不做——日志是增强项，不能因为
+    少个 job 行就让 handler 崩。
+    """
+    if job is None:
+        return
+    from app.services import foundation
+
+    try:
+        foundation.log_task(
+            db,
+            job.id,
+            "embed_assets",
+            "info",
+            f"向量索引：新增 {detail.get('indexed', 0)} / 跳过 {detail.get('skipped', 0)} / 失败 {detail.get('failed', 0)}",
+            detail=detail,
+        )
+    except Exception:  # noqa: BLE001 日志写入失败不得翻转任务结果
+        logger.exception("向量索引任务日志写入失败，已忽略（任务 #%s）", getattr(job, "id", None))
+
+
+async def handle_embed_assets(db: Session, payload: dict, job=None) -> JobOutcome:
+    """为素材建立/刷新向量索引（语义检索用）。
+
+    两种调用方式：
+    - ``{"asset_ids": [...]}`` 精确建这几条（单条素材加工完顺手建）；
+    - ``{"all": true}`` 扫整个素材库补齐缺的与过期的（用户主动点「建立索引」）。
+    第二条刻意做成**可续**的：一次只处理一批，剩下的重新入队，这样 9k 条素材
+    不会把 worker 的一轮占满十几分钟，也不会因为进程重启前功尽弃。
+
+    续跑靠 ``cursor``（已处理到的素材 id）而不是「做完再看还剩多少未索引」：
+    后者要求每一批都重新算一遍差集，而且**永远扫不到「已有向量但文字变了」**
+    的过期素材——转录晚到、标题被改的素材会一直留着旧向量。``index_assets``
+    自己按 ``content_hash`` 判过期（没变就跳过，不花钱），所以这里索性按 id
+    顺序扫完全表，把「缺的」和「过期的」一并交给它。
+
+    ``force`` 语义仍然是「不管指纹，全部重算」；不带 force 时只重建指纹不等的。
+    """
+    from app.core import queue as queue_mod
+    from app.services import semantic_search
+
+    asset_ids = payload.get("asset_ids")
+    batch_size = int(payload.get("batch_size") or 200)
+    force = bool(payload.get("force"))
+    if isinstance(asset_ids, list) and asset_ids:
+        ids = [int(x) for x in asset_ids if isinstance(x, int) or str(x).isdigit()]
+        result = await semantic_search.index_assets(db, ids, force=force)
+        _log_embed_result(db, job, result.as_dict())
+        return JobOutcome.success()
+
+    if not payload.get("all"):
+        raise queue_mod.NonRetryableJobError("embed_assets 需要 asset_ids 或 all=true")
+
+    resolved = semantic_search.resolve_retrieval_model(db, "embedding")
+    if resolved is None:
+        # 没有向量模型是**用户还没配**，不是任务失败。标记为非重试，让队列别
+        # 反复试三次再告警——那正是「留空被当成故障」的老问题。
+        raise queue_mod.NonRetryableJobError("没有可用的向量模型，语义检索索引已跳过")
+    model_key = resolved[0].model_key
+
+    cursor = int(payload.get("cursor") or 0)
+    pending_stmt = (
+        select(MediaAsset.id)
+        .where(MediaAsset.deleted_at.is_(None), MediaAsset.id > cursor)
+        .order_by(MediaAsset.id)
+        .limit(batch_size)
+    )
+    batch = [int(x) for x in db.scalars(pending_stmt).all()]
+    if not batch:
+        _log_embed_result(
+            db, job, {"indexed": 0, "remaining": 0, "done": True, "model_key": model_key}
+        )
+        return JobOutcome.success()
+
+    result = await semantic_search.index_assets(db, batch, force=force)
+    remaining = int(
+        db.scalar(
+            select(func.count())
+            .select_from(MediaAsset)
+            .where(MediaAsset.deleted_at.is_(None), MediaAsset.id > batch[-1])
+        )
+        or 0
+    )
+    if remaining:
+        # 续跑：cursor 前进到本批最后一条；force/batch_size 原样带上，否则续跑的
+        # 批次会在 force 语义上不同（用户要全量重建，后一半却按指纹跳过）。
+        queue_mod.enqueue(
+            db,
+            "embed_assets",
+            {
+                "all": True,
+                "batch_size": batch_size,
+                "force": force,
+                "cursor": batch[-1],
+                "priority": int(payload.get("priority") or 200),
+            },
+            priority=int(payload.get("priority") or 200),
+        )
+    _log_embed_result(
+        db,
+        job,
+        {
+            **result.as_dict(),
+            "remaining": remaining,
+            "done": not remaining,
+            "model_key": model_key,
+        },
+    )
+    return JobOutcome.success()
+
+
 async def handle_delete_asset(db: Session, payload: dict, job=None) -> JobOutcome:
     from app.services.storage_lifecycle import complete_asset_deletion
 
@@ -824,4 +947,5 @@ HANDLERS = {
     "breakdown": handle_breakdown,
     "probe_model": handle_probe_model,
     "delete_asset": handle_delete_asset,
+    "embed_assets": handle_embed_assets,
 }

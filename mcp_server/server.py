@@ -486,6 +486,40 @@ def search_assets(
 
 
 @tool()
+def semantic_search_assets(
+    query: str,
+    platform: str = "",
+    account_id: int = 0,
+    category: str = "",
+    content_type: str = "",
+    transcribe_status: str = "",
+    top_k: int = 20,
+) -> dict:
+    """按**意思**搜索素材库：说「露营踩坑」能搜到讲装备翻车的视频，不需要标题里出现这些字。
+
+    与 `search_assets`（标题字面匹配）互补：这条靠嵌入模型把每条素材的文字
+    （标题 + 转录）压成向量，按余弦相似度找最近的；配了重排模型会再读一遍重新
+    打分。筛选条件与 `search_assets` 同义——先收窄，再按意思排。
+
+    前置条件是「模型接入 → 工作分配」里配好嵌入模型、且素材建过索引。没配时会
+    返回 409 并说明去哪配——那是**用户的选择**，不是错误，不要当故障重试。
+
+    返回的每条都是和列表页一样的完整素材卡片，另带 `score`（相关度，越大越像）
+    与 `source_text_chars`（这条向量覆盖了多少字）。
+    """
+    return _get(
+        "/api/skills/semantic-search",
+        query=query,
+        platform=platform or None,
+        account_id=account_id or None,
+        category=category or None,
+        content_type=content_type or None,
+        transcribe_status=transcribe_status or None,
+        top_k=top_k,
+    )
+
+
+@tool()
 def get_asset_detail(asset_id: int) -> dict:
     """获取单条素材详情（元数据、互动指标、状态、转录与 AI 摘要/标签）。"""
     return _get(f"/api/skills/assets/{asset_id}")

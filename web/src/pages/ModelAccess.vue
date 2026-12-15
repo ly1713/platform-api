@@ -281,8 +281,11 @@
     </template>
 
     <template v-else-if="tab === 'assignments'">
+      <!-- 加工类槽位：素材进来后按顺序跑，产出写回素材字段。 -->
+      <h2 class="group-head">加工工作</h2>
+      <p class="group-note">素材下载完成后按顺序执行，结果写回素材（摘要、分类、理解报告）。留空即这一步不运行，不会报错。</p>
       <div class="assignment-grid" v-loading="loading">
-        <section v-for="item in assignments" :key="item.work_type" class="ui-panel assignment-card">
+        <section v-for="item in processingAssignments" :key="item.work_type" class="ui-panel assignment-card">
           <div class="ui-panel-head">
             <div>
               <h2>{{ workTitle(item.work_type) }}</h2>
@@ -376,6 +379,88 @@
       <div class="ui-bar">
         <button class="ui-btn" @click="recommend">恢复自动推荐</button>
         <span class="hint">只会补空槽位，不覆盖你已经选好的模型。</span>
+      </div>
+
+      <!-- 检索类槽位：素材不动，只在用户主动搜索时被调用。
+           单独成组而不是混在上面那张网格里，是因为这两件事的**后果完全不同**：
+           加工类不配 = 少了加工结果；检索类不配 = 少了素材库里的一个搜索入口，
+           其余功能一切照常。混在一起会让人以为不配就没有素材了。 -->
+      <h2 class="group-head">素材库检索</h2>
+      <p class="group-note">
+        这两项不给素材加工任何东西，只让素材库能「按意思搜」。素材本身不需要重建，索引另外点一次「建立索引」。
+      </p>
+      <div class="assignment-grid">
+        <section v-for="item in retrievalAssignments" :key="item.work_type" class="ui-panel assignment-card">
+          <div class="ui-panel-head">
+            <div>
+              <h2>{{ workTitle(item.work_type) }}</h2>
+              <div class="hint">{{ workHint(item.work_type) }}</div>
+            </div>
+            <span class="grow" />
+            <span class="ui-badge" :class="assignmentBadge(item).tone">{{ assignmentBadge(item).text }}</span>
+          </div>
+          <div class="ui-panel-body assignment-body">
+            <!-- 「这个模块是干什么的」直接写在卡片上，不靠点开详情才知道。
+                 用户在这之前完全没有渠道了解到嵌入/重排模型的用途。 -->
+            <p v-if="item.missing_capability_note" class="role-note">
+              {{ item.missing_capability_note }}
+            </p>
+            <div v-if="canLeaveEmpty(item)" class="leave-empty">
+              <span class="ui-seg">
+                <button :class="{ on: !isEmpty(item.work_type) }" @click="useModel(item.work_type)">指定模型</button>
+                <button :class="{ on: isEmpty(item.work_type) }" @click="leaveEmpty(item.work_type)">不用</button>
+              </span>
+              <span class="leave-empty-note">
+                {{ isEmpty(item.work_type) ? '不用：对应能力在素材库中不出现，其他功能不受影响。' : '选好模型后保存即生效。' }}
+              </span>
+            </div>
+            <template v-if="!isEmpty(item.work_type) || !canLeaveEmpty(item)">
+              <label>主模型</label>
+              <el-select
+                v-model="draft[item.work_type].primary_model_id"
+                clearable
+                :placeholder="emptyHint(item)"
+                style="width: 100%"
+              >
+                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id">
+                  <span class="opt-row">
+                    <VendorMark :model-key="m.model_key" size="sm" :quiet="false" />
+                    <span>{{ modelLabel(m) }}</span>
+                  </span>
+                </el-option>
+              </el-select>
+              <label>备用模型（可选）</label>
+              <el-select
+                v-model="draft[item.work_type].fallback_model_id"
+                clearable
+                placeholder="不用备用模型"
+                style="width: 100%"
+              >
+                <el-option v-for="m in candidates(item.work_type)" :key="m.id" :label="modelLabel(m)" :value="m.id">
+                  <span class="opt-row">
+                    <VendorMark :model-key="m.model_key" size="sm" :quiet="false" />
+                    <span>{{ modelLabel(m) }}</span>
+                  </span>
+                </el-option>
+              </el-select>
+              <p v-if="!candidates(item.work_type).length" class="vision-empty">
+                没有可用的{{ workTitle(item.work_type) }}模型。这类型号不吃对话请求，能力表把它们标成
+                「非对话模型」是正常的；星算账号登录时已一并导入
+                <code>qwen3-embedding-8b</code> 与 <code>qwen3-reranker-8b</code>，
+                用别家供应商则需要先导入对应的向量 / 重排型号。
+              </p>
+              <div v-if="savedModels(item).length" class="saved-models">
+                <span class="saved-label">当前生效</span>
+                <span v-for="m in savedModels(item)" :key="m.id" class="saved-chip" :class="m.role">
+                  <VendorMark :model-key="m.model_key" size="sm" :quiet="false" />
+                  <span class="saved-name">{{ m.name }}</span>
+                  <span class="saved-role">{{ m.role === 'primary' ? '主' : '备' }}</span>
+                </span>
+              </div>
+            </template>
+            <button class="ui-btn primary" @click="saveAssignment(item.work_type)">保存</button>
+          </div>
+        </section>
       </div>
     </template>
 
@@ -831,7 +916,15 @@ const workNames: Record<string, string> = {
   cover_classify: '封面判类',
   video_understanding: '视频理解',
   prefilter: '初筛（省钱漏斗）',
+  embedding: '语义检索（向量）',
+  reranking: '搜索结果重排',
 }
+
+// 「加工类」与「检索类」是两类不同的工作，混在一张网格里会误导用户。
+// 加工类：素材进来后按顺序跑，产出写回素材字段，不配就少一些加工结果。
+// 检索类：素材不动，只在用户主动搜索时被调用，不配就少一个搜索入口。
+const processingAssignments = computed(() => assignments.value.filter((a) => !a.retrieval))
+const retrievalAssignments = computed(() => assignments.value.filter((a) => a.retrieval))
 
 function workTitle(type: string) {
   return workNames[type] || type
@@ -865,6 +958,10 @@ function useModel(workType: string) {
 }
 
 function emptyHint(item: AssignmentOut) {
+  // 检索槽位没有「留空 = 这一步不运行」的说法（它们不在加工链路上），
+  // 说「选择模型」即可，别把「不运行」这种会让人以为加工停摆的词带进去。
+  if (item.work_type === 'embedding') return '选择一个向量模型'
+  if (item.work_type === 'reranking') return '选择一个重排模型'
   return item.optional ? '留空 = 这一步不运行' : '选择主模型'
 }
 
@@ -900,6 +997,9 @@ function assignmentBadge(item: AssignmentOut) {
     if (!item.primary_configured) return { tone: 'warn', text: '仅备用模型' }
     return { tone: 'ok', text: '已手动配置' }
   }
+  // 检索槽位没配不是「已留空（不运行）」——它没有步骤可跳过，只是素材库少一个
+  // 搜索入口。用「未启用」说清性质，别让用户以为有个加工步骤停摆了。
+  if (item.retrieval) return { tone: '', text: '未启用' }
   if (!canLeaveEmpty(item)) return { tone: 'warn', text: '未配置' }
   // 留空是用户的选择，但「这一步会跳过去」比「已留空」更要紧，所以用警告色区分。
   return emptyHasConsequence(item)
@@ -950,6 +1050,8 @@ function workHint(type: string) {
   if (type === 'text_analysis') return '读文字，不需要看画面。分析速览（摘要 + 标签）与爆款拆解都走这里；拆解吃的是转录和视频理解的结论，所以值得分配一个更强的模型。留空则这两个功能都不产出'
   if (type === 'cover_classify') return '读文字，也能看封面图，输出分类结果。留空则视频理解不判类、统一用通用模板，理解本身仍会产出'
   if (type === 'prefilter') return '便宜的模型先读一遍转录，判断这条值不值得往下走；不值得就不花主模型的钱'
+  if (type === 'embedding') return '把素材的标题和转录变成向量，让素材库能按意思搜。它不生成任何内容，只决定你搜得到什么'
+  if (type === 'reranking') return '向量给出候选后，它再把每条候选读一遍重新打分。比向量准，尤其短查询；不配就直接用向量排序'
   return '真正看视频画面，结合转录输出结构化理解'
 }
 
@@ -1413,8 +1515,12 @@ async function loginXingsuan() {
 // 只有「必须配、且确实空着」的槽位才值得发一次自动分配请求。留空即不运行的槽位
 // （执行方为外派/关闭时的视频理解、初筛）不算空槽——替用户补一个模型等于替他做了
 // 一个他明确没做的选择，还会在每次打开页面时记一条审计。
+// 检索槽位同样不算：自动分配只该补加工链路，悄悄给 9k 条素材开始建索引是最贵的
+// 那种「帮用户做主」。
 const missingAssignment = computed(() =>
-  (assignments.value || []).some((row: any) => !row.primary_model_id && !row.optional),
+  (assignments.value || []).some(
+    (row: any) => !row.retrieval && !row.primary_model_id && !row.optional,
+  ),
 )
 
 /** 探测跑完（或用户中途回来）时补齐空槽位；后端可重放，所以轮询和收尾都调它。 */
@@ -1938,6 +2044,40 @@ onBeforeUnmount(() => window.clearTimeout(probePollTimer))
   line-height: 1.5;
 }
 .vision-empty { color: var(--warn, #b7791f); font-size: var(--fs-sm); line-height: 1.5; margin: 0; }
+/* 分组标题：加工工作 / 素材库检索。用文字层级区分，不加卡片外壳——
+   两组之间的差别是「语义上的」，再套一层框只会让页面更碎。 */
+.group-head {
+  margin: var(--sp-6) 0 var(--sp-2);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--ink);
+}
+.group-head:first-child { margin-top: 0; }
+.group-note {
+  margin: 0 0 var(--sp-4);
+  max-width: 72ch;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+/* 「这个模型是干什么用的」：检索类卡片的核心说明，读一遍就该知道配它能得到什么。
+   用背景色块而不是侧边色条——侧边条是装饰，这里要的是「正文的一等公民」。 */
+.role-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-sm, 6px);
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+.role-note code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--surface-3, rgba(0, 0, 0, 0.06));
+}
 .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
 .dim { color: var(--muted); margin-top: 2px; }
 .detail-row td { background: var(--surface-2); }

@@ -63,7 +63,7 @@ def test_mcp_tools_all_registered():
         "list_subscriptions", "trigger_sync", "list_followed_creators",
         "refresh_followed_creators", "update_followed_creator",
         "list_sync_switches", "update_sync_switch",
-        "search_assets", "get_asset_detail", "get_transcript", "get_article",
+        "search_assets", "semantic_search_assets", "get_asset_detail", "get_transcript", "get_article",
         "get_asset_comments", "get_breakdown", "get_understanding",
         "process_asset", "delete_asset", "refresh_asset_metrics",
         "get_analytics", "get_creator_analytics", "get_keyword_analytics",

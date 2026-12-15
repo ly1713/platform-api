@@ -101,6 +101,13 @@ SKILL_TOOLS: tuple[dict, ...] = (
         "summary": "搜索素材库内容及其加工状态",
     },
     {
+        "name": "semantic_search_assets",
+        "method": "GET",
+        "path": "/api/skills/semantic-search",
+        "scope": "read",
+        "summary": "按意思搜索素材（标题+转录向量召回，配了重排则二审；需先配嵌入模型并建索引）",
+    },
+    {
         "name": "get_transcript",
         "method": "GET",
         "path": "/api/skills/assets/{asset_id}/transcript",

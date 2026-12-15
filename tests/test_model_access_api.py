@@ -665,23 +665,40 @@ def test_changing_model_protocol_marks_capabilities_stale(client, session):
 
 
 def test_every_slot_can_be_left_empty(client, session):
-    """**四个槽位全部**允许留空：留空即那一步不运行，不算「配置未完成」。
+    """**加工槽位全部**允许留空：留空即那一步不运行，不算「配置未完成」。
 
     曾经只有初筛和视频理解可留空，文字分析与封面判类被强制必配。那意味着
     「所有模型都能留空」这句话是不成立的——用户配到一半停下，看到的是红色的
     「分配不完整」。现在留空是每个槽位都有的合法选择。
+
+    注意 ``leave_empty_work_types`` 只列**加工槽位**：语义检索那两个槽位虽然
+    同样可以不配，但「留空」对它们讲不通（它们不在加工链路上，不配不会跳过任何
+    步骤），所以不出现在这份「哪些步骤会跳过」的清单里。
     """
-    from app.services.model_access_service import OPTIONAL_WORK_TYPES, WORK_TYPES
+    from app.services.model_access_service import (
+        OPTIONAL_WORK_TYPES,
+        RETRIEVAL_WORK_TYPES,
+        WORK_TYPES,
+    )
 
     assert OPTIONAL_WORK_TYPES == frozenset(WORK_TYPES)
     assert set(WORK_TYPES) == {
-        "text_analysis", "cover_classify", "video_understanding", "prefilter",
+        "text_analysis",
+        "cover_classify",
+        "video_understanding",
+        "prefilter",
+        "embedding",
+        "reranking",
     }
+    assert set(RETRIEVAL_WORK_TYPES) == {"embedding", "reranking"}
 
     state = client.get("/api/model-access/assignments").json()["setup_state"]
     # 一个都没配，但它们是「可留空」，不该出现在「必配但缺失」列表里。
     assert state["missing_work_types"] == []
-    assert set(state["leave_empty_work_types"]) == set(WORK_TYPES)
+    assert set(state["leave_empty_work_types"]) == set(WORK_TYPES) - set(RETRIEVAL_WORK_TYPES)
+    # 检索槽位没配 = 素材库少一个搜索入口，不是「有步骤会跳过」。
+    assert "embedding" not in state["skipped_work_types"]
+    assert "reranking" not in state["skipped_work_types"]
 
 
 def test_left_empty_video_slot_is_a_choice_not_a_defect(client, session):

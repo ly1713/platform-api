@@ -345,6 +345,132 @@ def video_request(
     )
 
 
+def embeddings_request(
+    provider,
+    model: str,
+    texts: list[str],
+    *,
+    api_key: str,
+    protocol: str | None = None,
+) -> ProtocolRequest:
+    """构建一次「文字 → 向量」请求（``POST /embeddings``）。
+
+    为什么单独一个函数而不复用 ``chat_request``：向量接口的契约完全不同——
+    请求体是 ``{"model", "input"}``，响应是 ``{"data": [{"embedding": [...]}]}``，
+    既没有 ``messages`` 也没有 ``choices``。把它塞进对话路径只会在解析阶段炸，
+    而那种失败看起来像「模型坏了」，其实是走错了端点。
+
+    只有 OpenAI 兼容协议有这套端点。Anthropic 没有公开的 embeddings API，
+    Gemini 的批量嵌入是另一个契约（``:batchEmbedContents``）且本项目尚未接入，
+    所以这里对非 openai 协议直接抛 ``UnsupportedCapabilityError``——让调用方
+    把「这个模型干不了这活」说清楚，而不是发一个注定 404 的请求。
+    """
+    name = validate_protocol(protocol) if protocol else _protocol(provider)
+    if name != "openai":
+        raise UnsupportedCapabilityError(
+            f"{name} 协议没有兼容 OpenAI 的 /embeddings 端点，不能做文字向量化",
+            error_class="unsupported_capability",
+        )
+    body = {"model": model, "input": list(texts)}
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return ProtocolRequest(_openai_url(provider.base_url, "/embeddings"), headers, body)
+
+
+def rerank_request(
+    provider,
+    model: str,
+    query: str,
+    documents: list[str],
+    *,
+    api_key: str,
+    protocol: str | None = None,
+    top_n: int | None = None,
+) -> ProtocolRequest:
+    """构建一次「重排打分」请求（``POST /rerank``）。
+
+    请求/响应契约沿用业界事实标准（Cohere 定义、Jina 与各中转站跟随）：
+
+        {"model": m, "query": q, "documents": [..], "top_n": n}
+        → {"results": [{"index": i, "relevance_score": s}, ...]}
+
+    重排**不产出向量**：它吃「查询 + 候选文档」成对输入，输出的是分数。所以它
+    不能被当成向量模型去建索引，两者在能力表里也刻意分开（见 model_catalog）。
+    """
+    name = validate_protocol(protocol) if protocol else _protocol(provider)
+    if name != "openai":
+        raise UnsupportedCapabilityError(
+            f"{name} 协议没有兼容的 /rerank 端点，不能做重排",
+            error_class="unsupported_capability",
+        )
+    body: dict[str, Any] = {"model": model, "query": query, "documents": list(documents)}
+    if top_n is not None:
+        body["top_n"] = int(top_n)
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return ProtocolRequest(_openai_url(provider.base_url, "/rerank"), headers, body)
+
+
+def parse_embeddings_response(data: dict) -> list[list[float]]:
+    """解析向量响应，按 ``index`` 还原成与入参同序的向量列表。
+
+    上游不保证 ``data`` 按入参顺序返回（OpenAI 官方就是按 ``index`` 字段排的），
+    直接按数组顺序取会把「第 2 句的向量」当成「第 1 句的」，搜索结果从此错位
+    且完全无声。这里显式按 index 落位，缺项直接报错。
+    """
+    items = data.get("data") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        raise SchemaMismatchError("向量响应里没有 data")
+    out: list[list[float] | None] = [None] * len(items)
+    for position, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise SchemaMismatchError("向量响应的 data 元素不是对象")
+        vector = item.get("embedding")
+        if not isinstance(vector, list) or not vector:
+            raise SchemaMismatchError("向量响应缺少 embedding 数组")
+        try:
+            values = [float(x) for x in vector]
+        except (TypeError, ValueError) as exc:
+            raise SchemaMismatchError("向量里含有非数值") from exc
+        index = item.get("index")
+        slot = int(index) if isinstance(index, int) and 0 <= index < len(out) else position
+        out[slot] = values
+    if any(v is None for v in out):
+        raise SchemaMismatchError("向量响应条数与请求不符")
+    return [v for v in out if v is not None]
+
+
+def parse_rerank_response(data: dict) -> list[dict]:
+    """解析重排响应成 ``[{"index": i, "score": s}, ...]``，按分数降序。
+
+    兼容两种在线实际存在的字段名：Cohere/Jina 用 ``relevance_score``，
+    部分网关只给 ``score``。都没有就报错，不猜成 0——把「上游没给分数」
+    当成「分数是 0」会让重排结果看起来像是全部不相关。
+    """
+    items = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        raise SchemaMismatchError("重排响应里没有 results")
+    out: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise SchemaMismatchError("重排响应的 results 元素不是对象")
+        raw_score = item.get("relevance_score", item.get("score"))
+        if raw_score is None:
+            raise SchemaMismatchError("重排结果缺少 relevance_score / score")
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError) as exc:
+            raise SchemaMismatchError("重排分数不是数值") from exc
+        index = item.get("index")
+        if not isinstance(index, int):
+            raise SchemaMismatchError("重排结果缺少 index")
+        out.append({"index": index, "score": score})
+    out.sort(key=lambda row: row["score"], reverse=True)
+    return out
+
+
 def list_models_request(provider, *, api_key: str) -> ProtocolRequest:
     """构建供应商模型清单请求。
 

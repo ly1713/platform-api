@@ -408,6 +408,8 @@ export interface AssignmentOut {
   "empty_skips_steps"?: boolean
   "optional"?: boolean
   "required_capabilities"?: string[]
+  "retrieval"?: boolean
+  "missing_capability_note"?: string
 }
 
 /** AuthStatus */
@@ -888,6 +890,13 @@ export interface FsRootsOut {
 /** HTTPValidationError */
 export interface HTTPValidationError {
   "detail"?: ValidationError[]
+}
+
+/** IndexBody */
+export interface IndexBody {
+  "asset_ids"?: number[]
+  "all"?: boolean
+  "force"?: boolean
 }
 
 /** JobLogsOut */
@@ -1458,6 +1467,87 @@ export interface RuntimeCapabilityOut {
   "detail": string
   "fix": string
   "user_message"?: string
+}
+
+/** SemanticClearOut */
+export interface SemanticClearOut {
+  "ok"?: boolean
+  "removed"?: number
+}
+
+/** SemanticHit */
+export interface SemanticHit {
+  "asset_id": number
+  "content_id": number
+  "platform": string
+  "account_id"?: number | null
+  "content_type": string
+  "title": string
+  "author_name": string
+  "author_id": string
+  "author_avatar"?: string
+  "author_avatar_url"?: string
+  "author_home_url"?: string
+  "cover_url"?: string
+  "cover_allowed"?: boolean
+  "has_cover"?: boolean
+  "url"?: string
+  "published_at"?: string | null
+  "created_at"?: string | null
+  "synced_at"?: string | null
+  "duration_sec"?: number
+  "auto_category"?: string
+  "category_confidence"?: number
+  "source_kind"?: string
+  "size_bytes"?: number
+  "playable"?: boolean
+  "tier"?: string
+  "download_status": string
+  "error"?: string
+  "transcribe_status": string
+  "analyze_status": string
+  "understand_status": string
+  "metrics"?: AssetMetrics | null
+  "score"?: number
+  "source_text_chars"?: number
+}
+
+/** SemanticIndexOut */
+export interface SemanticIndexOut {
+  "ok"?: boolean
+  "job_id"?: number
+  "queued"?: number
+}
+
+/** SemanticSearchBody */
+export interface SemanticSearchBody {
+  "query"?: string
+  "top_k"?: number
+  "platform"?: string | null
+  "account_id"?: number | null
+  "category"?: string | null
+  "content_type"?: string | null
+  "transcribe_status"?: string | null
+}
+
+/** SemanticSearchOut */
+export interface SemanticSearchOut {
+  "items": SemanticHit[]
+  "count": number
+  "reranked"?: boolean
+  "vector_model"?: string
+  "rerank_model"?: string
+}
+
+/** SemanticStatusOut */
+export interface SemanticStatusOut {
+  "model_key"?: string
+  "ready"?: boolean
+  "asset_total"?: number
+  "indexed"?: number
+  "missing"?: number
+  "rerank_model_key"?: string
+  "reason"?: string
 }
 
 /** SetupRequest */
@@ -2228,6 +2318,16 @@ export interface ApiPaths {
   "/api/platforms": {
     "GET": "list_platforms_api_platforms_get"
   }
+  "/api/semantic/index": {
+    "POST": "semantic_index_api_api_semantic_index_post"
+    "DELETE": "semantic_clear_index_api_semantic_index_delete"
+  }
+  "/api/semantic/search": {
+    "POST": "semantic_search_api_api_semantic_search_post"
+  }
+  "/api/semantic/status": {
+    "GET": "semantic_status_api_semantic_status_get"
+  }
   "/api/skills/accounts": {
     "GET": "skill_list_accounts_api_skills_accounts_get"
   }
@@ -2337,6 +2437,9 @@ export interface ApiPaths {
   }
   "/api/skills/jobs/{job_id}/retry": {
     "POST": "skill_retry_job_api_skills_jobs__job_id__retry_post"
+  }
+  "/api/skills/semantic-search": {
+    "GET": "skill_semantic_search_api_skills_semantic_search_get"
   }
   "/api/skills/subscriptions": {
     "GET": "skill_list_subscriptions_api_skills_subscriptions_get"
@@ -2538,6 +2641,10 @@ export type get_job_logs_api_pipeline_jobs_job_id_logs_getResponse = JobLogsOut
 export type retry_job_api_pipeline_jobs_job_id_retry_postResponse = AlertActionOut
 export type queue_summary_api_pipeline_summary_getResponse = Record<string, Record<string, number>>
 export type list_platforms_api_platforms_getResponse = PlatformInfo[]
+export type semantic_index_api_api_semantic_index_postResponse = SemanticIndexOut
+export type semantic_clear_index_api_semantic_index_deleteResponse = SemanticClearOut
+export type semantic_search_api_api_semantic_search_postResponse = SemanticSearchOut
+export type semantic_status_api_semantic_status_getResponse = SemanticStatusOut
 export type skill_update_cookie_api_skills_accounts_cookie_postResponse = CookieUpdateOut
 export type list_subscriptions_api_subscriptions_getResponse = SubscriptionOut[]
 export type create_subscription_api_subscriptions_postResponse = SubscriptionOut
@@ -2678,6 +2785,10 @@ export interface ApiResponses {
   "retry_job_api_pipeline_jobs__job_id__retry_post": retry_job_api_pipeline_jobs_job_id_retry_postResponse
   "queue_summary_api_pipeline_summary_get": queue_summary_api_pipeline_summary_getResponse
   "list_platforms_api_platforms_get": list_platforms_api_platforms_getResponse
+  "semantic_index_api_api_semantic_index_post": semantic_index_api_api_semantic_index_postResponse
+  "semantic_clear_index_api_semantic_index_delete": semantic_clear_index_api_semantic_index_deleteResponse
+  "semantic_search_api_api_semantic_search_post": semantic_search_api_api_semantic_search_postResponse
+  "semantic_status_api_semantic_status_get": semantic_status_api_semantic_status_getResponse
   "skill_update_cookie_api_skills_accounts_cookie_post": skill_update_cookie_api_skills_accounts_cookie_postResponse
   "list_subscriptions_api_subscriptions_get": list_subscriptions_api_subscriptions_getResponse
   "create_subscription_api_subscriptions_post": create_subscription_api_subscriptions_postResponse
@@ -2753,6 +2864,8 @@ export type provider_import_models_api_model_access_providers_import_models_post
 export type preview_models_api_model_access_providers_preview_models_postBody = PreviewModelsBody
 export type patch_provider_api_model_access_providers_provider_id_patchBody = ProviderPatch
 export type xingsuan_login_api_model_access_xingsuan_login_postBody = XingsuanLoginIn
+export type semantic_index_api_api_semantic_index_postBody = IndexBody
+export type semantic_search_api_api_semantic_search_postBody = SemanticSearchBody
 export type skill_update_cookie_api_skills_accounts_cookie_postBody = CookieUpdateBody
 export type skill_update_sync_switch_api_skills_accounts_account_id_sync_switches_postBody = SkillSyncSwitchBody
 export type skill_export_assets_api_skills_assets_export_postBody = ExportRequest
@@ -2814,6 +2927,8 @@ export interface ApiRequestBodies {
   "preview_models_api_model_access_providers_preview_models_post": preview_models_api_model_access_providers_preview_models_postBody
   "patch_provider_api_model_access_providers__provider_id__patch": patch_provider_api_model_access_providers_provider_id_patchBody
   "xingsuan_login_api_model_access_xingsuan_login_post": xingsuan_login_api_model_access_xingsuan_login_postBody
+  "semantic_index_api_api_semantic_index_post": semantic_index_api_api_semantic_index_postBody
+  "semantic_search_api_api_semantic_search_post": semantic_search_api_api_semantic_search_postBody
   "skill_update_cookie_api_skills_accounts_cookie_post": skill_update_cookie_api_skills_accounts_cookie_postBody
   "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post": skill_update_sync_switch_api_skills_accounts_account_id_sync_switches_postBody
   "skill_export_assets_api_skills_assets_export_post": skill_export_assets_api_skills_assets_export_postBody
@@ -2871,6 +2986,8 @@ export interface ApiRequiredBodyOperations {
   "preview_models_api_model_access_providers_preview_models_post": true
   "patch_provider_api_model_access_providers__provider_id__patch": true
   "xingsuan_login_api_model_access_xingsuan_login_post": true
+  "semantic_index_api_api_semantic_index_post": true
+  "semantic_search_api_api_semantic_search_post": true
   "skill_update_cookie_api_skills_accounts_cookie_post": true
   "skill_update_sync_switch_api_skills_accounts__account_id__sync_switches_post": true
   "skill_export_assets_api_skills_assets_export_post": true
@@ -3328,6 +3445,9 @@ export interface ApiQueryParams {
   "limit"?: number
   "after_id"?: number
 }
+  "semantic_clear_index_api_semantic_index_delete": {
+  "model_key"?: string | null
+}
   "skill_start_qr_login_api_skills_accounts_qr_login_post": {
   "platform": string
   "account_id"?: number | null
@@ -3390,6 +3510,15 @@ export interface ApiQueryParams {
   "skill_get_job_api_skills_jobs__job_id__get": {
   "include_logs"?: boolean
   "log_limit"?: number
+}
+  "skill_semantic_search_api_skills_semantic_search_get": {
+  "query": string
+  "platform"?: string | null
+  "account_id"?: number | null
+  "category"?: string | null
+  "content_type"?: string | null
+  "transcribe_status"?: string | null
+  "top_k"?: number
 }
   "skill_list_subscriptions_api_skills_subscriptions_get": {
   "platform"?: string | null
@@ -3537,6 +3666,10 @@ export const apiRoutes = {
   "retry_job_api_pipeline_jobs__job_id__retry_post": { method: "POST", path: "/api/pipeline/jobs/{job_id}/retry" },
   "queue_summary_api_pipeline_summary_get": { method: "GET", path: "/api/pipeline/summary" },
   "list_platforms_api_platforms_get": { method: "GET", path: "/api/platforms" },
+  "semantic_index_api_api_semantic_index_post": { method: "POST", path: "/api/semantic/index" },
+  "semantic_clear_index_api_semantic_index_delete": { method: "DELETE", path: "/api/semantic/index" },
+  "semantic_search_api_api_semantic_search_post": { method: "POST", path: "/api/semantic/search" },
+  "semantic_status_api_semantic_status_get": { method: "GET", path: "/api/semantic/status" },
   "skill_list_accounts_api_skills_accounts_get": { method: "GET", path: "/api/skills/accounts" },
   "skill_update_cookie_api_skills_accounts_cookie_post": { method: "POST", path: "/api/skills/accounts/cookie" },
   "skill_start_qr_login_api_skills_accounts_qr_login_post": { method: "POST", path: "/api/skills/accounts/qr-login" },
@@ -3575,6 +3708,7 @@ export const apiRoutes = {
   "skill_list_jobs_api_skills_jobs_get": { method: "GET", path: "/api/skills/jobs" },
   "skill_get_job_api_skills_jobs__job_id__get": { method: "GET", path: "/api/skills/jobs/{job_id}" },
   "skill_retry_job_api_skills_jobs__job_id__retry_post": { method: "POST", path: "/api/skills/jobs/{job_id}/retry" },
+  "skill_semantic_search_api_skills_semantic_search_get": { method: "GET", path: "/api/skills/semantic-search" },
   "skill_list_subscriptions_api_skills_subscriptions_get": { method: "GET", path: "/api/skills/subscriptions" },
   "skill_trigger_sync_api_skills_subscriptions__subscription_id__sync_post": { method: "POST", path: "/api/skills/subscriptions/{subscription_id}/sync" },
   "list_subscriptions_api_subscriptions_get": { method: "GET", path: "/api/subscriptions" },

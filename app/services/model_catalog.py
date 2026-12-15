@@ -53,8 +53,13 @@ def _catalog_ttl() -> float:
     except (TypeError, ValueError):
         return float(CATALOG_TTL_SECONDS)
 
-# 本仓库的 4 个能力维度，与 ai_model.capabilities 的键一致。
-CAPABILITY_KEYS = ("text", "json", "image", "video")
+# 本仓库的能力维度，与 ai_model.capabilities 的键一致。
+#
+# ``embedding`` 是第五个维度，语义与其他四个不同：它表示「能把文字变成向量」，
+# 走的是 ``/v1/embeddings`` 而不是对话接口。对话模型的 embedding 维度恒为
+# ``False``（不是「不知道」），向量模型的前四个维度同理恒为 ``False``。
+# 两者互斥，这正是不该把它们塞进同一个工作槽位的原因。
+CAPABILITY_KEYS = ("text", "json", "image", "video", "embedding", "rerank")
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,11 @@ class CatalogEntry:
     json: bool | None = None
     image: bool | None = None
     video: bool | None = None
+    # 能不能把文字变成向量（走 /v1/embeddings，不吃对话请求）。
+    embedding: bool | None = None
+    # 能不能给候选结果重新打分（走 /v1/rerank）。与 embedding 互斥：
+    # 重排吃成对输入、输出分数，不产出向量，两者不能互相顶替。
+    rerank: bool | None = None
     # 目录里的型号类别：chat/embedding/image/video/reranking/transcription/...
     kind: str = "chat"
     temperature: bool | None = None
@@ -89,19 +99,31 @@ class CatalogEntry:
 # ``structured_output``），并在 NAS 上人工核对过。改这里时请一并写清依据。
 # ---------------------------------------------------------------------------
 def _chat(*, image: bool, video: bool = False, json: bool = True, temperature: bool = True) -> dict:
+    # 对话模型一律不是向量/重排模型：这两个 False 是**结论**，不是「没依据」。
     return {
         "text": True,
         "json": json,
         "image": image,
         "video": video,
+        "embedding": False,
+        "rerank": False,
         "kind": "chat",
         "temperature": temperature,
     }
 
 
-def _kind_only(kind: str) -> dict:
+def _kind_only(kind: str, *, embedding: bool = False) -> dict:
     """非对话型号：连 text 都不成立（它们不接受对话请求）。"""
-    return {"text": False, "json": False, "image": False, "video": False, "kind": kind, "temperature": False}
+    return {
+        "text": False,
+        "json": False,
+        "image": False,
+        "video": False,
+        "embedding": embedding,
+        "rerank": kind == "reranking",
+        "kind": kind,
+        "temperature": False,
+    }
 
 
 BUILTIN_ROWS: dict[str, dict] = {
@@ -139,7 +161,10 @@ BUILTIN_ROWS: dict[str, dict] = {
     "qwen3.8-flash": _chat(image=True, video=True, json=True, temperature=True),
     "qwen3.8-max": _chat(image=True, video=True, json=True, temperature=True),
     # --- 非对话型号：按名字就能判死，不需要探测，也不该报「400 Bad Request」 ---
-    "qwen3-embedding-8b": _kind_only("embedding"),
+    # 注意 embedding 与 reranking 的区别：只有 embedding 类能「把文字变向量」，
+    # 重排模型吃的是 (查询, 候选) 成对输入，输出是分数而不是向量，所以这里
+    # embedding=False。把它当成向量模型去建索引会拿到 400。
+    "qwen3-embedding-8b": _kind_only("embedding", embedding=True),
     "qwen3-reranker-8b": _kind_only("reranking"),
     "gpt-image-2": _kind_only("image"),
     "gpt-image-2.5": _kind_only("image"),
@@ -159,8 +184,8 @@ BUILTIN_ROWS: dict[str, dict] = {
 # 非对话 type → 面向用户的说明。写在这里而不是拼字符串，是为了让页面和日志
 # 说同一句话。
 KIND_LABELS = {
-    "embedding": "向量模型，不做对话",
-    "reranking": "重排模型，不做对话",
+    "embedding": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+    "reranking": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
     "image": "图片生成模型，不做对话（应走 /v1/images/generations）",
     "video": "视频生成模型，不做对话",
     "transcription": "转写模型，不做对话",
@@ -180,6 +205,8 @@ def _from_row(row: dict, *, matched: str) -> CatalogEntry:
         json=row.get("json"),
         image=row.get("image"),
         video=row.get("video"),
+        embedding=row.get("embedding"),
+        rerank=row.get("rerank"),
         kind=str(row.get("kind") or "chat"),
         temperature=row.get("temperature"),
         matched=matched,
@@ -301,6 +328,10 @@ def _entry_from_records(records: Iterable[dict]) -> CatalogEntry | None:
         json=best.get("structured_output") if isinstance(best.get("structured_output"), bool) else None,
         image=bool(is_chat and "image" in inputs),
         video=bool(is_chat and "video" in inputs),
+        # 三类分开：「明确是向量模型」→True；「明确是对话/生成类」→False（结论，
+        # 不是缺失）；「目录没说类型」→None（不知道，绝不猜）。
+        embedding=True if kind == "embedding" else (None if kind == "unknown" else False),
+        rerank=True if kind == "reranking" else (None if kind == "unknown" else False),
         kind="chat" if is_chat else kind,
         temperature=best.get("temperature") if isinstance(best.get("temperature"), bool) else None,
         matched=str(best.get("id") or best.get("canonical_model_id") or ""),
@@ -339,6 +370,10 @@ def describe(entry: CatalogEntry | None) -> str:
         return "能力表未收录，无法判断"
     if entry.kind not in ("chat", "unknown"):
         return KIND_LABELS.get(entry.kind, f"{entry.kind} 类模型")
+    if entry.kind == "chat" and entry.embedding:
+        return "向量模型，走 /v1/embeddings，不做对话"
+    if entry.kind == "chat" and entry.rerank:
+        return "重排模型，走 /v1/rerank，不做对话"
     if entry.kind == "unknown" and entry.text is False:
         # 聚合站上常见「什么都能干」的型号名（omni 之类），目录没给 type。
         # 说清「不知道」比编一个结论诚实。

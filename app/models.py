@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -554,6 +555,49 @@ class AnalysisResult(Base):
     routing: Mapped[dict] = mapped_column(JSON, default=dict)
     prompt_version: Mapped[str] = mapped_column(String(32), default="v1")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AssetEmbedding(Base):
+    """一条素材的文字向量，供语义检索用。
+
+    为什么不用 pgvector / sqlite-vec：本项目同时跑 PostgreSQL（NAS，生产）和
+    SQLite（桌面版），而 pgvector 是需要单独安装的扩展、sqlite-vec 是第三方
+    动态库，两者都没法在「同一份迁移 + 同一个二进制」里同时满足。素材量级
+    （实测量 9266 条）下，把向量当 float32 二进制存进来、查询时用 numpy 算
+    余弦相似度，单次查询是毫秒级——引入扩展换来的性能在这个规模上换不到体感，
+    却会立刻制造「桌面版用不了」的分裂。向量维度不固定（各家 256/768/1024/
+    1536 都有），所以维度单独存一列，查询时按维度过不同的 candidate 集合。
+
+    ``content_hash`` 是建索引时的文字指纹：转录补上了、标题改了、或者换了
+    嵌入模型，哈希都会变，据此判定「这条向量过期了」并重建，而不是让用户手动
+    清库。``source_text_chars`` 只用于页面显示「这条向量覆盖了多少字」，排查
+    「为什么搜不到」时第一眼看的就是它。
+    """
+
+    __tablename__ = "asset_embedding"
+    __table_args__ = (
+        UniqueConstraint("asset_id", "model_key", name="uq_asset_embedding_asset_model"),
+        Index("ix_asset_embedding_model_dim", "model_key", "dim"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("media_asset.id", ondelete="CASCADE"), index=True
+    )
+    # 产出这条向量的型号。换模型必须重建：不同模型的向量空间不可比，
+    # 混在一起算余弦会得到「看起来有结果但全是噪声」——比报错更糟。
+    model_key: Mapped[str] = mapped_column(String(200))
+    provider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_provider.id", ondelete="SET NULL"), nullable=True
+    )
+    dim: Mapped[int] = mapped_column(Integer)
+    # float32 小端序拼接的原始字节。存二进制不存 JSON 数组：同样 1024 维，
+    # JSON 是 4KB 级文本、解析要几十毫秒，二进制是 4KB 定长、numpy 直接零拷贝。
+    vector: Mapped[bytes] = mapped_column(LargeBinary)
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+    source_text_chars: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 # ============================================================

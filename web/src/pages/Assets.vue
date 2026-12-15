@@ -2,7 +2,10 @@
   <div class="ui-page">
     <div class="ui-head">
       <h1>素材库</h1>
-      <span class="sub">共 {{ total }} 条 · 视频可播放，文章可阅读</span>
+      <span v-if="semActive" class="sub">
+        「{{ semAsked }}」找到 {{ total }} 条 · 按相关度排序
+      </span>
+      <span v-else class="sub">共 {{ total }} 条 · 视频可播放，文章可阅读</span>
       <div class="grow" />
       <button class="ui-btn" @click="load">刷新</button>
       <button class="ui-btn" @click="importDialog = true">导入文章</button>
@@ -11,6 +14,61 @@
       </button>
       <button class="ui-btn" :disabled="!selected.length" @click="exportSel('json')">导出 JSON</button>
     </div>
+
+    <!-- 按意思搜：与筛选条件叠加，不改列表组件，只换排序依据 -->
+    <section v-if="!DEMO_MODE" class="sem-bar" :class="{ idle: !semReady }">
+      <template v-if="semReady">
+        <div class="sem-title">
+          <span class="sem-k">按意思搜</span>
+          <span class="sem-hint">说一句你想找什么，比如「露营踩坑」；标题里没有这些字也能搜到</span>
+        </div>
+        <div class="sem-row">
+          <input
+            v-model="semQuery"
+            class="sem-input"
+            type="search"
+            placeholder="想找什么内容？"
+            :disabled="semBusy"
+            @keyup.enter="runSemSearch"
+          />
+          <button class="ui-btn primary" :disabled="semBusy || !semQuery.trim()" @click="runSemSearch">
+            {{ semBusy ? '搜着…' : '搜索' }}
+          </button>
+          <button v-if="semActive" class="ui-btn" @click="exitSemSearch">退出语义搜索</button>
+        </div>
+        <div class="sem-meta">
+          <span v-if="semCovered" class="ui-badge" :class="semStatus?.missing ? 'warn' : 'ok'">{{ semCovered }}</span>
+          <button
+            v-if="semStatus?.missing"
+            class="ui-link-btn"
+            :disabled="semIndexing"
+            @click="enqueueSemIndex"
+          >
+            {{ semIndexing ? '正在排队…' : `给剩下 ${semStatus.missing} 条建立索引` }}
+          </button>
+          <span v-if="semResult" class="sem-how">
+            {{ semResult.reranked
+              ? `向量召回 ${semResult.vector_model} → 重排 ${semResult.rerank_model}`
+              : `仅向量相似度 · ${semResult.vector_model}（未配重排模型，结果可能略粗）` }}
+          </span>
+        </div>
+      </template>
+      <!-- 没配向量模型：说清这个模块是什么、去哪配，而不是给一个点不动的灰框 -->
+      <template v-else>
+        <div class="sem-title">
+          <span class="sem-k">按意思搜</span>
+          <span class="ui-badge none">未启用</span>
+        </div>
+        <p class="sem-hint">
+          配一个嵌入模型后，这里可以用大白话找素材：「露营踩坑」能搜到讲装备翻车的视频，
+          不需要标题里出现这些字。索引按标题 + 转录文字建立。不配则素材库照常按条件筛选。
+        </p>
+        <div class="sem-row">
+          <button class="ui-btn primary" @click="goModels">去「模型接入」配置</button>
+        </div>
+      </template>
+      <p v-if="semError" class="sem-error">{{ semError }}</p>
+    </section>
 
     <!-- 筛选条：类型 / 平台 / 分类 / 状态 -->
     <div class="ui-filters">
@@ -58,8 +116,16 @@
     </div>
 
     <!-- 卡片网格 -->
-    <div v-loading="loading">
-      <div v-if="!loading && !assets.length" class="ui-empty">
+    <div v-loading="loading || semBusy">
+      <!-- 语义搜索的空结果与素材库空库是两回事，别用同一句话说 -->
+      <div v-if="semActive && !semBusy && !assets.length" class="ui-empty">
+        <div class="big">没搜到意思相近的素材</div>
+        <p>
+          把说法换得更笼统些再试（「露营」比「露营踩坑装备翻车」更容易命中），
+          或者先退出语义搜索看看普通列表。
+        </p>
+      </div>
+      <div v-else-if="!loading && !assets.length" class="ui-empty">
         <div class="big">还没有素材</div>
         <p>去「关键词采集」或「关注列表」跑一次同步，素材会自动入库。</p>
       </div>
@@ -114,6 +180,10 @@
 
             <!-- 元数据：左右两列，压缩卡片高度 -->
             <div class="meta-grid">
+              <div v-if="typeof a.score === 'number'" class="mrow">
+                <span class="mk">相关度</span>
+                <span class="mv"><b>{{ relScore(a.score) }}</b></span>
+              </div>
               <div class="mrow"><span class="mk">发布</span><span class="mv">{{ fmtDate(a.published_at) }}</span></div>
               <div class="mrow"><span class="mk">同步</span><span class="mv">{{ fmtMinute(a.synced_at || a.created_at) }}</span></div>
               <div class="mrow" v-if="playUnknown(a)">
@@ -191,8 +261,16 @@
       </div>
     </div>
 
-    <!-- 总数来自 X-Total-Count，不只是当前页长度。 -->
-    <PagedBar :page="page" :page-size="pageSize" :total="total" :disabled="loading" @change="goPage" />
+    <!-- 总数来自 X-Total-Count，不只是当前页长度。语义搜索一次给满一页，
+         没有分页概念（要更多就搜得更准），所以只在普通列表下出现。 -->
+    <PagedBar
+      v-if="!semActive"
+      :page="page"
+      :page-size="pageSize"
+      :total="total"
+      :disabled="loading"
+      @change="goPage"
+    />
 
     <!-- 视频播放器（走 Range 流式接口，可拖进度条） -->
     <div v-if="player" class="ui-modal" @click.self="player = null">
@@ -642,8 +720,8 @@ import SafeHtml from '../components/SafeHtml.vue'
 import { apiCall, apiCallWithMeta } from '../api'
 import { formatDate, formatDateTime, formatMonthDayTime } from '../utils/time'
 import { safeExternalUrl } from '../utils/safeUrl'
-import { coverSrc, localAssetUrl, mediaSrc } from '../demo/runtime'
-import type { AssetCard, AssetCommentPage, AssetDetail } from '../api.generated'
+import { DEMO_MODE, coverSrc, localAssetUrl, mediaSrc } from '../demo/runtime'
+import type { AssetCard, AssetCommentPage, AssetDetail, SemanticStatusOut } from '../api.generated'
 
 const route = useRoute()
 const router = useRouter()
@@ -654,7 +732,10 @@ function goModels() {
   router.push('/models')
 }
 
-const assets = ref<AssetCard[]>([])
+/** 列表行：语义搜索结果额外带 ``score``（相关度），其余字段与普通卡片完全一致。 */
+type AssetRow = AssetCard & { score?: number; source_text_chars?: number }
+
+const assets = ref<AssetRow[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 60
@@ -1172,6 +1253,13 @@ function bytes(v: any) {
   while (x >= 1024 && i < units.length - 1) { x /= 1024; i += 1 }
   return `${x.toFixed(i >= 3 ? 2 : 0)} ${units[i]}`
 }
+/** 相关度：保留两位小数。
+ *
+ * 刻意不换算成百分比——这是余弦相似度（或重排分），不是「置信度」。写成
+ * 「63%」会被读成「63% 像」，实际余弦值在不同模型下的尺度并不一样，只有
+ * 同一个结果集内部的先后才有意义，所以只给原值、只用来排序比较。
+ */
+function relScore(v: number) { return Number(v).toFixed(2) }
 function fmtDate(v: string | null | undefined) {
   return formatDate(v)
 }
@@ -1296,7 +1384,116 @@ function goPage(next: number) {
 // empty page while page 1 has matches.
 function reloadFromFirstPage() {
   page.value = 1
+  if (semActive.value) {
+    runSemSearch()
+    return
+  }
   load()
+}
+
+/* ---------------- 语义搜索（按意思找） ----------------
+ * 它不是一个新页面，而是素材库的**另一种排序方式**：同一个网格、同一张卡片、
+ * 同一套筛选条件，只是把「按发布时间排」换成「按意思像不像排」。
+ * 所以这里刻意不加第二个列表组件——结果直接复用 assets 这个 ref。
+ */
+const semQuery = ref('')
+// 已经搜过的那一句：输入框随时可以改，但结果还是上一次的，二者要分开记。
+const semAsked = ref('')
+const semBusy = ref(false)
+const semResult = ref<{ reranked: boolean; vector_model: string; rerank_model: string; count: number } | null>(null)
+const semError = ref('')
+const semStatus = ref<SemanticStatusOut | null>(null)
+const semIndexing = ref(false)
+
+/** 搜索结果正占着网格。清掉它就回到普通筛选列表。 */
+const semActive = computed(() => semAsked.value !== '')
+/** 配置就绪 = 有一个启用的嵌入模型。没配时不该给一个点不动的输入框。 */
+const semReady = computed(() => !!semStatus.value?.ready)
+const semCovered = computed(() => {
+  const s = semStatus.value
+  if (!s) return ''
+  if (!s.ready) return ''
+  const indexed = s.indexed || 0
+  const total = s.asset_total || 0
+  if (total === 0) return '素材库还是空的'
+  return `已索引 ${indexed} / ${total} 条`
+})
+
+async function loadSemStatus() {
+  if (DEMO_MODE) return
+  try {
+    semStatus.value = await apiCall('semantic_status_api_semantic_status_get')
+  } catch {
+    // 状态拿不到不该让整页报错：只是这次不显示语义搜索入口。
+    semStatus.value = null
+  }
+}
+
+async function runSemSearch() {
+  const q = semQuery.value.trim()
+  if (!q) {
+    exitSemSearch()
+    return
+  }
+  semBusy.value = true
+  semError.value = ''
+  try {
+    const res = await apiCall(
+      'semantic_search_api_api_semantic_search_post',
+      {},
+      {
+        body: {
+          query: q,
+          top_k: pageSize,
+          // 筛选条件照旧生效：语义搜索在「筛出来的这批」里按意思排。
+          platform: filters.platform || null,
+          account_id: filters.account_id ?? null,
+          category: filters.category || null,
+          content_type: filters.content_type || null,
+          transcribe_status: filters.transcribe_status || null,
+        },
+      },
+    )
+    assets.value = res.items as AssetRow[]
+    semAsked.value = q
+    semResult.value = {
+      reranked: !!res.reranked,
+      vector_model: res.vector_model || '',
+      rerank_model: res.rerank_model || '',
+      count: res.count || 0,
+    }
+    total.value = res.count || 0
+    page.value = 1
+  } catch (e: any) {
+    // 409 是「还没配向量模型」：不是故障，是可执行的提示，直接说清去哪配。
+    const detail = e?.response?.data?.detail
+    semError.value = typeof detail === 'string' ? detail : '搜索失败，请稍后再试'
+    semResult.value = null
+  } finally {
+    semBusy.value = false
+  }
+}
+
+function exitSemSearch() {
+  semQuery.value = ''
+  semAsked.value = ''
+  semResult.value = null
+  semError.value = ''
+  load()
+}
+
+async function enqueueSemIndex() {
+  semIndexing.value = true
+  try {
+    await apiCall('semantic_index_api_api_semantic_index_post', {}, { body: { all: true } })
+    ElMessage.success('已排入队列，后台会分批建立索引')
+    await loadSemStatus()
+  } catch (e: any) {
+    // 409（还没配模型）由全局拦截器提示过了，这里不用再弹一次。
+    void e
+  } finally {
+    semIndexing.value = false
+  }
 }
 
 async function openDetail(id: number) {
@@ -1511,6 +1708,7 @@ onMounted(() => {
   appliedQueryKey = routeQueryKey()
   loadAccounts()
   loadTaxonomy()
+  loadSemStatus()
   load()
 })
 
@@ -1541,6 +1739,9 @@ onActivated(() => {
     applyRouteQuery()
     load()
   }
+  // 语义检索的状态**必须**重新问一次：用户很可能刚刚是去「模型接入」配嵌入
+  // 模型或建索引，回来如果还显示「未启用」，他会以为配置没生效。
+  loadSemStatus()
 })
 
 onDeactivated(() => {
@@ -1560,6 +1761,35 @@ onUnmounted(() => {
 .ui-page { display: flex; flex-direction: column; gap: var(--sp-5); }
 .ui-filters { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .ui-filters .grow { margin-left: auto; }
+
+/* --- 按意思搜（语义搜索） ---
+ * 不套卡片：它是一条操作带，不是内容块。上边框压一道粗线，把它和页头、
+ * 筛选条分层——三种东西（标题 / 搜索 / 筛选）各占一行，视觉上不挤在一起。
+ */
+.sem-bar {
+  display: flex; flex-direction: column; gap: var(--sp-2);
+  padding: var(--sp-3) 0 var(--sp-3);
+  border-top: 2px solid var(--ink);
+}
+.sem-bar.idle { border-top-style: dashed; border-top-color: var(--line-soft); }
+.sem-title { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
+.sem-k { font-weight: 700; font-size: var(--fs-md); letter-spacing: 0.02em; }
+.sem-hint { color: var(--muted); font-size: var(--fs-sm); line-height: 1.6; margin: 0; max-width: 78ch; }
+.sem-bar.idle .sem-hint { max-width: 88ch; }
+.sem-row { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; }
+.sem-input {
+  flex: 1 1 320px; min-width: 0; max-width: 560px;
+  font: inherit; font-size: var(--fs-base); color: var(--ink);
+  background: var(--surface); border: 1px solid var(--ink);
+  padding: 7px 10px; border-radius: var(--radius);
+}
+.sem-input::placeholder { color: var(--muted); }
+.sem-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sem-input:disabled { opacity: .6; }
+.sem-meta { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; font-size: var(--fs-sm); }
+.sem-how { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sem-error { margin: 0; color: var(--danger); font-size: var(--fs-sm); }
+
 
 /* 素材卡片网格 */
 /* 列宽下限 300px：保证四个操作按钮单行放下，卡片仍够紧凑 */

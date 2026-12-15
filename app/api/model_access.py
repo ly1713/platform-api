@@ -31,6 +31,7 @@ from app.modules import model_protocols
 from app.services import model_probe
 from app.services.legacy_llm_migration import legacy_migration_status
 from app.services.model_access_service import (
+    RETRIEVAL_WORK_TYPES,
     WORK_TYPES,
     auto_assign_work_types,
     can_leave_empty,
@@ -1156,6 +1157,22 @@ async def manual_capability(
     return _model_payload(db, row)
 
 
+# 检索类槽位的「不配会失去什么」。这句话是这一整个功能的入口说明：
+# 用户在此之前完全没有渠道知道 qwen3-embedding 是干什么用的——它只会出现在
+# 「已导入模型」列表里、被标成「非对话模型」，看起来像个不该存在的错误。
+_RETRIEVAL_NOTES = {
+    "embedding": (
+        "配了之后，素材库多一个「按意思搜」的入口：说「露营踩坑」能搜到讲装备翻车的视频，"
+        "不需要标题里出现这些字。索引按文字（标题 + 转录）建立，通常每条素材一次调用。"
+        "不配则素材库只保留按条件筛选，其他功能不受影响。"
+    ),
+    "reranking": (
+        "配了之后，语义搜索的候选会再被重排模型读一遍重新打分，结果更准（尤其短查询）。"
+        "不配就直接用向量相似度排序，搜索照常可用——它只是二审，不是前提。"
+    ),
+}
+
+
 # ---------------- 工作分配 ----------------
 @router.get("/assignments", response_model=schemas.AssignmentListOut)
 def list_assignments(
@@ -1192,6 +1209,8 @@ def list_assignments(
                 # 留空且无后果：只用来区分红色的「未配置」和灰色的「已留空（不运行）」。
                 "optional": work_type in optional,
                 "required_capabilities": list(required_capabilities(db, work_type)),
+                "retrieval": work_type in RETRIEVAL_WORK_TYPES,
+                "missing_capability_note": _RETRIEVAL_NOTES.get(work_type, ""),
             }
         )
     candidates = db.scalars(select(AiModel).where(AiModel.enabled.is_(True))).all()

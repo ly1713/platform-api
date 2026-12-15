@@ -22,6 +22,7 @@ from app.api import (
     media,
     model_access,
     pipeline,
+    semantic,
     skills,
     subscriptions,
     sync_switches,
@@ -171,6 +172,7 @@ app.include_router(pipeline.router)
 app.include_router(analytics.router)
 app.include_router(ai_access.router)
 app.include_router(skills.router)
+app.include_router(semantic.router)
 app.include_router(agent_breakdown.router)
 app.include_router(agent_understanding.router)
 app.include_router(model_access.router)

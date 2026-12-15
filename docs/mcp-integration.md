@@ -252,7 +252,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 
 ---
 
-## 可用工具清单（43 个工具 + 3 个 Resource）
+## 可用工具清单（52 个工具 + 5 个 Resource）
 
 > 完整清单以平台实时接口 `GET /api/agent/manifest` 或 `--self-check` 输出为准（前端「AI 接入」页也直接读取同一清单）。
 > `--self-check` 同时验工具通道与 resource 通道：只数工具数会漏掉「resource 全废」这种情况。
@@ -260,7 +260,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 > 下表的「权限」列是工具**最低需要**的 Key scope。走远程 `/mcp` 通道时，`operate`
 > 那批工具还额外要求服务端打开 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE`，否则会被拒。
 
-### 平台能力（38 个）
+### 平台能力（41 个）
 
 | 工具 | 权限 | 用途 |
 |------|------|------|
@@ -276,6 +276,8 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 | `refresh_followed_creators` | operate | 从平台刷新账号的关注博主列表 |
 | `update_followed_creator` | operate | 切换单个关注博主的跟踪/视频同步/全量同步开关 |
 | `trigger_sync` | operate | 触发订阅/博主同步 |
+| `search_platform` | read | 试搜平台关键词，**直接返回结果**（不落库、不建任务、不下载） |
+| `list_crawled_contents` | read | 列出已采集入库的内容，没有素材行也能查到 |
 | `create_crawl_task` | operate | 建关键词采集任务 |
 | `list_crawl_tasks` | read | 列出采集任务 |
 | `run_crawl_task` | operate | 立即触发一个采集任务执行 |
@@ -283,6 +285,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 | `delete_crawl_task` | operate | 删除采集任务（需显式 `confirm=true`） |
 | `list_crawl_runs` | read | 查看采集任务的历次运行记录 |
 | `search_assets` | read | 搜索素材库（支持平台/关键词/账号/作者/分类/类型/状态筛选、排序与分页） |
+| `semantic_search_assets` | read | 按**意思**搜索素材库（标题+转录向量召回，配了重排模型则二审）。需在「模型接入 → 工作分配」配好嵌入模型并建过索引；没配返回 409 并说明去哪配 |
 | `get_asset_detail` | read | 获取单条素材详情（元数据、指标、AI 摘要与标签） |
 | `get_transcript` | read | 取某素材转录（分段+全文） |
 | `get_article` | read | 读取文章类素材（如公众号）正文 |
@@ -315,6 +318,19 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 | `breakdown://contract` | read | Resource：报告输出契约（字段/类型/样例/硬性规则） |
 | `breakdown://rules/hook-criteria` | read | Resource：当前生效的爆点判据表 |
 | `breakdown://packet/{asset_id}` | read | Resource：完整料包全文 |
+
+### 视频理解外移（6 个工具 + 2 个 Resource）
+
+| 工具 / Resource | 权限 | 用途 |
+|------|------|------|
+| `list_pending_understanding` | read | 列出等待外部处理的视频理解任务 |
+| `get_understanding_packet` | read | 获取素材完整理解料包（不建租约） |
+| `get_understanding_media` | read | 取该素材的短时视频链接，供外部模型看画面 |
+| `claim_understanding` | understand | 认领素材，返回 `lease_token` 与料包 |
+| `submit_understanding_report` | understand | 回传视频理解结果（需带 `lease_token`） |
+| `release_understanding` | understand | 放弃认领，将素材还回队列 |
+| `understand://contract` | read | Resource：结果输出契约（字段/类型/样例/硬性规则） |
+| `understand://packet/{asset_id}` | read | Resource：完整理解料包全文 |
 
 > 权限由第 1 步勾选的 scope 决定：只读 Key（`read`）调 `operate` 工具会被拒（403）；外部 Agent 认领与回传拆解报告需勾选 `breakdown`（或 `operate`）。
 > 如遇大批量导出或较慢的扫码请求，可通过环境变量 `PLATFORM_API_TIMEOUT`（默认 `60` 秒）调整超时时间。

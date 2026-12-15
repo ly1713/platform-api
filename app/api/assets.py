@@ -314,7 +314,16 @@ def list_assets(
     response.headers["X-Total-Count"] = str(total)
     stmt = stmt.limit(limit).offset(offset)
     rows = db.execute(stmt).all()
+    return build_asset_cards(db, rows)
 
+
+def build_asset_cards(db: Session, rows: list[tuple[MediaAsset, ContentItem]]) -> list[dict]:
+    """把 ``(MediaAsset, ContentItem)`` 行组装成列表页卡片。
+
+    抽成函数是为了让语义检索复用同一份组装逻辑：搜出来的结果必须和普通列表
+    长得一模一样（同一张卡片、同样的封面/指标/状态），否则用户会在两个入口
+    看到两种素材。任何新增的卡片字段只改这一处。
+    """
     # 作者头像/主页：统一走 creator_profile（关注博主资料也写在这里，只此一处）
     from app.models import CreatorProfile
 

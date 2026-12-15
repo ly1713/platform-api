@@ -1152,6 +1152,12 @@ class AssignmentOut(BaseModel):
     # 留空即不运行：这个槽位空着是「用户的选择」，不是「配置缺失」。
     optional: bool = False
     required_capabilities: list[str] = []
+    # 「检索类」槽位（语义检索 / 重排）：素材不动，只在用户搜索时被调用。
+    # 前端据此把它们单独成组——混在加工槽位里会让人以为不配就没素材。
+    retrieval: bool = False
+    # 这个槽位不配时，用户会失去什么（一句话）。检索类槽位专用：
+    # 「配了有什么用」必须写在卡片上，否则用户不知道这个模型是干什么的。
+    missing_capability_note: str = ""
 
 
 class AssignmentListOut(BaseModel):
@@ -1412,3 +1418,46 @@ class ArticleImportOut(BaseModel):
 
 class AssetModelCallOut(ModelCallAttemptOut):
     pass
+
+
+# ---------- 语义检索 ----------
+class SemanticHit(AssetCard):
+    """一条语义命中：完整的素材卡片 + 相关度。
+
+    继承 ``AssetCard`` 而不是另开一套字段：搜索结果和普通列表必须能共用同一张
+    卡片组件，否则「按意思搜」会变成另一个世界的素材（没封面、不能播、点不了详情）。
+    """
+
+    score: float = 0
+    source_text_chars: int = 0
+
+
+class SemanticSearchOut(BaseModel):
+    items: list[SemanticHit]
+    count: int
+    # 这次结果有没有被重排模型重新排过。用户在界面上能看出「用的是二审还是一审」。
+    reranked: bool = False
+    vector_model: str = ""
+    rerank_model: str = ""
+
+
+class SemanticStatusOut(BaseModel):
+    model_key: str = ""
+    ready: bool = False
+    asset_total: int = 0
+    indexed: int = 0
+    missing: int = 0
+    rerank_model_key: str = ""
+    # ready=false 时说清缺的是哪一步；ready=true 且没建索引时说「还没建」。
+    reason: str = ""
+
+
+class SemanticIndexOut(BaseModel):
+    ok: bool = True
+    job_id: int = 0
+    queued: int = 0
+
+
+class SemanticClearOut(BaseModel):
+    ok: bool = True
+    removed: int = 0

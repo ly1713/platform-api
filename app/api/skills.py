@@ -149,6 +149,59 @@ def skill_search_assets(
     return out
 
 
+@router.get("/semantic-search")
+async def skill_semantic_search(
+    query: str = Query(..., min_length=1, max_length=500, description="自然语言查询，比如「露营踩坑」"),
+    platform: str | None = None,
+    account_id: int | None = None,
+    category: str | None = None,
+    content_type: str | None = None,
+    transcribe_status: str | None = None,
+    top_k: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+):
+    """按**意思**搜索素材库（语义检索），与 ``search_assets`` 的字面匹配互补。
+
+    ``search_assets`` 只能匹配标题里出现的字；这条能把「讲装备翻车」的视频搜出来
+    即使标题里一个字都没提到。筛选条件（平台/账号/分类/类型/转录状态）与
+    ``search_assets`` 同义：先收窄再按相似度排。
+
+    依赖「模型接入 → 工作分配」里配好嵌模型并把素材建过索引。没配时返回 409 并
+    说明去哪配——那是**用户的选择**，不是错误。
+    """
+    from app.api.semantic import attach_asset_cards
+    from app.services import semantic_search
+
+    t0 = time.time()
+    candidates = semantic_search.candidate_asset_ids(
+        db,
+        platform=platform,
+        account_id=account_id,
+        category=category,
+        content_type=content_type,
+        transcribe_status=transcribe_status,
+    )
+    try:
+        result = await semantic_search.semantic_search(
+            db, query, top_k=top_k, candidates=candidates
+        )
+    except semantic_search.SemanticSearchUnavailable as exc:
+        _log(
+            db, key.id, "semantic_search", f"q={query[:80]}", "error",
+            int((time.time() - t0) * 1000),
+        )
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    hits = result.pop("items", [])
+    result["items"] = attach_asset_cards(db, hits)
+    result["count"] = len(result["items"])
+    _log(
+        db, key.id, "semantic_search", f"q={query[:80]} n={result['count']}", "ok",
+        int((time.time() - t0) * 1000),
+    )
+    return result
+
+
 @router.get("/crawl-tasks")
 def skill_list_crawl_tasks(
     db: Session = Depends(get_db),

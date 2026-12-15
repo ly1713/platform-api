@@ -1,0 +1,1285 @@
+{
+  "passed": true,
+  "base": "http://127.0.0.1:5173",
+  "checks": [
+    {
+      "name": "状态接口可达",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "工作分配页有「素材库检索」分组说明",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "语义检索槽位卡片存在",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "搜索结果重排槽位卡片存在",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "嵌入模型卡片写明这个模块的作用（不只是名字）",
+      "ok": true,
+      "detail": "配了之后，素材库多一个「按意思搜」的入口：说「露营踩坑」能搜到讲装备翻车的视频，不需要标题里出现这些字。索引按文字（标题 + 转录）建立，通常每条素材一次调用。"
+    },
+    {
+      "name": "重排模型卡片写明它是二审、不是前提",
+      "ok": true,
+      "detail": "配了之后，语义搜索的候选会再被重排模型读一遍重新打分，结果更准（尤其短查询）。不配就直接用向量相似度排序，搜索照常可用——它只是二审，不是前提。"
+    },
+    {
+      "name": "未配置时素材库显示「未启用」状态条",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "未启用状态条解释了模块作用（不是空话）",
+      "ok": true,
+      "detail": "按意思搜\n未启用\n\n配一个嵌入模型后，这里可以用大白话找素材：「露营踩坑」能搜到讲装备翻车的视频， 不需要标题里出现这些字。索引按标题 + 转录文字建立。不配则素材库照常按条件筛选。\n\n去「模型接入」配置"
+    },
+    {
+      "name": "状态条有一个去「模型接入」的按钮",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "点「去模型接入配置」真的跳到模型页",
+      "ok": true,
+      "detail": "http://127.0.0.1:5173/#/models"
+    },
+    {
+      "name": "未配模型时搜索返回 409（可执行的冲突，不是 500）",
+      "ok": true,
+      "detail": 409
+    },
+    {
+      "name": "409 的文案说清去哪配",
+      "ok": true,
+      "detail": "没有可用的向量模型：请到「模型接入 → 工作分配」给「语义检索」指定一个嵌入模型"
+    },
+    {
+      "name": "已导入模型里有可用的嵌入模型",
+      "ok": true,
+      "detail": [
+        "qwen3.8-27b-uncensored",
+        "deepseek-v4.1-flash-free",
+        "qwen3.8-omni-flash",
+        "qwen3-embedding-8b",
+        "qwen3-reranker-8b"
+      ]
+    },
+    {
+      "name": "已导入模型里有可用的重排模型",
+      "ok": true,
+      "detail": [
+        "qwen3.8-27b-uncensored",
+        "deepseek-v4.1-flash-free",
+        "qwen3.8-omni-flash",
+        "qwen3-embedding-8b",
+        "qwen3-reranker-8b"
+      ]
+    },
+    {
+      "name": "语义检索（向量）：展开后有模型选择器",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "语义检索（向量）：下拉只列出具备 embedding 能力的型号",
+      "ok": true,
+      "detail": [
+        "qwen3-embedding-8b"
+      ]
+    },
+    {
+      "name": "搜索结果重排：展开后有模型选择器",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "搜索结果重排：下拉只列出具备 reranker 能力的型号",
+      "ok": true,
+      "detail": [
+        "qwen3-reranker-8b"
+      ]
+    },
+    {
+      "name": "界面保存后嵌入模型槽位生效",
+      "ok": true,
+      "detail": 10
+    },
+    {
+      "name": "界面保存后重排模型槽位生效",
+      "ok": true,
+      "detail": 11
+    },
+    {
+      "name": "分配后语义检索 ready",
+      "ok": true,
+      "detail": {
+        "model_key": "qwen3-embedding-8b",
+        "ready": true,
+        "asset_total": 76,
+        "indexed": 76,
+        "missing": 0,
+        "rerank_model_key": "qwen3-reranker-8b",
+        "reason": ""
+      }
+    },
+    {
+      "name": "索引覆盖到全部素材",
+      "ok": true,
+      "detail": {
+        "model_key": "qwen3-embedding-8b",
+        "ready": true,
+        "asset_total": 76,
+        "indexed": 76,
+        "missing": 0,
+        "rerank_model_key": "qwen3-reranker-8b",
+        "reason": ""
+      }
+    },
+    {
+      "name": "配好后素材库显示可用的搜索条",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "状态条写明「已索引 N / 共 M 条」",
+      "ok": true,
+      "detail": "按意思搜\n说一句你想找什么，比如「露营踩坑」；标题里没有这些字也能搜到\n搜索\n已索引 76 / 76 条"
+    },
+    {
+      "name": "状态条解释了怎么用（说一句你想找什么）",
+      "ok": true,
+      "detail": "按意思搜\n说一句你想找什么，比如「露营踩坑」；标题里没有这些字也能搜到\n搜索\n已索引 76 / 76 条"
+    },
+    {
+      "name": "搜索输入框可见",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "搜索没有报错条",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "页头显示「找到 N 条 · 按相关度排序」",
+      "ok": true,
+      "detail": "素材库\n「露营装备怎么选」找到 60 条 · 按相关度排序\n刷新\n导入文章\n导出 Markdown\n导出 JSON"
+    },
+    {
+      "name": "语义搜索返回了完整素材卡片（不是精简列表）",
+      "ok": true,
+      "detail": 60
+    },
+    {
+      "name": "第一条命中最相关（露营装备清单）",
+      "ok": true,
+      "detail": "露营新手必看：装备清单大公开"
+    },
+    {
+      "name": "每张卡片带「相关度」一行",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "结果旁写明这次是向量召回 → 重排",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "重排生效时显示「向量召回 … → 重排 …」",
+      "ok": true,
+      "detail": "向量召回 qwen3-embedding-8b → 重排 qwen3-reranker-8b"
+    },
+    {
+      "name": "搜索结果旁有退出按钮",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "退出后页头回到普通计数（不再显示按相关度排序）",
+      "ok": true,
+      "detail": "素材库\n共 76 条 · 视频可播放，文章可阅读\n刷新\n导入文章\n导出 Markdown\n导出 JSON"
+    },
+    {
+      "name": "退出后分页条回来了",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "390px 无横向溢出",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "窄屏下语义搜索条仍在",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "name": "无 console error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 page error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 5xx",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "console_errors": [],
+  "known_avatar_errors": [
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/1",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/5",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/4",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/3",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/2",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/6",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/7",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/8",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/5",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/1",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/3",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/2",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/4",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/7",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/6",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/8",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/7",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/3",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/8",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/1",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/5",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/1",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/3",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/4",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/2",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/6",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/7",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    },
+    {
+      "url": "http://127.0.0.1:5173/api/media/avatars/8",
+      "text": "Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)"
+    }
+  ],
+  "expected_409_console": [
+    {
+      "url": "http://127.0.0.1:5173/api/semantic/search",
+      "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+    }
+  ],
+  "page_errors": [],
+  "api_5xx": [],
+  "screenshots": [
+    "docs/plans/evidence/2026-12-15-semantic-search/models-retrieval-group.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/assets-semantic-idle.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/models-embedding-dropdown.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/models-rerank-dropdown.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/models-retrieval-configured.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/assets-semantic-ready.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/assets-semantic-typing.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/assets-semantic-results.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/assets-semantic-cards.png",
+    "docs/plans/evidence/2026-12-15-semantic-search/assets-semantic-narrow.png"
+  ],
+  "baseline": {
+    "model_key": "",
+    "ready": false,
+    "asset_total": 76,
+    "indexed": 0,
+    "missing": 76,
+    "rerank_model_key": "",
+    "reason": "还没有指定嵌入模型：去「模型接入 → 工作分配」给「语义检索」选一个，然后在素材库点「建立索引」"
+  },
+  "baseline_assignments": {
+    "status": 200,
+    "data": {
+      "assignments": [
+        {
+          "work_type": "text_analysis",
+          "primary_model_id": 7,
+          "primary_model": {
+            "id": 7,
+            "provider_id": 7,
+            "provider_name": "NexAI 网关",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "http://192.168.2.7:4180/v1",
+            "provider_enabled": true,
+            "model_key": "deepseek-v4.1-flash-free",
+            "display_name": "deepseek-v4.1-flash-free",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {
+              "text": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字、看图",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "json": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字、看图",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "image": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字、看图",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "video": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字、看图",
+                "transport": null,
+                "replaced_probe": true
+              }
+            },
+            "probe_status": "catalogued",
+            "probe_error": "",
+            "probe_started_at": null,
+            "probed_at": "2026-11-04T20:12:05.756301",
+            "assigned_work_types": [
+              "text_analysis"
+            ]
+          },
+          "fallback_model_id": 8,
+          "fallback_model": {
+            "id": 8,
+            "provider_id": 6,
+            "provider_name": "本地 Qwen3.8-27B",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "http://192.168.2.7:19000/v1",
+            "provider_enabled": true,
+            "model_key": "qwen3.8-27b-uncensored",
+            "display_name": "qwen3.8-27b-uncensored",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {
+              "text": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "json": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "image": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "video": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "embedding": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "rerank": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": false
+              }
+            },
+            "probe_status": "catalogued",
+            "probe_error": "",
+            "probe_started_at": null,
+            "probed_at": "2026-12-15T05:40:38.938760",
+            "assigned_work_types": [
+              "text_analysis",
+              "prefilter"
+            ]
+          },
+          "auto_configured": false,
+          "legacy_pending_validation": false,
+          "configured": true,
+          "primary_configured": true,
+          "left_empty": false,
+          "can_leave_empty": true,
+          "empty_skips_steps": true,
+          "optional": true,
+          "required_capabilities": [
+            "text",
+            "json"
+          ],
+          "retrieval": false,
+          "missing_capability_note": ""
+        },
+        {
+          "work_type": "cover_classify",
+          "primary_model_id": 9,
+          "primary_model": {
+            "id": 9,
+            "provider_id": 8,
+            "provider_name": "启元 API",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "https://api.qiyuanapi.cc/v1",
+            "provider_enabled": true,
+            "model_key": "qwen3.8-omni-flash",
+            "display_name": "qwen3.8-omni-flash",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {
+              "text": {
+                "value": true,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "通过文本与 JSON 输出探测（沿用供应商协议）",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "json": {
+                "value": true,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "JSON 输出可用（json_mode）",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "image": {
+                "value": true,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "通过图片颜色探测",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "video": {
+                "value": false,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。",
+                "transport": "openai_video_url",
+                "replaced_probe": false
+              },
+              "manual_override": {
+                "value": false,
+                "source": "",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "",
+                "transport": null,
+                "replaced_probe": false
+              }
+            },
+            "probe_status": "partial",
+            "probe_error": "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。",
+            "probe_started_at": null,
+            "probed_at": "2026-12-05T07:28:11.297993",
+            "assigned_work_types": [
+              "cover_classify",
+              "video_understanding"
+            ]
+          },
+          "fallback_model_id": null,
+          "fallback_model": null,
+          "auto_configured": false,
+          "legacy_pending_validation": false,
+          "configured": true,
+          "primary_configured": true,
+          "left_empty": false,
+          "can_leave_empty": true,
+          "empty_skips_steps": true,
+          "optional": true,
+          "required_capabilities": [
+            "text",
+            "json"
+          ],
+          "retrieval": false,
+          "missing_capability_note": ""
+        },
+        {
+          "work_type": "video_understanding",
+          "primary_model_id": 9,
+          "primary_model": {
+            "id": 9,
+            "provider_id": 8,
+            "provider_name": "启元 API",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "https://api.qiyuanapi.cc/v1",
+            "provider_enabled": true,
+            "model_key": "qwen3.8-omni-flash",
+            "display_name": "qwen3.8-omni-flash",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {
+              "text": {
+                "value": true,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "通过文本与 JSON 输出探测（沿用供应商协议）",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "json": {
+                "value": true,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "JSON 输出可用（json_mode）",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "image": {
+                "value": true,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "通过图片颜色探测",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "video": {
+                "value": false,
+                "source": "probe",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。",
+                "transport": "openai_video_url",
+                "replaced_probe": false
+              },
+              "manual_override": {
+                "value": false,
+                "source": "",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "",
+                "transport": null,
+                "replaced_probe": false
+              }
+            },
+            "probe_status": "partial",
+            "probe_error": "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。",
+            "probe_started_at": null,
+            "probed_at": "2026-12-05T07:28:11.297993",
+            "assigned_work_types": [
+              "cover_classify",
+              "video_understanding"
+            ]
+          },
+          "fallback_model_id": null,
+          "fallback_model": null,
+          "auto_configured": false,
+          "legacy_pending_validation": false,
+          "configured": true,
+          "primary_configured": true,
+          "left_empty": false,
+          "can_leave_empty": true,
+          "empty_skips_steps": true,
+          "optional": true,
+          "required_capabilities": [
+            "json",
+            "video"
+          ],
+          "retrieval": false,
+          "missing_capability_note": ""
+        },
+        {
+          "work_type": "prefilter",
+          "primary_model_id": 8,
+          "primary_model": {
+            "id": 8,
+            "provider_id": 6,
+            "provider_name": "本地 Qwen3.8-27B",
+            "provider_protocol": "openai",
+            "protocol": "openai",
+            "protocol_source": "inherit",
+            "protocol_override": null,
+            "provider_base_url": "http://192.168.2.7:19000/v1",
+            "provider_enabled": true,
+            "model_key": "qwen3.8-27b-uncensored",
+            "display_name": "qwen3.8-27b-uncensored",
+            "import_source": "discovered",
+            "enabled": true,
+            "capabilities": {
+              "text": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "json": {
+                "value": true,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "image": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "video": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 0,
+                "protocol": "",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": true
+              },
+              "embedding": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": false
+              },
+              "rerank": {
+                "value": false,
+                "source": "catalog",
+                "config_revision": 1,
+                "protocol": "openai",
+                "detail": "内置能力表：文字",
+                "transport": null,
+                "replaced_probe": false
+              }
+            },
+            "probe_status": "catalogued",
+            "probe_error": "",
+            "probe_started_at": null,
+            "probed_at": "2026-12-15T05:40:38.938760",
+            "assigned_work_types": [
+              "text_analysis",
+              "prefilter"
+            ]
+          },
+          "fallback_model_id": null,
+          "fallback_model": null,
+          "auto_configured": false,
+          "legacy_pending_validation": false,
+          "configured": true,
+          "primary_configured": true,
+          "left_empty": false,
+          "can_leave_empty": true,
+          "empty_skips_steps": false,
+          "optional": true,
+          "required_capabilities": [
+            "text",
+            "json"
+          ],
+          "retrieval": false,
+          "missing_capability_note": ""
+        },
+        {
+          "work_type": "embedding",
+          "primary_model_id": null,
+          "primary_model": null,
+          "fallback_model_id": null,
+          "fallback_model": null,
+          "auto_configured": false,
+          "legacy_pending_validation": false,
+          "configured": false,
+          "primary_configured": false,
+          "left_empty": true,
+          "can_leave_empty": true,
+          "empty_skips_steps": false,
+          "optional": false,
+          "required_capabilities": [
+            "embedding"
+          ],
+          "retrieval": true,
+          "missing_capability_note": "配了之后，素材库多一个「按意思搜」的入口：说「露营踩坑」能搜到讲装备翻车的视频，不需要标题里出现这些字。索引按文字（标题 + 转录）建立，通常每条素材一次调用。不配则素材库只保留按条件筛选，其他功能不受影响。"
+        },
+        {
+          "work_type": "reranking",
+          "primary_model_id": null,
+          "primary_model": null,
+          "fallback_model_id": null,
+          "fallback_model": null,
+          "auto_configured": false,
+          "legacy_pending_validation": false,
+          "configured": false,
+          "primary_configured": false,
+          "left_empty": true,
+          "can_leave_empty": true,
+          "empty_skips_steps": false,
+          "optional": false,
+          "required_capabilities": [
+            "rerank"
+          ],
+          "retrieval": true,
+          "missing_capability_note": "配了之后，语义搜索的候选会再被重排模型读一遍重新打分，结果更准（尤其短查询）。不配就直接用向量相似度排序，搜索照常可用——它只是二审，不是前提。"
+        }
+      ],
+      "models": [
+        {
+          "id": 8,
+          "provider_id": 6,
+          "provider_name": "本地 Qwen3.8-27B",
+          "provider_protocol": "openai",
+          "protocol": "openai",
+          "protocol_source": "inherit",
+          "protocol_override": null,
+          "provider_base_url": "http://192.168.2.7:19000/v1",
+          "provider_enabled": true,
+          "model_key": "qwen3.8-27b-uncensored",
+          "display_name": "qwen3.8-27b-uncensored",
+          "import_source": "discovered",
+          "enabled": true,
+          "capabilities": {
+            "text": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "json": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "image": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "video": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "embedding": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "内置能力表：文字",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "rerank": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "内置能力表：文字",
+              "transport": null,
+              "replaced_probe": false
+            }
+          },
+          "probe_status": "catalogued",
+          "probe_error": "",
+          "probe_started_at": null,
+          "probed_at": "2026-12-15T05:40:38.938760",
+          "assigned_work_types": [
+            "text_analysis",
+            "prefilter"
+          ]
+        },
+        {
+          "id": 7,
+          "provider_id": 7,
+          "provider_name": "NexAI 网关",
+          "provider_protocol": "openai",
+          "protocol": "openai",
+          "protocol_source": "inherit",
+          "protocol_override": null,
+          "provider_base_url": "http://192.168.2.7:4180/v1",
+          "provider_enabled": true,
+          "model_key": "deepseek-v4.1-flash-free",
+          "display_name": "deepseek-v4.1-flash-free",
+          "import_source": "discovered",
+          "enabled": true,
+          "capabilities": {
+            "text": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字、看图",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "json": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字、看图",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "image": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字、看图",
+              "transport": null,
+              "replaced_probe": true
+            },
+            "video": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "内置能力表：文字、看图",
+              "transport": null,
+              "replaced_probe": true
+            }
+          },
+          "probe_status": "catalogued",
+          "probe_error": "",
+          "probe_started_at": null,
+          "probed_at": "2026-11-04T20:12:05.756301",
+          "assigned_work_types": [
+            "text_analysis"
+          ]
+        },
+        {
+          "id": 9,
+          "provider_id": 8,
+          "provider_name": "启元 API",
+          "provider_protocol": "openai",
+          "protocol": "openai",
+          "protocol_source": "inherit",
+          "protocol_override": null,
+          "provider_base_url": "https://api.qiyuanapi.cc/v1",
+          "provider_enabled": true,
+          "model_key": "qwen3.8-omni-flash",
+          "display_name": "qwen3.8-omni-flash",
+          "import_source": "discovered",
+          "enabled": true,
+          "capabilities": {
+            "text": {
+              "value": true,
+              "source": "probe",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "通过文本与 JSON 输出探测（沿用供应商协议）",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "json": {
+              "value": true,
+              "source": "probe",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "JSON 输出可用（json_mode）",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "image": {
+              "value": true,
+              "source": "probe",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "通过图片颜色探测",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "video": {
+              "value": false,
+              "source": "probe",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。",
+              "transport": "openai_video_url",
+              "replaced_probe": false
+            },
+            "manual_override": {
+              "value": false,
+              "source": "",
+              "config_revision": 0,
+              "protocol": "",
+              "detail": "",
+              "transport": null,
+              "replaced_probe": false
+            }
+          },
+          "probe_status": "partial",
+          "probe_error": "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。",
+          "probe_started_at": null,
+          "probed_at": "2026-12-05T07:28:11.297993",
+          "assigned_work_types": [
+            "cover_classify",
+            "video_understanding"
+          ]
+        },
+        {
+          "id": 10,
+          "provider_id": 6,
+          "provider_name": "本地 Qwen3.8-27B",
+          "provider_protocol": "openai",
+          "protocol": "openai",
+          "protocol_source": "inherit",
+          "protocol_override": null,
+          "provider_base_url": "http://192.168.2.7:19000/v1",
+          "provider_enabled": true,
+          "model_key": "qwen3-embedding-8b",
+          "display_name": "qwen3-embedding-8b",
+          "import_source": "discovered",
+          "enabled": true,
+          "capabilities": {
+            "text": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "json": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "image": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "video": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "embedding": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "rerank": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "向量模型，把文字变成向量（走 /v1/embeddings），不做对话",
+              "transport": null,
+              "replaced_probe": false
+            }
+          },
+          "probe_status": "not_applicable",
+          "probe_error": "",
+          "probe_started_at": null,
+          "probed_at": "2026-12-15T05:40:38.942777",
+          "assigned_work_types": []
+        },
+        {
+          "id": 11,
+          "provider_id": 6,
+          "provider_name": "本地 Qwen3.8-27B",
+          "provider_protocol": "openai",
+          "protocol": "openai",
+          "protocol_source": "inherit",
+          "protocol_override": null,
+          "provider_base_url": "http://192.168.2.7:19000/v1",
+          "provider_enabled": true,
+          "model_key": "qwen3-reranker-8b",
+          "display_name": "qwen3-reranker-8b",
+          "import_source": "discovered",
+          "enabled": true,
+          "capabilities": {
+            "text": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "json": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "image": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "video": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "embedding": {
+              "value": false,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
+              "transport": null,
+              "replaced_probe": false
+            },
+            "rerank": {
+              "value": true,
+              "source": "catalog",
+              "config_revision": 1,
+              "protocol": "openai",
+              "detail": "重排模型，给候选结果重新打分排序，不做对话、也不产出向量",
+              "transport": null,
+              "replaced_probe": false
+            }
+          },
+          "probe_status": "not_applicable",
+          "probe_error": "",
+          "probe_started_at": null,
+          "probed_at": "2026-12-15T05:40:38.944888",
+          "assigned_work_types": []
+        }
+      ],
+      "setup_state": {
+        "stage": "assignment_invalid",
+        "action": "assign_work",
+        "title": "修复不可用的工作分配",
+        "ready": false,
+        "provider_count": 3,
+        "enabled_provider_count": 3,
+        "model_count": 5,
+        "enabled_model_count": 5,
+        "assigned_work_types": [
+          "text_analysis",
+          "cover_classify",
+          "video_understanding",
+          "prefilter"
+        ],
+        "configured_work_types": [
+          "text_analysis",
+          "cover_classify",
+          "prefilter"
+        ],
+        "missing_work_types": [
+          "video_understanding"
+        ],
+        "unverified_work_types": [],
+        "leave_empty_work_types": [
+          "cover_classify",
+          "prefilter",
+          "text_analysis",
+          "video_understanding"
+        ],
+        "skipped_work_types": [],
+        "left_empty_work_types": [
+          "embedding",
+          "reranking"
+        ]
+      }
+    }
+  },
+  "embedding_options": [
+    "qwen3-embedding-8b"
+  ],
+  "reranker_options": [
+    "qwen3-reranker-8b"
+  ],
+  "status_ready": {
+    "model_key": "qwen3-embedding-8b",
+    "ready": true,
+    "asset_total": 76,
+    "indexed": 76,
+    "missing": 0,
+    "rerank_model_key": "qwen3-reranker-8b",
+    "reason": ""
+  }
+}

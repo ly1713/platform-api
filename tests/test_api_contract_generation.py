@@ -117,6 +117,18 @@ def test_total_header_operations_are_consumed_through_one_helper():
     assert "?? 0" not in api_source.split("apiCallWithMeta", 1)[1].split("if (DEMO_MODE)", 1)[0]
 
 
+def _interface_block(text: str, name: str) -> str:
+    """取某个生成 interface 的整块文本。
+
+    只查「整份文件里有没有这个字段」不行：``SemanticHit`` 继承 ``AssetCard``，
+    生成器会把父类字段展开进子接口，于是 ``"playable"`` 出现两次——从
+    ``AssetCard`` 删掉它整份文件里仍然有，测试就会假红。
+    """
+    start = text.index(f"export interface {name} {{")
+    end = text.index("\n}", start)
+    return text[start:end]
+
+
 def test_removing_asset_response_field_changes_frontend_contract():
     from app.main import app
 
@@ -133,8 +145,12 @@ def test_removing_asset_response_field_changes_frontend_contract():
     mutated["components"] = {**original["components"], "schemas": schemas}
     # Pydantic defaults are optional in OpenAPI. Assert the field itself rather
     # than a particular optional marker so this remains a drift test.
-    assert '"playable"' in render(original)
-    assert '"playable"' not in render(mutated)
+    baseline = render(original)
+    altered = render(mutated)
+    assert '"playable"' in _interface_block(baseline, "AssetCard")
+    assert '"playable"' not in _interface_block(altered, "AssetCard")
+    # 整体也确实变了（不只是这一块）。
+    assert baseline != altered
 
 
 def test_frontend_api_literals_resolve_to_registered_routes():
