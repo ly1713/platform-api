@@ -6,9 +6,11 @@
 """
 
 import asyncio
+from contextlib import contextmanager
 from datetime import datetime
 
 import pytest
+from sqlalchemy import event
 
 
 def _seed_asset(db, *, author_id="A", platform="douyin", external_id="aw1", title="标题"):
@@ -416,6 +418,52 @@ def test_creator_report_defaults_platform_to_most_content(client, _engine):
 
     body = client.get("/api/analytics/creator/A/report").json()
     assert body["platform"] == "bilibili"
+
+
+@contextmanager
+def _count_queries(db):
+    engine = db.get_bind()
+    seen: list[str] = []
+
+    def before(_conn, _cursor, statement, _parameters, _context, _executemany):
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", before)
+
+
+def test_creator_report_query_count_does_not_grow_with_rows(_engine):
+    """对标报告必须按批量查询取数；不能为每条作品再查一次快照/理解/素材。"""
+    from app.api import analytics
+
+    def add_rows(n: int, offset: int) -> None:
+        db = _session(_engine)
+        for i in range(n):
+            c, _ = _seed_asset(db, external_id=f"qc-{offset}-{i}", title=f"查询{offset + i}")
+            _seed_metric(db, c.id, play=100 + i, like=10, comment=1)
+        db.close()
+
+    add_rows(2, 0)
+    db = _session(_engine)
+    with _count_queries(db) as small_q:
+        small = analytics.creator_report("A", "douyin", db)
+    db.close()
+    assert small["overview"]["content_count"] == 2
+
+    add_rows(8, 100)
+    db = _session(_engine)
+    with _count_queries(db) as large_q:
+        large = analytics.creator_report("A", "douyin", db)
+    db.close()
+    assert large["overview"]["content_count"] == 10
+
+    assert len(large_q) == len(small_q), (
+        f"对标报告查询数随作品数增长: {len(small_q)} -> {len(large_q)}\n"
+        + "\n".join(large_q)
+    )
 
 
 # ============================================================

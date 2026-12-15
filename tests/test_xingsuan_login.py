@@ -173,6 +173,83 @@ def test_login_is_repeatable_and_refreshes_key(client, session, fake_ok):
     assert session.query(AiModel).count() == 2
 
 
+def test_provider_claim_uses_xingsuan_identity_not_shared_base_url(session):
+    """同一 base_url 下：自定义供应商不被认领，不同星算账号各自一行。"""
+    from app.core import crypto
+
+    url = "https://relay.example.test/v1"
+    custom = AiProvider(
+        name="我的中转",
+        preset_key="custom",
+        protocol="openai",
+        base_url=url,
+        api_key_encrypted=encrypt_credential({"api_key": "sk-custom"}),
+        enabled=True,
+        config_revision=1,
+    )
+    session.add(custom)
+    session.commit()
+    custom_key = custom.api_key_encrypted
+
+    first, created_first = xingsuan_provision._upsert_provider(
+        session, name="星算 A", base_url=url, api_key="sk-a", external_account_id="a@b.test"
+    )
+    session.commit()
+    assert created_first is True and first.id != custom.id
+
+    second, created_second = xingsuan_provision._upsert_provider(
+        session, name="星算 B", base_url=url, api_key="sk-b", external_account_id="b@b.test"
+    )
+    session.commit()
+    assert created_second is True and second.id not in {custom.id, first.id}
+
+    again, created_again = xingsuan_provision._upsert_provider(
+        session,
+        name="星算 A",
+        base_url=url,
+        api_key="sk-a2",
+        external_account_id=" A@B.TEST ",
+    )
+    session.commit()
+    assert created_again is False and again.id == first.id
+    assert again.external_account_id == "a@b.test"
+    assert crypto.decrypt_credential(again.api_key_encrypted)["api_key"] == "sk-a2"
+
+    session.expire_all()
+    untouched = session.get(AiProvider, custom.id)
+    assert untouched.name == "我的中转" and untouched.preset_key == "custom"
+    assert untouched.base_url == url and untouched.api_key_encrypted == custom_key
+
+
+def test_provider_claim_backfills_single_legacy_xingsuan_row(session):
+    """迁移前只有一条无身份的历史星算行：登录时沿用并回填身份，不另建一行。"""
+    legacy = AiProvider(
+        name="旧星算",
+        preset_key="xingsuan",
+        external_account_id="",
+        protocol="openai",
+        base_url="https://relay.example.test/v1",
+        api_key_encrypted=encrypt_credential({"api_key": "old"}),
+        enabled=True,
+        config_revision=1,
+    )
+    session.add(legacy)
+    session.commit()
+
+    claimed, created = xingsuan_provision._upsert_provider(
+        session,
+        name="星算",
+        base_url="https://relay.example.test/v1",
+        api_key="new",
+        external_account_id="owner@b.test",
+    )
+    session.commit()
+
+    assert created is False
+    assert claimed.id == legacy.id
+    assert claimed.external_account_id == "owner@b.test"
+
+
 def test_login_drops_models_the_account_lost(client, session, fake_ok, monkeypatch):
     client.post("/api/model-access/xingsuan/login", json=_payload())
     reduced = _catalog()

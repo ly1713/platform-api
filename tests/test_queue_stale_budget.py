@@ -254,3 +254,81 @@ def test_reclaim_exhausted_sets_understand_status_without_shared_error(session):
     assert asset.understand_status == "error"
     # 理解失败有自己的 error 列，不污染共享素材错误位。
     assert asset.error == ""
+
+
+def test_startup_reclaim_all_takes_fresh_running_job(session):
+    """worker 启动回收立即接管刚中断的 running 行，不等 30 分钟心跳阈值。"""
+    job = _stale_job(session, attempts=1)
+    job.heartbeat_at = datetime.utcnow()
+    job.locked_at = datetime.utcnow()
+    session.commit()
+
+    # janitor 口径：心跳新鲜，不动它。
+    assert q.reset_stale_running(session, older_than_minutes=30) == 0
+    session.refresh(job)
+    assert job.status == "running"
+
+    # worker 启动口径：立即回收。
+    assert q.reset_stale_running(session, older_than_minutes=30, reclaim_all=True) == 1
+    session.refresh(job)
+    assert job.status == "queued"
+    assert job.locked_at is None and job.heartbeat_at is None
+    assert job.dedup_key is not None
+
+
+def test_worker_cancellation_requeues_job_and_refunds_attempt(_engine, monkeypatch):
+    """停机协作取消：任务放回队列、退还本次领取额度，不留 locked/running。"""
+    import asyncio
+
+    import app.workers.runner as runner
+    from app.core import proc
+    from sqlalchemy.orm import sessionmaker
+
+    Session = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
+    db = Session()
+    payload = {"asset_id": 9}
+    job = JobQueue(
+        job_type="download",
+        payload=payload,
+        dedup_key=q.dedup_key("download", payload),
+        max_attempts=3,
+    )
+    db.add(job)
+    db.commit()
+    job_id = job.id
+    db.close()
+
+    started = asyncio.Event()
+
+    async def slow_handler(db, payload):
+        started.set()
+        token = proc.current_cancel()
+        assert token is not None
+        await token.wait()
+        proc.check_cancelled()
+
+    monkeypatch.setattr(runner, "SessionLocal", Session)
+    monkeypatch.setattr(runner, "HANDLERS", {"download": slow_handler})
+
+    async def scenario():
+        task = asyncio.create_task(runner._run_one())
+        await started.wait()
+        assert job_id in runner._active_tokens
+        runner._active_tokens[job_id].cancel("worker 停止")
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("取消后应向上抛出 CancelledError")
+
+    asyncio.run(scenario())
+
+    db = Session()
+    row = db.get(JobQueue, job_id)
+    assert row.status == "queued"
+    assert row.attempts == 0
+    assert row.locked_at is None and row.heartbeat_at is None
+    assert row.error == ""
+    assert row.dedup_key is not None
+    db.close()

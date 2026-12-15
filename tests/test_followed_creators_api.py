@@ -77,6 +77,31 @@ def test_refresh_upserts_and_lists(client, session, monkeypatch):
     assert rows[0]["sync_videos"] is False
 
 
+def test_refresh_duplicate_author_in_same_page_creates_one_subscription(
+    client, session, monkeypatch
+):
+    """同一页里同一 author_id 重复出现：只建一条订阅，不撞唯一约束 500。"""
+    from app.modules.bilibili import BilibiliAdapter
+
+    acc = _account(session)
+    monkeypatch.setattr(
+        BilibiliAdapter,
+        "list_followings",
+        _fake_followings(
+            [_author("1001", "老饭骨"), _author("1001", "老饭骨新昵称")]
+        ),
+    )
+
+    r = client.post("/api/followed-creators/refresh", json={"account_id": acc.id})
+
+    assert r.status_code == 200, r.text
+    assert session.query(Subscription).filter_by(
+        account_id=acc.id, source_type="creator", remote_id="1001"
+    ).count() == 1
+    sub = session.query(Subscription).filter_by(remote_id="1001").one()
+    assert sub.title == "老饭骨新昵称"
+
+
 def test_refresh_writes_creator_profile(client, session, monkeypatch):
     """博主资料落在 creator_profile（与关系状态分表），不再有第二张关注表。"""
     from app.modules.bilibili import BilibiliAdapter

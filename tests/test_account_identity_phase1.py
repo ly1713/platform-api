@@ -75,6 +75,43 @@ def test_manual_create_dedupes_by_external_id(client, session, monkeypatch):
     assert session.scalar(select(PlatformAccount).where(PlatformAccount.platform == "douyin")) is not None
 
 
+def test_manual_create_without_id_resolves_douyin_identity_and_dedupes(
+    client, session, monkeypatch
+):
+    """手动粘抖音 Cookie 没填 sec_user_id：走 self profile 解析身份并回填去重。"""
+    from app.core.crypto import decrypt_credential
+
+    calls = []
+
+    async def fake_self_identity(cookie):
+        calls.append(cookie)
+        return {"sec_uid": "SEC_SELF", "uid": "UID_SELF", "nickname": "我自己"}
+
+    monkeypatch.setattr("app.modules.douyin.fetch_self_identity", fake_self_identity)
+    body = {
+        "platform": "douyin",
+        "credential": {"cookie": "sessionid=abc"},
+        "skip_check": True,
+    }
+    first = client.post("/api/accounts", json=body)
+    assert first.status_code == 200, first.text
+    second = client.post("/api/accounts", json=body)
+    assert second.status_code == 200, second.text
+    assert first.json()["id"] == second.json()["id"]
+
+    session.expire_all()
+    accounts = session.scalars(
+        select(PlatformAccount).where(PlatformAccount.platform == "douyin")
+    ).all()
+    assert len(accounts) == 1
+    account = accounts[0]
+    assert account.external_id == "SEC_SELF"
+    saved = decrypt_credential(account.credential.ciphertext)
+    assert saved["sec_user_id"] == "SEC_SELF"
+    assert saved["my_user_id"] == "UID_SELF"
+    assert calls == ["sessionid=abc", "sessionid=abc"]
+
+
 def test_check_corrects_stale_external_id(client, session, monkeypatch):
     """体检拿到真实身份时，脏 external_id 要被修正。"""
     from app.modules.base import CheckResult

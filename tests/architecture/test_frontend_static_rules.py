@@ -84,3 +84,51 @@ def test_detectors_catch_known_shapes():
     assert not _duplicate_submit_handler('<form @submit.prevent="submit"><input @keyup.enter="other" /></form>')
     assert _CLIPBOARD_RE.search("navigator.clipboard?.writeText(x)")
     assert _DESIGN_PREVIEW_ROUTE_RE.search("{ path: '/design-preview', component: DesignPreview }")
+
+
+def test_model_verify_action_switches_to_models_tab_and_probes():
+    """FE2：检测模型必须切到模型列表并真正发起探测，不能误开供应商弹窗。"""
+    source = (WEB_SRC / "pages" / "ModelAccess.vue").read_text(encoding="utf-8")
+    start = source.index("async function verifyUnverifiedModels")
+    end = source.index("const { run: runSetupAction", start)
+    block = source[start:end]
+    assert "tab.value = 'models'" in block
+    assert "probe_api_model_access_models__model_id__probe_post" in block
+    assert "openProviders" not in block
+    assert "if (action === 'verify')" in source
+    assert "await verifyUnverifiedModels()" in source
+
+
+def test_crawl_contents_and_semantic_search_are_wired():
+    """FE3：仅入库内容列表与素材库语义搜索都要接到真实后端接口。"""
+    crawl = (WEB_SRC / "pages" / "Crawl.vue").read_text(encoding="utf-8")
+    assert "list_crawled_contents_api_crawl_tasks_contents_get" in crawl
+    assert "usePagedList" in crawl
+    assert "search_platform_api_crawl_tasks_search_get" in crawl
+    assets = (WEB_SRC / "pages" / "Assets.vue").read_text(encoding="utf-8")
+    assert "semantic_search_api_api_semantic_search_post" in assets
+
+
+def test_accounts_form_uses_platform_credential_field_labels():
+    """FE14：凭证表单按平台字段的 label/placeholder 渲染，不硬编码泛化提示。"""
+    accounts = (WEB_SRC / "pages" / "Accounts.vue").read_text(encoding="utf-8")
+    assert 'v-for="f in currentPlatform?.credential_fields"' in accounts
+    assert ":label=\"(f.required ? '* ' : '') + f.label\"" in accounts
+    assert ':placeholder="f.label"' in accounts
+
+
+def test_pages_use_shared_run_status_labels():
+    """FE15：采集/同步运行状态走共享中文映射，不直接展示英文枚举。"""
+    for name in ("Crawl.vue", "FollowedCreators.vue"):
+        source = (WEB_SRC / "pages" / name).read_text(encoding="utf-8")
+        assert "runStatusText" in source
+        assert "runStatusType" in source
+
+
+def test_model_assignment_saves_explicit_left_empty_choice():
+    """FE11：留空必须作为显式意图提交并在重载后还原，避免与「未配置」混淆。"""
+    source = (WEB_SRC / "pages" / "ModelAccess.vue").read_text(encoding="utf-8")
+    assert "left_empty: isEmpty(workType)" in source
+    assert "emptyChoice[item.work_type] = Boolean(item.left_empty)" in source
+    assert "不用" in source
+

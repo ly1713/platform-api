@@ -245,3 +245,54 @@ def test_temp_profile_is_not_created_when_shared_works(monkeypatch):
 
     asyncio.run(_run())
     assert created["mkdtemp"] == 0, "共享 profile 成功时不该创建一次性临时目录"
+
+
+def test_close_releases_context_playwright_and_temp_profile(tmp_path):
+    """扫码会话关闭必须关 context / 停 PW / 删临时 profile；单项失败也不能中断清理。"""
+    import asyncio
+
+    calls: list[str] = []
+
+    class _CloseObj:
+        def __init__(self, name: str, *, fail: bool = False):
+            self.name = name
+            self.fail = fail
+
+        async def close(self):
+            calls.append(self.name)
+            if self.fail:
+                raise RuntimeError("close failed")
+
+    class _PW:
+        async def stop(self):
+            calls.append("pw")
+
+    class _XVFB:
+        def poll(self):
+            return None
+
+        async def terminate(self):
+            calls.append("xvfb.terminate")
+
+        async def wait(self, timeout=None):
+            return 0
+
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "state").write_text("x", encoding="utf-8")
+    sid = "close-regression"
+    browser_qr._live[sid] = {
+        "context": _CloseObj("context", fail=True),
+        "browser": _CloseObj("browser"),
+        "pw": _PW(),
+        "temp_profile": True,
+        "user_data_dir": str(profile),
+        "xvfb": _XVFB(),
+    }
+    try:
+        asyncio.run(browser_qr._close(sid))
+    finally:
+        browser_qr._live.pop(sid, None)
+
+    assert calls == ["context", "browser", "pw", "xvfb.terminate"]
+    assert not profile.exists(), "一次性 profile 目录必须回收"

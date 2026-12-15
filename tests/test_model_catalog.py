@@ -154,6 +154,40 @@ def test_non_chat_types_are_detected_from_type_field(name, kind, text):
     assert entry.text is text
 
 
+@pytest.mark.asyncio
+async def test_load_catalog_failure_is_negatively_cached(monkeypatch):
+    """上游失败后 TTL 内不再重复打上游（否则每次 lookup 都等一次超时）。"""
+    from app.core import egress
+
+    model_catalog.reset_catalog_cache()
+    calls = []
+
+    class FailingClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def get(self, url):
+            calls.append(url)
+            raise RuntimeError("upstream down")
+
+    monkeypatch.setattr(egress, "managed_client", lambda *a, **k: FailingClient())
+    try:
+        assert await model_catalog.load_catalog() is None
+        assert await model_catalog.load_catalog() is None
+        assert len(calls) == 1
+        # 显式刷新应绕开负缓存，让用户能立刻重试。
+        assert await model_catalog.load_catalog(force=True) is None
+        assert len(calls) == 2
+    finally:
+        model_catalog.reset_catalog_cache()
+
+
 def test_missing_model_returns_none_not_a_guess():
     """没收录就说没收录。绝不默认「能看图」，也绝不默认「不能」。"""
     index = model_catalog._index_catalog(_snapshot())

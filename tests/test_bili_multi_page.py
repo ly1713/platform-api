@@ -100,3 +100,49 @@ async def test_download_multi_pages_writes_each(monkeypatch, tmp_path):
     assert downloaded[0]["video"] == ["https://v/100"]
     assert downloaded[1]["video"] == ["https://v/101"]
     assert "第一集" in downloaded[0]["name"] and "第二集" in downloaded[1]["name"]
+
+
+@pytest.mark.asyncio
+async def test_download_multi_pages_reports_partial_failure(monkeypatch, tmp_path):
+    """部分分P失败：整体失败并汇总错误，但已成功分P的结果仍逐项上报。"""
+    from app.workers import handlers
+    from app.modules import media_download
+    from app.models import ContentItem
+
+    async def fake_download_dash(video, audio, out_dir, name, cookie="", *, merge=True):
+        if "https://v/101" in video:
+            return media_download.DownloadResult(ok=False, message="第二集超时")
+        return media_download.DownloadResult(ok=True, video_file=f"{name}.mp4")
+
+    async def fake_extras(*a, **k):
+        return None
+
+    monkeypatch.setattr(media_download, "download_dash", fake_download_dash)
+    monkeypatch.setattr(handlers, "_write_bili_extras", fake_extras)
+
+    content = ContentItem(
+        account_id=1, platform="bilibili", external_id="BV1", title="合集", content_type="video"
+    )
+    resolved = {
+        "cid": 100,
+        "video": ["https://v/100"],
+        "audio": ["https://a/100"],
+        "pages": [
+            {
+                "cid": 100, "page": 1, "part": "第一集", "duration": 60,
+                "video": ["https://v/100"], "audio": ["https://a/100"],
+            },
+            {
+                "cid": 101, "page": 2, "part": "第二集", "duration": 70,
+                "video": ["https://v/101"], "audio": ["https://a/101"],
+            },
+        ],
+    }
+
+    result = await handlers._download_bili_pages(content, "SESSDATA=s", resolved, tmp_path)
+
+    assert result.ok is False
+    assert "p02" in result.message and "第二集超时" in result.message
+    assert [part.ok for part in result.parts] == [True, False]
+    assert result.parts[1].error == "第二集超时"
+    assert result.video_file.endswith(".mp4")

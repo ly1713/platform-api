@@ -350,123 +350,125 @@
 
 ## 四、发现到机制映射
 
+> **关闭状态（2026-12-16 Phase 8 本地验收）**：80 条唯一发现（`SEC1≡MOD1`、`SEC2≡MOD2`，表中 82 行为去重前映射）已逐条落地根因机制并补齐回归证据；证据列给出对应自动化测试。架构护栏 `tests/architecture` + `tests/test_egress_boundary.py` 共 `25 passed`，`baselines.py` 白名单全部为空。
+
+
 ### 安全（M1）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| SEC1 / MOD1 | P1 | operate 越权取密钥、改 base_url | M1 策略 + 凭据绑定 | 1 |
-| SEC2 / MOD2 | P1 | provider base_url SSRF、错误回显 | M1 egress 统一出站 | 1 |
-| SEC3 | P2 | CGNAT 100.64/10 漏判 | M1 is_global | 1 |
-| SEC4 | P3 | MCP 只认 read/operate/admin | M1 策略下沉到工具背后接口 | 1 |
-| SEC5 | P3 | MCP 端口来自 Host 头 | M1 internal 调用走配置端口 | 1 |
-| SEC6 | P3 | 文章图片硬编码 HMAC | M1 并入 media_signature | 1 |
-| SEC7 | P3 | 登录全局预算 DoS | M1 失败计数 + 成功清空 | 1 |
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| SEC1 / MOD1 | P1 | operate 越权取密钥、改 base_url | M1 策略 + 凭据绑定 | 1 | `tests/test_model_access_api.py::test_operate_cannot_change_provider_connection`、`test_preview_models_stored_key_cannot_be_sent_to_another_base_url`、`test_provider_import_address_change_needs_new_key_and_verification`；`tests/architecture/test_route_authz_coverage.py` |
+| SEC2 / MOD2 | P1 | provider base_url SSRF、错误回显 | M1 egress 统一出站 | 1 | `tests/test_egress_ssrf.py::test_private_and_metadata_urls_are_rejected`、`test_hostname_resolving_to_private_address_is_rejected`、`test_redirect_hops_are_checked_and_redirect_loop_is_bounded`；`tests/test_model_protocols.py::test_upstream_error_message_does_not_echo_plain_text_body` |
+| SEC3 | P2 | CGNAT 100.64/10 漏判 | M1 is_global | 1 | `tests/test_egress_request.py::test_non_global_addresses_are_not_public` |
+| SEC4 | P3 | MCP 只认 read/operate/admin | M1 策略下沉到工具背后接口 | 1 | `tests/test_mcp_remote.py::test_scope_less_key_cannot_reach_tool`、`test_scope_less_key_is_the_only_scope_rejected_here`；`tests/architecture/test_route_authz_coverage.py` |
+| SEC5 | P3 | MCP 端口来自 Host 头 | M1 internal 调用走配置端口 | 1 | `tests/test_mcp_remote.py::test_scope_port_uses_asgi_server_not_host_header`、`test_remote_base_points_at_self_not_default_port` |
+| SEC6 | P3 | 文章图片硬编码 HMAC | M1 并入 media_signature | 1 | `tests/test_media_signature.py::test_article_image_signature_verifies_and_is_bound_to_asset_and_index`、`test_article_image_signature_expires_and_rejects_tampering`、`test_article_image_key_is_domain_separated_from_media_url_key` |
+| SEC7 | P3 | 登录全局预算 DoS | M1 失败计数 + 成功清空 | 1 | `tests/test_auth_hardening.py::test_successful_login_clears_ip_and_global_failure_buckets`、`test_global_failure_saturation_does_not_lock_out_correct_password`、`test_client_ip_honors_forwarded_headers_only_from_trusted_proxy` |
 
 ### 账号（M4 / M5 / M6）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| ACC1 | P1 | 重扫提前改 external_id，冲突 500 | M4 bind_identity 单事务 | 3 |
-| ACC2 | P1 | 同步 dedup_key 含 force，并发双跑 | M2 JobSpec dedup_fields | 2 |
-| ACC3 | P1 | 平台非 0 状态码被吞 | M5 platform_http 异常 | 3 |
-| ACC4 | P2 | QR claim 早于落库与验活 | M4 QR 状态机 + finish_qr | 3 |
-| ACC5 | P2 | QR 300s 不认验证码延长 | M4 deadline_at 共用一个时间 | 3 |
-| ACC6 | P2 | deleted 未过滤、无恢复入口 | M4 AccountRepository + 恢复接口 | 3 |
-| ACC7 | P2 | 抖音手动 Cookie external_id 空 | M5 resolve_external_id 契约 | 3 |
-| ACC8 | P2 | 订阅重复/归档 500 | M6 upsert + 冲突 409 | 3 |
-| ACC9 | P2 | 关注列表刷新唯一键 500 | M4 回写 existing + M6 upsert | 3 |
-| ACC10 | P2 | 星算按 base_url 认领供应商 | M4/M5 供应商身份 external_account_id | 3 |
-| ACC11 | P3 | browser_qr 资源泄漏 | M4 会话上下文管理器 | 3 |
-| ACC12 | P3 | _singleton_sub 无排序/过滤 | M4 subscription_service 规范查询 | 3 |
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| ACC1 | P1 | 重扫提前改 external_id，冲突 500 | M4 bind_identity 单事务 | 3 | `tests/test_phase3_m4_exit.py::test_credential_update_identity_conflict_is_409_and_keeps_original`、`test_check_identity_conflict_reverts_credential_and_identity`；`tests/test_account_identity_phase1.py::test_qr_without_identity_never_reuses_existing_account` |
+| ACC2 | P1 | 同步 dedup_key 含 force，并发双跑 | M2 JobSpec dedup_fields | 2 | `tests/test_job_specs.py::test_sync_dedup_identity_ignores_force_and_field_order`；`tests/test_phase5_m6_exit.py::test_sync_run_only_one_running_per_subscription` |
+| ACC3 | P1 | 平台非 0 状态码被吞 | M5 platform_http 异常 | 3 | `tests/test_phase3_m4_exit.py::test_bilibili_nonzero_envelope_code_is_not_swallowed`、`test_douyin_nonzero_status_code_maps_to_platform_error` |
+| ACC4 | P2 | QR claim 早于落库与验活 | M4 QR 状态机 + finish_qr | 3 | `tests/test_phase3_m4_exit.py::test_qr_session_begin_verify_single_winner_and_replay`、`test_qr_poll_while_verifying_returns_pending_not_success`、`test_qr_terminal_error_replay_keeps_account_id` |
+| ACC5 | P2 | QR 300s 不认验证码延长 | M4 deadline_at 共用一个时间 | 3 | `tests/test_phase3_m4_exit.py::test_qr_captcha_extends_shared_deadline` |
+| ACC6 | P2 | deleted 未过滤、无恢复入口 | M4 AccountRepository + 恢复接口 | 3 | `tests/test_phase3_m4_exit.py::test_deleted_identity_blocks_create_with_restore_hint_then_restore_works`；`tests/test_followed_creators_api.py::test_restore_brings_creator_back_and_reactivates_sources` |
+| ACC7 | P2 | 抖音手动 Cookie external_id 空 | M5 resolve_external_id 契约 | 3 | `tests/test_account_identity_phase1.py::test_manual_create_without_id_resolves_douyin_identity_and_dedupes` |
+| ACC8 | P2 | 订阅重复/归档 500 | M6 upsert + 冲突 409 | 3 | `tests/test_phase3_m4_exit.py::test_duplicate_subscription_returns_409_and_archived_hints_restore`、`test_subscription_create_race_maps_integrity_error_to_409` |
+| ACC9 | P2 | 关注列表刷新唯一键 500 | M4 回写 existing + M6 upsert | 3 | `tests/test_followed_creators_api.py::test_refresh_duplicate_author_in_same_page_creates_one_subscription` |
+| ACC10 | P2 | 星算按 base_url 认领供应商 | M4/M5 供应商身份 external_account_id | 3 | `tests/test_xingsuan_login.py::test_provider_claim_uses_xingsuan_identity_not_shared_base_url`、`test_provider_claim_backfills_single_legacy_xingsuan_row` |
+| ACC11 | P3 | browser_qr 资源泄漏 | M4 会话上下文管理器 | 3 | `tests/test_browser_qr.py::test_close_releases_context_playwright_and_temp_profile`、`test_temp_profile_is_not_created_when_shared_works` |
+| ACC12 | P3 | _singleton_sub 无排序/过滤 | M4 subscription_service 规范查询 | 3 | `tests/test_phase3_m4_exit.py::test_get_singleton_prefers_active_and_converges_duplicates`、`test_get_or_create_singleton_reuses_row_after_integrity_error` |
 
 ### 素材与检索（M6 / M2 / M3）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| AST1 | P1 | 嵌入维度不一致静默 0 分 | M6 EmbeddingSpec + dim 过滤 | 5 |
-| AST2 | P2 | analyze 409 后 pending 永久卡住 | M2/M6 先登记后置状态 | 2 |
-| AST3 | P2 | 批量刷新漏 rn==1 | M6 共享 latest_snapshot_subquery | 5 |
-| AST4 | P2 | _inline/_cover 残留 | M3 JobWorkspace / 缓存目录 | 2 |
-| AST5 | P2 | 语义索引不保鲜、导入/改标题不重建 | M6 ContentService 变更钩子 + 查询校验 | 5 |
-| AST6 | P2 | 对标报告全量快照 ORM | M6 查询层 join 最新快照 | 5 |
-| AST7 | P2 | 告警按 job.id 去重不消解 | M2 业务键 outcome + M6 唯一键 | 2 |
-| AST8 | P3 | 下载 payload 不同导致去重失效 | M2 JobSpec dedup_fields | 2 |
-| AST9 | P3 | 导入不看 deleted_at、并发 500 | M6 ContentService.ingest + upsert | 5 |
-| AST10 | P3 | 语义/导出 N+1 | M6 load_assets_bundle | 5 |
-| AST11 | P3 | 索引雷群、孤儿全树扫、每行 mkdir | M6 单飞刷新 + StoragePaths | 5 |
-| AST12 | P3 | 向量/告警 upsert 竞态 | M6 db_ops.upsert | 5 |
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| AST1 | P1 | 嵌入维度不一致静默 0 分 | M6 EmbeddingSpec + dim 过滤 | 5 | `tests/test_phase5_m6_exit.py::test_dimension_change_marks_needs_rebuild_and_search_correct_after_rebuild` |
+| AST2 | P2 | analyze 409 后 pending 永久卡住 | M2/M6 先登记后置状态 | 2 | `tests/test_phase5_m6_exit.py::test_analyze_enqueue_409_leaves_no_pending_residue`、`test_import_registers_downstream_analyze_and_embedding` |
+| AST3 | P2 | 批量刷新漏 rn==1 | M6 共享 latest_snapshot_subquery | 5 | `tests/test_phase5_m6_exit.py::test_latest_snapshots_uses_rn1_by_captured_at_then_id` |
+| AST4 | P2 | _inline/_cover 残留 | M3 JobWorkspace / 缓存目录 | 2 | `tests/test_workspace.py::test_job_workspace_context_manager_cleans_on_exception`、`test_job_workspace_async_context_manager`、`test_storage_paths_use_configured_workspace_dir`；`tests/test_phase5_m6_exit.py::test_cover_cache_directory_is_created_once` |
+| AST5 | P2 | 语义索引不保鲜、导入/改标题不重建 | M6 ContentService 变更钩子 + 查询校验 | 5 | `tests/test_phase5_m6_exit.py::test_search_excludes_stale_hash_and_queues_reindex`、`test_import_registers_downstream_analyze_and_embedding` |
+| AST6 | P2 | 对标报告全量快照 ORM | M6 查询层 join 最新快照 | 5 | `tests/test_breakdown_api.py::test_creator_report_query_count_does_not_grow_with_rows`、`test_creator_report_shape_and_math` |
+| AST7 | P2 | 告警按 job.id 去重不消解 | M2 业务键 outcome + M6 唯一键 | 2 | `tests/test_alerts.py::test_failures_of_same_asset_merge_across_job_types`、`test_resolved_business_alert_reopens_on_new_failure`；`tests/test_job_specs.py::test_business_entity_mapping_and_alert_key` |
+| AST8 | P3 | 下载 payload 不同导致去重失效 | M2 JobSpec dedup_fields | 2 | `tests/test_job_specs.py::test_download_dedup_identity_is_only_asset_id`、`test_validate_job_payload_requires_business_key` |
+| AST9 | P3 | 导入不看 deleted_at、并发 500 | M6 ContentService.ingest + upsert | 5 | `tests/test_phase5_m6_exit.py::test_concurrent_import_race_returns_200_and_no_duplicate_content`、`test_import_does_not_reuse_soft_deleted_asset` |
+| AST10 | P3 | 语义/导出 N+1 | M6 load_assets_bundle | 5 | `tests/test_phase5_m6_exit.py::test_load_assets_bundle_is_bounded_by_constant_sql`、`test_semantic_search_with_rerank_query_count_does_not_grow_with_rows`、`test_breakdown_export_query_count_does_not_grow_with_rows` |
+| AST11 | P3 | 索引雷群、孤儿全树扫、每行 mkdir | M6 单飞刷新 + StoragePaths | 5 | `tests/test_phase5_m6_exit.py::test_cached_root_file_sizes_cold_load_is_single_flight`、`test_cached_dir_size_expired_refresh_is_single_flight`、`test_cover_cache_directory_is_created_once`、`test_orphan_scan_reuses_cached_file_index` |
+| AST12 | P3 | 向量/告警 upsert 竞态 | M6 db_ops.upsert | 5 | `tests/test_phase5_m6_exit.py::test_vector_upsert_is_idempotent_and_spec_scoped`；`tests/test_alerts.py::test_failure_alert_dedupes_same_job`；`tests/test_phase3_m4_exit.py::test_get_or_create_singleton_reuses_row_after_integrity_error` |
 
 ### 模型接入（M5 / M1 / M4）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| MOD1 / SEC1 | P1 | operate 取密钥 | M1 | 1 |
-| MOD2 / SEC2 | P1 | base_url SSRF | M1 | 1 |
-| MOD3 | P1 | temperature 能力未传运行调用 | M5 类型化 ModelRequest + serialize | 4 |
-| MOD4 | P2 | manual_override 被 revision 打成 stale | M5 能力解析单函数 | 4 |
-| MOD5 | P2 | reconcile_probes 误杀 queued | M4 探测状态机 | 4 |
-| MOD6 | P2 | 认领无锁 500/双赢 | M4 原子 claim | 3 |
-| MOD7 | P2 | 拆解坏数据导出 500 | M5 contracts 归一 | 4 |
-| MOD8 | P2 | 外部理解缺字段、置信度 0 | M5 contracts 补齐 | 4 |
-| MOD9 | P3 | prefilter 统计被覆盖 | M5 先合并再补 | 4 |
-| MOD10 | P3 | 非标准响应崩溃 | M5 适配器类型守卫 | 4 |
-| MOD11 | P3 | 目录失败无负缓存 | M4/M5 短 TTL 缓存 | 4 |
-| MOD12 | P3 | timeout 字段透传上游 | M5 ModelRequest 白名单 | 4 |
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| MOD1 / SEC1 | P1 | operate 取密钥 | M1 | 1 | 同 SEC1：`tests/test_model_access_api.py::test_operate_cannot_change_provider_connection`、`test_preview_models_stored_key_cannot_be_sent_to_another_base_url`、`test_provider_import_address_change_needs_new_key_and_verification`；`tests/architecture/test_route_authz_coverage.py` |
+| MOD2 / SEC2 | P1 | base_url SSRF | M1 | 1 | 同 SEC2：`tests/test_egress_ssrf.py::test_private_and_metadata_urls_are_rejected`、`test_hostname_resolving_to_private_address_is_rejected`；`tests/test_model_protocols.py::test_upstream_error_message_does_not_echo_plain_text_body` |
+| MOD3 | P1 | temperature 能力未传运行调用 | M5 类型化 ModelRequest + serialize | 4 | `tests/test_phase4_m5_exit.py::test_anthropic_claude_chat_request_body_snapshot_has_no_temperature_or_private_keys`、`test_gemini_video_request_body_snapshot_has_no_temperature`、`test_temperature_is_kept_for_models_that_support_it` |
+| MOD4 | P2 | manual_override 被 revision 打成 stale | M5 能力解析单函数 | 4 | `tests/test_phase4_m5_exit.py::test_manual_override_survives_revision_and_probe_upgrade_but_stales_on_protocol_change`；`tests/test_model_catalog.py::test_catalog_write_does_not_override_probe_or_manual` |
+| MOD5 | P2 | reconcile_probes 误杀 queued | M4 探测状态机 | 4 | `tests/test_provider_binding.py::test_reconcile_probes_leaves_fresh_queued_job_alone` |
+| MOD6 | P2 | 认领无锁 500/双赢 | M4 原子 claim | 3 | `tests/test_phase3_m4_exit.py::test_claim_race_loser_gets_conflict_not_integrity_error`、`test_claim_race_same_agent_renews_same_token`、`test_breakdown_claim_db_race_returns_conflict` |
+| MOD7 | P2 | 拆解坏数据导出 500 | M5 contracts 归一 | 4 | `tests/test_phase4_m5_exit.py::test_bad_sections_breakdown_endpoint_and_export_do_not_500`、`test_render_breakdown_handles_wrong_top_level_types`、`test_export_md_and_json_tolerate_non_list_tags` |
+| MOD8 | P2 | 外部理解缺字段、置信度 0 | M5 contracts 补齐 | 4 | `tests/test_phase4_m5_exit.py::test_external_understanding_report_fills_all_fields`、`test_external_understanding_without_confidence_stores_none_and_prompt_does_not_inject_zero` |
+| MOD9 | P3 | prefilter 统计被覆盖 | M5 先合并再补 | 4 | `tests/test_phase4_m5_exit.py::test_run_understand_keeps_prefilter_stats_after_merging_routed` |
+| MOD10 | P3 | 非标准响应崩溃 | M5 适配器类型守卫 | 4 | `tests/test_phase4_m5_exit.py::test_malformed_upstream_response_raises_protocol_error`、`test_malformed_response_details_are_actionable`、`test_probe_parse_json_text_rejects_non_object_with_protocol_error` |
+| MOD11 | P3 | 目录失败无负缓存 | M4/M5 短 TTL 缓存 | 4 | `tests/test_model_catalog.py::test_load_catalog_failure_is_negatively_cached` |
+| MOD12 | P3 | timeout 字段透传上游 | M5 ModelRequest 白名单 | 4 | `tests/test_phase4_m5_exit.py::test_anthropic_claude_chat_request_body_snapshot_has_no_temperature_or_private_keys`、`test_gemini_video_request_body_snapshot_has_no_temperature` |
 
 ### 队列与工作流（M2 / M3）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| PIP1 | P1 | 判死不关工作流步骤 | M2 唯一 finalize_job | 2 |
-| PIP2 | P1 | 事件循环同步 ffmpeg | M3 run_tool 异步 + 超时 | 2 |
-| PIP3 | P1 | 文件名二次截断覆盖 | M3 media_naming 唯一预算 | 2 |
-| PIP4 | P1 | 外部拆解步骤误 DONE | M2 声明式外部闸门 | 2 |
-| PIP5 | P2 | 停机立即 cancel、重启卡 30 分钟 | M2/M3 协作取消 + 启动回收 | 2 |
-| PIP6 | P2 | DASH ffmpeg 无超时、清理泄漏 | M3 run_tool + finally | 2 |
-| PIP7 | P2 | Range 分片整块进内存 | M3 流式写盘 | 2 |
-| PIP8 | P2 | 转录 stderr 死锁 | M3 并发排空 + 超时 | 2 |
-| PIP9 | P2 | 多P 忽略单页失败 | M2/M5 类型化结果汇总 | 2 |
-| PIP10 | P2 | SSE 全量回放、每秒查库 | M2 事件元数据 + M7 游标/唤醒 | 2/6 |
-| PIP11 | P2 | 并发注册双 run、步骤撞 job | M2 幂等注册 + M6 唯一索引 | 2 |
-| PIP12 | P2 | 重新下载失败清空文件字段 | M2 commit_asset_outputs 仅成功更新 | 2 |
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| PIP1 | P1 | 判死不关工作流步骤 | M2 唯一 finalize_job | 2 | `tests/test_queue_stale_budget.py::test_reclaim_exhausted_closes_workflow_step_and_run` |
+| PIP2 | P1 | 事件循环同步 ffmpeg | M3 run_tool 异步 + 超时 | 2 | `tests/test_proc.py::test_run_tool_captures_output`、`test_run_tool_timeout_kills_process_and_returns_timed_out`；`tests/architecture/test_no_blocking_subprocess.py` |
+| PIP3 | P1 | 文件名二次截断覆盖 | M3 media_naming 唯一预算 | 2 | `tests/test_media_naming.py::test_long_title_keeps_part_and_cid_within_budget`、`test_multipart_pages_with_same_long_title_do_not_collide`、`test_different_cids_do_not_collide_even_with_identical_long_title` |
+| PIP4 | P1 | 外部拆解步骤误 DONE | M2 声明式外部闸门 | 2 | `tests/test_workflow_engine.py::test_external_breakdown_parks_step_without_a_job`；`tests/test_workflow_identity.py::test_late_job_completion_does_not_overwrite_parked_external_step`、`test_external_breakdown_handler_and_finalize_leave_step_parked` |
+| PIP5 | P2 | 停机立即 cancel、重启卡 30 分钟 | M2/M3 协作取消 + 启动回收 | 2 | `tests/test_queue_stale_budget.py::test_startup_reclaim_all_takes_fresh_running_job`、`test_worker_cancellation_requeues_job_and_refunds_attempt` |
+| PIP6 | P2 | DASH ffmpeg 无超时、清理泄漏 | M3 run_tool + finally | 2 | `tests/test_bilibili_download.py::test_download_dash_merge_timeout_cleans_all_temp_files`、`test_fetch_to_file_removes_partial_target_on_cancelled`；`tests/test_proc.py::test_run_tool_timeout_kills_process_and_returns_timed_out` |
+| PIP7 | P2 | Range 分片整块进内存 | M3 流式写盘 | 2 | `tests/test_bilibili_download.py::test_probe_size_streams_range_without_reading_body`、`test_fetch_parallel_streams_chunks_into_offsets`、`test_fetch_serial_ok_when_complete` |
+| PIP8 | P2 | 转录 stderr 死锁 | M3 并发排空 + 超时 | 2 | `tests/test_proc.py::test_run_tool_does_not_deadlock_on_large_stderr` |
+| PIP9 | P2 | 多P 忽略单页失败 | M2/M5 类型化结果汇总 | 2 | `tests/test_bili_multi_page.py::test_download_multi_pages_reports_partial_failure`、`test_download_multi_pages_writes_each` |
+| PIP10 | P2 | SSE 全量回放、每秒查库 | M2 事件元数据 + M7 游标/唤醒 | 2/6 | `tests/test_event_outbox.py::test_events_since_supports_reconnect_cursor`、`test_subscribe_replays_committed_events`、`test_fresh_subscribe_starts_at_current_max_and_formats_envelope`、`test_publish_wakes_in_process_subscriber_immediately`；`web/src/composables/composables.test.ts::useLiveInvalidation filters resources, debounces bursts and unsubscribes` |
+| PIP11 | P2 | 并发注册双 run、步骤撞 job | M2 幂等注册 + M6 唯一索引 | 2 | `tests/test_phase5_m6_exit.py::test_pipeline_step_job_id_is_unique_when_not_null`、`test_sync_run_only_one_running_per_subscription`；`tests/test_workflow_identity.py::test_unique_index_blocks_second_active_run`、`test_get_or_create_run_recovers_from_concurrent_insert` |
+| PIP12 | P2 | 重新下载失败清空文件字段 | M2 commit_asset_outputs 仅成功更新 | 2 | `tests/test_download_handler.py::test_redownload_failure_preserves_existing_video_file`、`test_commit_asset_outputs_whitelists_fields`、`test_finalize_job_failure_does_not_commit_outputs` |
 
 ### 前端（M7）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| FE1 | P1 | 登录/设置回车双提交 | M7 useAction + 单一 submit | 6 |
-| FE2 | P2 | 检测模型打开供应商弹窗 | M7 切模型 tab + probe | 6 |
-| FE3 | P2 | 仅入库内容不可见、REST 未接线 | M7 listCrawledContents + search | 6 |
-| FE4 | P2 | 复制 Key 假成功 | M7 useClipboard | 6 |
-| FE5 | P2 | 双击创建两把 Key | M7 useAction | 6 |
-| FE6 | P2 | 星算验证码回车双登录 | M7 useAction | 6 |
-| FE7 | P2 | 轮询 loading 闪烁、toast 风暴 | M7 usePolling(silent) + apiCall | 6 |
-| FE8 | P2 | 调用日志只 100 条无分页 | M7 usePagedList 服务端下推 | 6 |
-| FE9 | P3 | SSE 只 Pipeline 监听 | M7 useLiveInvalidation | 6 |
-| FE10 | P3 | 长轮询不随卸载取消 | M7 usePolling + AbortController | 6 |
-| FE11 | P3 | 指定模型未选却保存成留空 | M5 显式 left_empty + M7 阻止保存 | 4/6 |
-| FE12 | P3 | design-preview 生产可访问 | M7 DEV 条件注册 | 6 |
-| FE13 | P3 | dangerouslyUseHTMLString | M7 文本/SafeHtml | 6 |
-| FE14 | P3 | Cookie 字段全标“凭证” | M7 真实字段名 | 6 |
-| FE15 | P3 | 采集状态英文枚举 | M7 共享中文映射 | 6 |
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| FE1 | P1 | 登录/设置回车双提交 | M7 useAction + 单一 submit | 6 | `tests/architecture/test_frontend_static_rules.py::test_no_duplicate_submit_via_keyup_enter`；`web/src/composables/composables.test.ts::useAction single-flights duplicate submissions` |
+| FE2 | P2 | 检测模型打开供应商弹窗 | M7 切模型 tab + probe | 6 | `tests/architecture/test_frontend_static_rules.py::test_model_verify_action_switches_to_models_tab_and_probes` |
+| FE3 | P2 | 仅入库内容不可见、REST 未接线 | M7 listCrawledContents + search | 6 | `tests/architecture/test_frontend_static_rules.py::test_crawl_contents_and_semantic_search_are_wired`；`tests/test_keyword_search.py::test_contents_endpoint_returns_asset_less_items`、`test_search_endpoint_returns_items` |
+| FE4 | P2 | 复制 Key 假成功 | M7 useClipboard | 6 | `web/src/composables/composables.test.ts::useClipboard only reports success after a copy path succeeds`；`tests/architecture/test_frontend_static_rules.py::test_no_direct_navigator_clipboard` |
+| FE5 | P2 | 双击创建两把 Key | M7 useAction | 6 | `web/src/composables/composables.test.ts::useAction single-flights duplicate submissions`（AiAccess 创建 Key 已改用 useAction） |
+| FE6 | P2 | 星算验证码回车双登录 | M7 useAction | 6 | `web/src/composables/composables.test.ts::useAction single-flights duplicate submissions`（Login / 星算验证码共用 useAction） |
+| FE7 | P2 | 轮询 loading 闪烁、toast 风暴 | M7 usePolling(silent) + apiCall | 6 | `web/src/composables/composables.test.ts::usePolling keeps silent errors quiet and records lastError`、`usePolling reports errors when not silent`、`usePolling never overlaps and stops cleanly` |
+| FE8 | P2 | 调用日志只 100 条无分页 | M7 usePagedList 服务端下推 | 6 | `web/src/composables/composables.test.ts::usePagedList drives server pagination, filters and totals`；`tests/test_ai_call_logs.py::test_call_logs_filters_and_total_header` |
+| FE9 | P3 | SSE 只 Pipeline 监听 | M7 useLiveInvalidation | 6 | `web/src/composables/composables.test.ts::useLiveInvalidation filters resources, debounces bursts and unsubscribes`；`tests/test_event_outbox.py::test_publish_wakes_in_process_subscriber_immediately` |
+| FE10 | P3 | 长轮询不随卸载取消 | M7 usePolling + AbortController | 6 | `web/src/composables/composables.test.ts::usePolling aborts the in-flight signal on stop`、`usePolling never overlaps and stops cleanly` |
+| FE11 | P3 | 指定模型未选却保存成留空 | M5 显式 left_empty + M7 阻止保存 | 4/6 | `tests/test_model_access_api.py::test_every_slot_can_be_left_empty`、`test_left_empty_video_slot_is_a_choice_not_a_defect`；`tests/architecture/test_frontend_static_rules.py::test_model_assignment_saves_explicit_left_empty_choice` |
+| FE12 | P3 | design-preview 生产可访问 | M7 DEV 条件注册 | 6 | `tests/architecture/test_frontend_static_rules.py::test_design_preview_not_registered_in_production_router` |
+| FE13 | P3 | dangerouslyUseHTMLString | M7 文本/SafeHtml | 6 | `tests/architecture/test_frontend_static_rules.py::test_no_dangerously_use_html_string` |
+| FE14 | P3 | Cookie 字段全标“凭证” | M7 真实字段名 | 6 | `tests/architecture/test_frontend_static_rules.py::test_accounts_form_uses_platform_credential_field_labels`；`tests/test_accounts_api.py::test_platforms_listing_exposes_real_credential_field_labels` |
+| FE15 | P3 | 采集状态英文枚举 | M7 共享中文映射 | 6 | `web/src/utils/runStatus.test.ts`；`tests/architecture/test_frontend_static_rules.py::test_pages_use_shared_run_status_labels` |
 
 ### 运维（M8）
 
-| 编号 | 级别 | 发现 | 机制 | 阶段 |
-|---|---|---|---|---|
-| OPS1 | P1 | 先 pin 后健康检查 | M8 release 状态机（验证后 commit） | 7 |
-| OPS2 | P1 | local_stop 停不掉 systemd/launchd | M8 services 抽象 | 7 |
-| OPS3 | P1 | .env.example 关前端 | M8 配置修复 + 契约测试 | 7 |
-| OPS4 | P1 | WAL 热拷贝 SQLite | M8 backup 在线快照 | 7 |
-| OPS5 | P1 | local 停服后失败无人重启 | M8 staging release + 失败回滚 | 7 |
-| OPS6 | P2 | 边车回滚先停后校验 | M8 校验前置 + 回滚必执行 | 7 |
-| OPS7 | P2 | restore-local trap 删原数据 | M8 staging 切换 + trap 不删旧 | 7 |
-| OPS8 | P2 | 健康检查只看 200 | M8 health.check 版本+db_in_sync | 7 |
-| OPS9 | P2 | compose 缺 --profile updater | M8 单点 compose helper | 7 |
-| OPS10 | P2 | .env.local-install 注入/权限 | M8 envfile 写入器 | 7 |
-| OPS11 | P2 | restore tar 路径穿越 | M8 archive 安全解包 | 7 |
-| OPS12 | P2 | macOS 无 sha256sum | M8 hashlib 校验 | 7 |
-
+| 编号 | 级别 | 发现 | 机制 | 阶段 | 关闭证据 |
+|---|---|---|---|---|---|
+| OPS1 | P1 | 先 pin 后健康检查 | M8 release 状态机（验证后 commit） | 7 | `tests/test_ops_release_phase7.py::test_upgrade_docker_success_pins_version_only_after_health`、`test_upgrade_docker_health_failure_restores_old_volume_and_never_pins`、`test_upgrade_local_success_orders_steps_and_switches_current` |
+| OPS2 | P1 | local_stop 停不掉 systemd/launchd | M8 services 抽象 | 7 | `tests/test_ops_phase7.py::test_service_kind_detection_systemd_launchd_pid`、`test_service_systemd_stop_and_start_use_both_units`、`test_service_pidfile_stop_only_kills_our_process_and_clears_pidfile` |
+| OPS3 | P1 | .env.example 关前端 | M8 配置修复 + 契约测试 | 7 | `tests/test_ops_phase7.py::test_ops_phase7_environment_example_serves_frontend`；`tests/test_deployment_contract.py` |
+| OPS4 | P1 | WAL 热拷贝 SQLite | M8 backup 在线快照 | 7 | `tests/test_ops_phase7.py::test_backup_sqlite_snapshot_reads_live_wal_without_copying_wal`、`test_backup_local_packages_online_snapshot_and_data_files` |
+| OPS5 | P1 | local 停服后失败无人重启 | M8 staging release + 失败回滚 | 7 | `tests/test_ops_release_phase7.py::test_upgrade_local_migration_failure_restores_backup_before_starting_new`、`test_upgrade_local_configure_failure_restarts_old_service`、`test_upgrade_local_restore_failure_falls_back_to_restarting_old_service`、`test_upgrade_local_backup_or_checksum_failure_never_stops_old_service` |
+| OPS6 | P2 | 边车回滚先停后校验 | M8 校验前置 + 回滚必执行 | 7 | `tests/test_ops_updater_phase7.py::test_engine_backup_validation_failure_brings_old_services_back_without_restore`、`test_engine_backup_validation_failure_and_rollback_failure_is_reported` |
+| OPS7 | P2 | restore-local trap 删原数据 | M8 staging 切换 + trap 不删旧 | 7 | `tests/test_ops_phase7.py::test_restore_local_failure_after_swap_rolls_back_original_data`、`test_restore_local_validation_failure_does_not_stop_service`、`test_restore_local_stages_sqlite_and_strips_stale_wal_and_pid`；`tests/test_deployment_contract.py::test_local_restore_validates_before_stopping_and_restores_sqlite_stage` |
+| OPS8 | P2 | 健康检查只看 200 | M8 health.check 版本+db_in_sync | 7 | `tests/test_ops_phase7.py::test_health_is_target_requires_exact_version_synced_db_and_valid_commit`、`test_health_check_and_wait_healthy_retry_until_target` |
+| OPS9 | P2 | compose 缺 --profile updater | M8 单点 compose helper | 7 | `tests/test_ops_phase7.py::test_compose_resolve_updater_image_forces_profile_and_version_override` |
+| OPS10 | P2 | .env.local-install 注入/权限 | M8 envfile 写入器 | 7 | `tests/test_ops_phase7.py::test_envfile_parse_shell_quoting_and_comments`、`test_envfile_format_value_quotes_unsafe_values_and_round_trips`、`test_envfile_write_new_file_mode_600_and_preserves_existing_mode`、`test_envfile_atomic_write_falls_back_to_in_place_on_ebusy` |
+| OPS11 | P2 | restore tar 路径穿越 | M8 archive 安全解包 | 7 | `tests/test_ops_phase7.py::test_archive_unsafe_member_detection`、`test_archive_safe_extract_rejects_traversal_before_writing`、`test_archive_safe_extract_preserves_safe_symlink_and_rejects_escaping` |
+| OPS12 | P2 | macOS 无 sha256sum | M8 hashlib 校验 | 7 | `tests/test_ops_phase7.py::test_archive_checksum_required_and_tamper_detection`、`test_archive_create_package_writes_manifest_and_sha256` |
 ---
 
 ## 五、分阶段路线
@@ -527,9 +529,16 @@
 - 退出：pytest 覆盖 backup/restore/env/tar/health/upgrade 回滚；在测试目录模拟 systemd/pidfile；`docker compose --env-file .env.example config` 断言；NAS 实机走一次升级和回滚（发版前需用户确认）。
 
 ### Phase 8：全量验收与发布
-- 跑全量 pytest、前端 check/lint/test、架构护栏清零。
-- 按根因逐条对照 80 条发现勾销，更新 known-issues。
-- 发版需用户明确确认（按仓库规则），发版后按 CLAUDE.md 在 fnOS NAS 更新并真机验收（版本、db_in_sync、关键端点和一次真实升级/回滚演练）。
+- [已完成 · 本地验收] 跑全量 pytest、前端 check/lint/test、架构护栏清零。
+- [已完成 · 本地验收] 按根因逐条对照 80 条发现勾销，更新 known-issues 与本节映射表证据列。
+- [待用户明确确认] 发布新版本（按仓库规则，发布是用户授权动作，不自动执行）。
+- [发布后执行] 按 CLAUDE.md 在 fnOS NAS 更新并真机验收（版本、`db_in_sync`、关键端点和一次真实升级/回滚演练）。
+
+**本地验收结果（2026-12-16）**
+- 后端全量：`pytest tests/ -q` → **2135 passed, 2 skipped, 43 warnings in 282.85s**。
+- 架构护栏：`pytest tests/architecture tests/test_egress_boundary.py -q` → **25 passed**；`tests/architecture/baselines.py` 全部白名单为空。
+- 前端：`bun run check` 通过、`bun run lint` 通过、`bun test` → **10 pass / 0 fail / 56 expect() / 7 files**。
+- 说明：以上为本地自动化验收；真实浏览器/NAS 真机验收须在发布并确认版本后执行，当前不标记完成。
 
 ---
 
@@ -582,3 +591,5 @@
 2. `pytest` 全绿（现有 1869 + 新增），`bun run check && bun run lint` 通过，架构护栏无白名单遗留。
 3. 关键真机场景：operate Key 访问供应商凭证端点被拒；切换嵌入模型后语义搜索正确并显示需重建；stale 任务能关闭步骤；外部拆解停 parked 且人工触发可完成；重扫冲突返回 409 不破坏会话；升级失败自动回滚且服务在线；备份恢复中断不丢原数据。
 4. 发布后在 fnOS NAS 更新并用真实端点/真实数据/真实浏览器事件验收，记录命令输出与截图（是否发版由用户确认）。
+
+> **当前状态（2026-12-16）**：标准 1、2 已由本地自动化验收满足；标准 3 中可自动化的崩溃/冲突/回滚场景已由回归测试覆盖，真实浏览器与 NAS 真机场景以及标准 4 待用户确认发布后执行，执行前不标记为完成。

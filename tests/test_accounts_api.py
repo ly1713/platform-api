@@ -134,3 +134,18 @@ def test_qr_login_flow(client, monkeypatch):
     assert r.json()["status"] == "active"
     # 状态必须是"探活验证过"的，不能是凭空写的
     assert "已通过真实验证" in r.json()["status_message"], r.json()["status_message"]
+
+
+def test_platforms_listing_exposes_real_credential_field_labels(client):
+    r = client.get("/api/platforms")
+    assert r.status_code == 200
+    by_platform = {p["platform"]: p for p in r.json()}
+    bili = {f["key"]: f["label"] for f in by_platform["bilibili"]["credential_fields"]}
+    assert bili["sessdata"] == "SESSDATA"
+    assert bili["bili_jct"] == "bili_jct"
+    douyin = {f["key"]: f["label"] for f in by_platform["douyin"]["credential_fields"]}
+    assert "Cookie" in douyin["cookie"]
+    assert any("SecUserId" in label for key, label in douyin.items() if key == "sec_user_id")
+    # 前端直接按字段真实 label 渲染，不能所有字段都显示成泛化的「凭证」。
+    for fields in (by_platform["bilibili"]["credential_fields"], by_platform["douyin"]["credential_fields"]):
+        assert all(f["label"].strip() and f["label"] != "凭证" for f in fields)

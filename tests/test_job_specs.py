@@ -84,3 +84,14 @@ def test_enqueue_rejects_invalid_payload_before_inserting(session):
     with pytest.raises(job_specs.JobPayloadError):
         queue.enqueue(session, "download", {"wrong": 1})
     assert session.query(JobQueue).count() == 0
+
+def test_download_dedup_identity_is_only_asset_id():
+    """AST8：下载链接/清晰度/force 等展示与重试字段不参与任务身份。"""
+    a = job_specs.dedup_key("download", {"asset_id": 7, "url": "https://a"})
+    b = job_specs.dedup_key(
+        "download", {"asset_id": 7, "url": "https://b", "quality": "1080p"}
+    )
+    c = job_specs.dedup_key("download", {"asset_id": 7, "force": True})
+    other = job_specs.dedup_key("download", {"asset_id": 8})
+    assert a == b == c
+    assert a != other

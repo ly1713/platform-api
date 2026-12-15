@@ -256,3 +256,74 @@ async def test_fetch_to_file_removes_partial_target_on_cancelled(tmp_path, monke
     with pytest.raises(asyncio.CancelledError):
         await media_download._fetch_to_file(None, ["https://x"], target, {})
     assert not target.exists()
+
+
+@pytest.mark.asyncio
+async def test_probe_size_streams_range_without_reading_body():
+    """Range 探测只读状态行与头部；即使 CDN 忽略 Range 返回 200 也不能读整包。"""
+    class _Resp:
+        status_code = 206
+        headers = {"content-range": "bytes 0-0/4096"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def aiter_bytes(self, n):
+            raise AssertionError("探测阶段不应读取响应体")
+
+    class _Client:
+        def __init__(self):
+            self.calls = []
+
+        def stream(self, method, url, headers=None):
+            self.calls.append((method, url, headers))
+            return _Resp()
+
+    client = _Client()
+    size = await media_download._probe_size(client, "https://x/v", {"Referer": "r"}, True)
+    assert size == 4096
+    assert client.calls == [("GET", "https://x/v", {"Referer": "r", "Range": "bytes=0-0"})]
+
+
+@pytest.mark.asyncio
+async def test_fetch_parallel_streams_chunks_into_offsets(tmp_path):
+    """Range 分片必须边读边写到目标偏移，而不是把整片塞进内存。"""
+    payload = b"0123456789"
+    ranges: list[str] = []
+
+    class _Resp:
+        status_code = 206
+        headers = {}
+
+        def __init__(self, data: bytes):
+            self.data = data
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        def aiter_bytes(self, n):
+            async def _gen():
+                for i in range(0, len(self.data), 2):
+                    yield self.data[i : i + 2]
+
+            return _gen()
+
+    class _Client:
+        def stream(self, method, url, headers=None):
+            rng = headers["Range"]
+            ranges.append(rng)
+            start, end = (int(x) for x in rng.split("=", 1)[1].split("-"))
+            return _Resp(payload[start : end + 1])
+
+    target = tmp_path / "parallel.bin"
+    await media_download._fetch_parallel(
+        _Client(), "https://x/y", target, {}, len(payload), 2
+    )
+    assert target.read_bytes() == payload
+    assert sorted(ranges) == ["bytes=0-4", "bytes=5-9"]
