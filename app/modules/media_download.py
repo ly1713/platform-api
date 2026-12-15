@@ -217,14 +217,13 @@ def _platform_of(url: str) -> str:
 
 async def _download_one(url: str, out_dir: Path, name: str, headers: dict) -> DownloadResult:
     """单次直链下载尝试：流式落盘、按 Content-Type 修正扩展名。"""
-    import httpx
-    from app.core.egress import client_kwargs
+    from app.core.egress import managed_client
 
     safe = _safe_name(name)
     target = out_dir / f"{safe}.mp4"
     part = out_dir / f".{safe}.mp4.part"
-    async with httpx.AsyncClient(
-        headers=headers, timeout=300, follow_redirects=True, **client_kwargs(_platform_of(url))
+    async with managed_client(
+        _platform_of(url), headers=headers, timeout=300, follow_redirects=True
     ) as c:
         async with c.stream("GET", url) as r:
             if r.status_code != 200:
@@ -495,8 +494,7 @@ async def download_dash(
     - 大文件走 Range 分片并行。
     - 用 ffmpeg -c copy 合并（不重编码，秒级完成）。
     """
-    import httpx
-    from app.core.egress import client_kwargs
+    from app.core.egress import managed_client
 
     out_dir = _as_dir(out_dir)
     if out_dir is None:
@@ -515,9 +513,7 @@ async def download_dash(
     target = out_dir / f"{safe}.mp4"
 
     try:
-        async with httpx.AsyncClient(
-            timeout=300, follow_redirects=True, **client_kwargs("bilibili")
-        ) as client:
+        async with managed_client("bilibili", timeout=300, follow_redirects=True) as client:
             # 已经是混合流（durl/flv）或不需要合并：直接落 target
             if not audio_urls or not merge:
                 res = await _fetch_to_file(client, video_urls, single_tmp, headers)

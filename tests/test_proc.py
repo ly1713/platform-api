@@ -93,3 +93,39 @@ def test_cancel_scope_and_check_cancelled():
         with pytest.raises(asyncio.CancelledError, match="停止"):
             proc.check_cancelled()
     assert proc.current_cancel() is None
+
+
+def test_spawn_background_starts_and_terminates_process_group():
+    async def run():
+        child = await proc.spawn_background(
+            [sys.executable, "-c", "import time; time.sleep(30)"]
+        )
+        try:
+            assert child.pid > 0
+            assert child.poll() is None
+            await child.terminate()
+            code = await child.wait(timeout=5)
+            assert child.poll() is not None
+            assert code is not None
+        finally:
+            if child.poll() is None:
+                await child.kill()
+                await child.wait()
+
+    asyncio.run(run())
+
+
+def test_spawn_background_wait_timeout_kills():
+    async def run():
+        child = await proc.spawn_background(
+            [sys.executable, "-c", "import time; time.sleep(30)"]
+        )
+        try:
+            with pytest.raises(TimeoutError):
+                await child.wait(timeout=0.1)
+            assert child.poll() is None
+        finally:
+            await child.kill()
+            await child.wait()
+
+    asyncio.run(run())

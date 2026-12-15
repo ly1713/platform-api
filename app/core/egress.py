@@ -40,6 +40,64 @@ def proxy_for(platform: str) -> str | None:
     return outbound.proxy_for(platform)
 
 
+def managed_client(
+    platform: str = "",
+    *,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = 20.0,
+    follow_redirects: bool | None = None,
+    use_proxy: bool = True,
+    **kwargs: Any,
+) -> httpx.AsyncClient:
+    """Create an outbound client wired to the deployment proxy policy.
+
+    This factory centralises client construction so no business module ever
+    builds a bare ``httpx.AsyncClient``.  It deliberately does **not** perform
+    SSRF validation: callers may only use it for fixed platform hosts, streaming
+    downloads of already-validated URLs, or explicitly configured local
+    services (updater sidecar, local model gateway).  User- or scrape-controlled
+    URLs must go through :func:`request` / :func:`fetch_image` instead.
+    """
+    options: dict[str, Any] = dict(outbound.httpx_proxy_kwargs(platform)) if use_proxy else {}
+    if headers is not None:
+        options["headers"] = headers
+    options["timeout"] = timeout
+    if follow_redirects is not None:
+        options["follow_redirects"] = follow_redirects
+    options.update(kwargs)
+    return httpx.AsyncClient(**options)
+
+
+async def internal_request(
+    method: str,
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    json: Any = None,
+    content: bytes | None = None,
+    timeout: float = 10.0,
+    follow_redirects: bool | None = None,
+) -> httpx.Response:
+    """Call an explicitly configured local/trusted service (e.g. updater sidecar).
+
+    Loopback/private addresses are intentional here and therefore bypass the
+    public-address SSRF check in :func:`request`.  Never pass user-controlled
+    URLs to this helper.
+    """
+    request_kwargs: dict[str, Any] = {}
+    if headers is not None:
+        request_kwargs["headers"] = headers
+    if json is not None:
+        request_kwargs["json"] = json
+    if content is not None:
+        request_kwargs["content"] = content
+    async with managed_client(
+        "", timeout=timeout, follow_redirects=follow_redirects, use_proxy=False
+    ) as client:
+        method_fn = getattr(client, method.lower())
+        return await method_fn(url, **request_kwargs)
+
+
 class EgressBlocked(ValueError):
     """The target is not allowed to be fetched by the server."""
 

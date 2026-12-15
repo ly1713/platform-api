@@ -75,10 +75,10 @@ class WechatMpAdapter:
             "f": "json",
             "ajax": "1",
         }
-        from app.core.egress import client_kwargs
+        from app.core.egress import managed_client
 
-        async with httpx.AsyncClient(
-            headers=_headers(credential.get("cookie", "")), timeout=15, **client_kwargs("wechat_mp")
+        async with managed_client(
+            "wechat_mp", headers=_headers(credential.get("cookie", "")), timeout=15
         ) as client:
             resp = await client.get(f"{_MP}/cgi-bin/searchbiz", params=params)
             data = resp.json()
@@ -90,8 +90,10 @@ class WechatMpAdapter:
             return CheckResult(ok=False, message=f"异常返回 ret={ret}: {data.get('base_resp', {}).get('err_msg', '')}")
 
     async def qr_start(self) -> QrStart:
-        async with httpx.AsyncClient(
-            headers=_headers(), timeout=15, follow_redirects=False, **client_kwargs("wechat_mp")
+        from app.core.egress import managed_client
+
+        async with managed_client(
+            "wechat_mp", headers=_headers(), timeout=15, follow_redirects=False
         ) as client:
             start = await client.post(
                 f"{_MP}/cgi-bin/bizlogin", params={"action": "startlogin"}, data=_LOGIN_PAYLOAD
@@ -113,8 +115,10 @@ class WechatMpAdapter:
 
     async def qr_poll(self, session_data: dict) -> QrPoll:
         session_cookie = session_data["cookie"]
-        async with httpx.AsyncClient(
-            headers=_headers(session_cookie), timeout=15, **client_kwargs("wechat_mp")
+        from app.core.egress import managed_client
+
+        async with managed_client(
+            "wechat_mp", headers=_headers(session_cookie), timeout=15
         ) as client:
             ask = await client.get(
                 f"{_MP}/cgi-bin/scanloginqrcode",

@@ -110,9 +110,12 @@ async def upgrade_status():
     """
     if not settings.updater_url:
         return {"enabled": False, "busy": False, "job": None}
+    from app.core.egress import internal_request
+
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(f"{settings.updater_url.rstrip('/')}/upgrade/status")
+        resp = await internal_request(
+            "GET", f"{settings.updater_url.rstrip('/')}/upgrade/status", timeout=10
+        )
         if resp.status_code >= 400:
             return {"enabled": True, "busy": False, "job": None, "error": f"updater {resp.status_code}"}
         data = resp.json()
@@ -139,13 +142,16 @@ async def trigger_upgrade(body: UpgradeIn):
     if not version_upgrade.is_valid_version(body.version):
         raise HTTPException(status_code=422, detail=f"非法版本号：{body.version!r}")
 
+    from app.core.egress import internal_request
+
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
-            resp = await client.post(
-                f"{settings.updater_url.rstrip('/')}/upgrade",
-                json={"version": body.version, "expected_commit": body.expected_commit},
-                headers={"X-Updater-Token": settings.updater_token},
-            )
+        resp = await internal_request(
+            "POST",
+            f"{settings.updater_url.rstrip('/')}/upgrade",
+            json={"version": body.version, "expected_commit": body.expected_commit},
+            headers={"X-Updater-Token": settings.updater_token},
+            timeout=30,
+        )
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=f"连接 updater 失败：{exc}") from exc
     if resp.status_code >= 400:

@@ -75,12 +75,12 @@ _CODE_EXPIRED = 86038
 
 
 def _client() -> httpx.AsyncClient:
-    from app.core import outbound
+    from app.core.egress import managed_client
 
-    return httpx.AsyncClient(
+    return managed_client(
+        "bilibili",
         headers={"User-Agent": _UA, "Referer": "https://www.bilibili.com"},
         timeout=15,
-        **outbound.httpx_proxy_kwargs("bilibili"),
     )
 
 

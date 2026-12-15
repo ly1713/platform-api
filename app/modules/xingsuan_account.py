@@ -119,11 +119,11 @@ class XingsuanAccountClient:
     async def _request(
         self, method: str, path: str, *, json_body: dict | None = None, auth: bool = False
     ) -> tuple[int, object]:
-        from app.core.egress import client_kwargs
+        from app.core.egress import managed_client
 
         if not self.site:
             raise XingsuanError("未配置星算站点地址")
-        async with httpx.AsyncClient(timeout=self.timeout, **client_kwargs("llm")) as client:
+        async with managed_client("llm", timeout=self.timeout) as client:
             response = await client.request(
                 method,
                 _site_url(self.site, path),

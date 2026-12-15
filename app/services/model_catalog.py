@@ -259,12 +259,10 @@ async def load_catalog(*, force: bool = False) -> dict[str, list[dict]] | None:
         # 负缓存：刚失败过就别再打上游（否则每次 lookup 都要等一次 30s 超时）。
         return None
 
-    import httpx
+    from app.core.egress import managed_client
 
     try:
-        from app.core.egress import client_kwargs
-
-        async with httpx.AsyncClient(timeout=CATALOG_TIMEOUT, **client_kwargs("llm")) as client:
+        async with managed_client("llm", timeout=CATALOG_TIMEOUT) as client:
             response = await client.get(_catalog_url())
             response.raise_for_status()
         raw = response.json()

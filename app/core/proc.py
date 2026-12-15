@@ -73,6 +73,82 @@ def check_cancelled(cancel: CancelToken | None = None) -> None:
         raise asyncio.CancelledError(token.reason or "任务已取消")
 
 
+class BackgroundProcess:
+    """Handle for a long-running process started via the shared proc boundary.
+
+    Xvfb / browser-like sidecar processes must stay alive while the request is
+    served, so they cannot use :func:`run_tool` (which waits for completion).
+    They still go through ``asyncio.create_subprocess_exec`` here so process
+    group cleanup and signal handling stay in one place.
+    """
+
+    def __init__(self, proc: asyncio.subprocess.Process) -> None:
+        self._proc = proc
+
+    @property
+    def pid(self) -> int:
+        return self._proc.pid
+
+    @property
+    def returncode(self) -> int | None:
+        return self._proc.returncode
+
+    def poll(self) -> int | None:
+        return self._proc.returncode
+
+    async def terminate(self) -> None:
+        if self._proc.returncode is not None:
+            return
+        if os.name == "posix":
+            try:
+                os.killpg(os.getpgid(self._proc.pid), signal.SIGTERM)
+                return
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        try:
+            self._proc.terminate()
+        except ProcessLookupError:
+            pass
+
+    async def kill(self) -> None:
+        _kill_process(self._proc)
+
+    async def wait(self, timeout: float | None = None) -> int:
+        if timeout is None:
+            return await self._proc.wait()
+        try:
+            return await asyncio.wait_for(self._proc.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            raise TimeoutError from None
+
+
+async def spawn_background(
+    args: list[str] | tuple[str, ...],
+    *,
+    cwd: str | os.PathLike[str] | None = None,
+    env: dict[str, str] | None = None,
+) -> BackgroundProcess:
+    """Start a non-blocking background tool process (stdout/stderr discarded).
+
+    The child gets its own process group on POSIX so :meth:`BackgroundProcess.
+    terminate` / :meth:`kill` can clean up the whole group.
+    """
+    argv = [str(part) for part in args]
+    if not argv:
+        raise ValueError("spawn_background 需要至少一个参数")
+    spawn_kwargs: dict = {
+        "stdin": asyncio.subprocess.DEVNULL,
+        "stdout": asyncio.subprocess.DEVNULL,
+        "stderr": asyncio.subprocess.DEVNULL,
+        "cwd": os.fspath(cwd) if cwd is not None else None,
+        "env": env,
+    }
+    if os.name == "posix":
+        spawn_kwargs["start_new_session"] = True
+    proc = await asyncio.create_subprocess_exec(*argv, **spawn_kwargs)
+    return BackgroundProcess(proc)
+
+
 @dataclass(frozen=True)
 class ToolResult:
     returncode: int

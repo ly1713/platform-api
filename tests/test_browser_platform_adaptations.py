@@ -57,20 +57,24 @@ def test_chromium_installed_false_when_absent(tmp_path, monkeypatch):
 
 # ---------------- 需要显示的平台：非 Linux 不依赖 Xvfb ----------------
 def test_start_xvfb_not_used_on_macos(monkeypatch):
+    import asyncio
+
     monkeypatch.setattr(browser_qr.sys, "platform", "darwin")
     monkeypatch.delenv("DISPLAY", raising=False)
     called = []
     monkeypatch.setattr(browser_qr.shutil, "which", lambda n: called.append(n) or "/usr/bin/Xvfb")
-    proc, display = browser_qr._start_xvfb()
+    proc, display = asyncio.run(browser_qr._start_xvfb())
     assert (proc, display) == (None, None)
     assert called == []  # 连查找 Xvfb 都不该发生
 
 
 def test_start_xvfb_not_used_on_windows(monkeypatch):
+    import asyncio
+
     monkeypatch.setattr(browser_qr.sys, "platform", "win32")
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.setattr(browser_qr.shutil, "which", lambda n: "/x/Xvfb")
-    assert browser_qr._start_xvfb() == (None, None)
+    assert asyncio.run(browser_qr._start_xvfb()) == (None, None)
 
 
 # ---------------- 风控验证码判定：常态的 rmc-nocaptcha 不能算风控 ----------------

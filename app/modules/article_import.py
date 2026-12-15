@@ -227,11 +227,11 @@ async def fetch_article(url: str, *, cookie: str = "") -> dict:
     }
     if cookie:
         headers["Cookie"] = cookie
-    from app.core.egress import client_kwargs
+    from app.core.egress import managed_client
 
     try:
-        async with httpx.AsyncClient(
-            timeout=20, follow_redirects=False, **client_kwargs("wechat_mp")
+        async with managed_client(
+            "wechat_mp", timeout=20, follow_redirects=False
         ) as client:
             resp = await client.get(url, headers=headers)
         if 300 <= resp.status_code < 400:

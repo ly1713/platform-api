@@ -47,7 +47,9 @@ async def fetch_latest(*, repo: str, timeout: float = 10.0) -> dict:
     headers = {"Accept": "application/vnd.github+json"}
     if settings.update_github_token:
         headers["Authorization"] = f"Bearer {settings.update_github_token}"
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    from app.core.egress import managed_client
+
+    async with managed_client(use_proxy=False, timeout=timeout) as client:
         resp = await client.get(url, headers=headers)
         resp.raise_for_status()
         data = resp.json()
@@ -72,15 +74,17 @@ async def fetch_tag_commit(*, repo: str, tag: str, timeout: float = 10.0) -> str
     headers = {"Accept": "application/vnd.github+json"}
     if settings.update_github_token:
         headers["Authorization"] = f"Bearer {settings.update_github_token}"
+    from app.core.egress import managed_client
+
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with managed_client(use_proxy=False, timeout=timeout) as client:
             resp = await client.get(url, headers=headers)
             resp.raise_for_status()
             data = resp.json()
         obj = data.get("object") or {}
         if obj.get("type") == "tag":
             # Annotated tag: object.sha points at the tag object, not commit.
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with managed_client(use_proxy=False, timeout=timeout) as client:
                 tag_resp = await client.get(str(obj.get("url") or ""), headers=headers)
                 tag_resp.raise_for_status()
                 obj = (tag_resp.json().get("object") or obj)
@@ -98,7 +102,11 @@ async def fetch_latest_redirect(*, repo: str, timeout: float = 10.0) -> dict:
     private repos still need API auth via ``PLATFORM_UPDATE_GITHUB_TOKEN``.
     """
     url = f"https://github.com/{repo}/releases/latest"
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+    from app.core.egress import managed_client
+
+    async with managed_client(
+        use_proxy=False, timeout=timeout, follow_redirects=False
+    ) as client:
         resp = await client.get(url)
     location = resp.headers.get("location", "")
     match = re.search(r"/releases/tag/([^/?#]+)", location)

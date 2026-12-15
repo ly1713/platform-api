@@ -12,12 +12,12 @@ Cookie（无需用户手动复制任何东西），随后关闭浏览器。
 未安装时返回明确报错，前端引导用户走"手动粘 Cookie"兜底。
 """
 
+import asyncio
 import base64
 import hashlib
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import time
 import uuid
@@ -299,7 +299,7 @@ def _extra_credential(platform: str) -> dict:
     return {}
 
 
-def _start_xvfb() -> tuple[subprocess.Popen | None, str | None]:
+async def _start_xvfb():
     """无 DISPLAY 时起一个进程内 Xvfb，返回 (进程, display)。
 
     Xvfb 只在 **Linux** 有意义：macOS / Windows 由系统窗口服务提供显示，有头模式可直接
@@ -314,30 +314,31 @@ def _start_xvfb() -> tuple[subprocess.Popen | None, str | None]:
     exe = shutil.which("Xvfb")
     if not exe:
         return None, None
+    from app.core import proc as proc_mod
+
     for num in range(90, 120):
         display = f":{num}"
         if Path(f"/tmp/.X{num}-lock").exists():
             continue
-        proc = subprocess.Popen(
-            [exe, display, "-screen", "0", "1400x900x24", "-nolisten", "tcp"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        child = await proc_mod.spawn_background(
+            [exe, display, "-screen", "0", "1400x900x24", "-nolisten", "tcp"]
         )
-        time.sleep(1.0)
-        if proc.poll() is None:
-            return proc, display
+        await asyncio.sleep(1.0)
+        if child.poll() is None:
+            return child, display
     return None, None
 
 
 async def _stop_xvfb(sess: dict) -> None:
-    proc = sess.get("xvfb")
-    if proc is not None:
+    child = sess.get("xvfb")
+    if child is not None:
         try:
-            proc.terminate()
+            await child.terminate()
             try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+                await child.wait(timeout=5)
+            except TimeoutError:
+                await child.kill()
+                await child.wait()
         except Exception:
             pass
 
@@ -478,11 +479,11 @@ async def _qr_image_b64(page, selector: str) -> str:
     if src.startswith("data:image"):
         return src.split(",", 1)[1]
     if src.startswith("http"):
-        from app.core.egress import client_kwargs
+        from app.core.egress import managed_client
 
-        async with httpx.AsyncClient(
-            headers={"User-Agent": _UA}, follow_redirects=True, timeout=15,
-            **client_kwargs("douyin" if "douyin" in src else "bilibili"),
+        async with managed_client(
+            "douyin" if "douyin" in src else "bilibili",
+            headers={"User-Agent": _UA}, timeout=15, follow_redirects=True,
         ) as client:
             resp = await client.get(src)
             return base64.b64encode(resp.content).decode()
@@ -535,11 +536,11 @@ async def _read_qr_image_now(page, selector: str) -> str | None:
         return src.split(",", 1)[1]
     if src.startswith("http"):
         try:
-            from app.core.egress import client_kwargs
+            from app.core.egress import managed_client
 
-            async with httpx.AsyncClient(
-                headers={"User-Agent": _UA}, follow_redirects=True, timeout=15,
-                **client_kwargs("douyin" if "douyin" in src else "bilibili"),
+            async with managed_client(
+                "douyin" if "douyin" in src else "bilibili",
+                headers={"User-Agent": _UA}, timeout=15, follow_redirects=True,
             ) as client:
                 resp = await client.get(src)
             return base64.b64encode(resp.content).decode()
@@ -562,7 +563,7 @@ async def browser_qr_start(platform: str) -> QrStart:
         # macOS / Windows 自带窗口服务，有头模式可直接启动，不依赖 DISPLAY / Xvfb。
         # 只有 Linux 在无 DISPLAY 时才需要临时起一个 Xvfb。
         if sys.platform == "linux" and not os.environ.get("DISPLAY"):
-            xvfb_proc, display = _start_xvfb()
+            xvfb_proc, display = await _start_xvfb()
             if xvfb_proc is None or not display:
                 raise BrowserQrUnavailable(
                     f"{platform} 扫码需要图形显示（headless 会被平台验证码拦截），"
@@ -579,7 +580,7 @@ async def browser_qr_start(platform: str) -> QrStart:
         # 真实浏览器要"看得见"才有意义：抖音对无头/自动化的判定主要靠窗口与渲染特征。
         headless = False
         if sys.platform == "linux" and not os.environ.get("DISPLAY") and xvfb_proc is None:
-            xvfb_proc, display = _start_xvfb()
+            xvfb_proc, display = await _start_xvfb()
             if display:
                 launch_env = {**os.environ, "DISPLAY": display}
     else:

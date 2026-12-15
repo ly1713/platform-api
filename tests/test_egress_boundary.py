@@ -5,20 +5,7 @@ from pathlib import Path
 from app.core import egress
 
 
-ALLOWED_BARE_CLIENTS = {
-    # System management endpoints target explicitly configured local/updater
-    # services rather than scraped or user supplied URLs.
-    "app/api/system.py",
-    "app/core/version_upgrade.py",
-    # Browser QR pages are fixed platform hosts and use the browser proxy pool.
-    "app/modules/browser_qr.py",
-    # Platform adapters already wrap their clients through rate_limit/outbound.
-    "app/modules/bilibili.py",
-    "app/modules/douyin.py",
-    "app/modules/crawler/client.py",
-    "app/core/rate_limit.py",
-    "app/core/egress.py",
-}
+ALLOWED_BARE_CLIENTS: set[str] = set()
 
 
 def test_every_business_outbound_client_declares_egress_policy():
@@ -32,7 +19,11 @@ def test_every_business_outbound_client_declares_egress_policy():
             rel = path.as_posix()
             if rel in ALLOWED_BARE_CLIENTS:
                 continue
-            if "client_kwargs(" not in text and "rate_limit.http_client" not in text:
+            if (
+                "client_kwargs(" not in text
+                and "managed_client(" not in text
+                and "rate_limit.http_client" not in text
+            ):
                 offenders.append(rel)
     assert offenders == [], f"未声明出站策略的 httpx.AsyncClient: {offenders}"
 
@@ -133,3 +124,65 @@ def test_ytdlp_receives_proxy(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "yt_dlp", type("YDL", (), {"YoutubeDL": FakeYDL}))
     media_download._run_download("https://example.com/v", tmp_path, False, "")
     assert seen.get("proxy") == "http://proxy:8080"
+
+
+def test_internal_request_bypasses_proxy_and_forwards_payload(monkeypatch):
+    import httpx
+
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            seen["client"] = kwargs
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def post(self, url, **kwargs):
+            seen["url"] = url
+            seen["request"] = kwargs
+            return "ok"
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    import asyncio
+
+    result = asyncio.run(
+        egress.internal_request(
+            "POST",
+            "http://127.0.0.1:62071/upgrade",
+            json={"version": "v1.0.0"},
+            headers={"X-Updater-Token": "t"},
+            timeout=7,
+        )
+    )
+    assert result == "ok"
+    assert seen["client"].get("proxy") is None
+    assert seen["client"]["timeout"] == 7
+    assert seen["url"] == "http://127.0.0.1:62071/upgrade"
+    assert seen["request"]["json"] == {"version": "v1.0.0"}
+    assert seen["request"]["headers"] == {"X-Updater-Token": "t"}
+
+
+def test_managed_client_applies_proxy_policy(monkeypatch):
+    from app.core import outbound
+    import httpx
+
+    monkeypatch.setattr(outbound.settings, "outbound_proxy", "http://proxy:8080", raising=False)
+    monkeypatch.setattr(outbound.settings, "platform_proxies", {}, raising=False)
+    captured = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    egress.managed_client("llm", timeout=12, headers={"A": "B"})
+    assert captured["proxy"] == "http://proxy:8080"
+    assert captured["timeout"] == 12
+    assert captured["headers"] == {"A": "B"}
+    captured.clear()
+    egress.managed_client("llm", use_proxy=False)
+    assert "proxy" not in captured

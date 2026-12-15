@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import json
 import logging
 import os
 import secrets
@@ -34,8 +33,6 @@ import socket
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 import webbrowser
 from pathlib import Path
 
@@ -388,21 +385,20 @@ def _spawn(args: list[str], env: dict[str, str], log_path: Path) -> subprocess.P
 
 def wait_for_health(port: int, timeout: float = HEALTH_TIMEOUT_SECONDS) -> bool:
     """等服务真正可用再开浏览器，避免用户看到连接被拒。"""
-    url = f"http://{LOOPBACK_HOST}:{port}/api/system/version"
+    from app.ops import health
+
+    base_url = f"http://{LOOPBACK_HOST}:{port}"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=3) as resp:  # noqa: S310 - 固定回环地址
-                if resp.status == 200:
-                    payload = json.loads(resp.read().decode("utf-8"))
-                    logger.info(
-                        "后端就绪：版本 %s，数据库 %s",
-                        payload.get("app_version"),
-                        "已同步" if payload.get("db_in_sync") else "待升级",
-                    )
-                    return True
-        except (urllib.error.URLError, OSError, json.JSONDecodeError, TimeoutError):
-            time.sleep(0.5)
+        result = health.probe(base_url, timeout=3)
+        if result.get("reachable") is True and result.get("status") == 200:
+            logger.info(
+                "后端就绪：版本 %s，数据库 %s",
+                result.get("app_version"),
+                "已同步" if result.get("db_in_sync") else "待升级",
+            )
+            return True
+        time.sleep(0.5)
     return False
 
 
