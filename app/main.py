@@ -4,8 +4,9 @@ from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
 from starlette.routing import Mount, Route
 
 from app.api import (
@@ -30,6 +31,7 @@ from app.api import (
 )
 from app.config import settings
 from app.core import security
+from app.core.db_ops import ConflictError
 from app.core.events import subscribe
 from app.core.scheduler import start_scheduler, stop_scheduler
 from app.core.version import load_build_info
@@ -120,6 +122,21 @@ def _prewarm_storage_index() -> None:
 
 
 app = FastAPI(title="platform-api", version=load_build_info().version, lifespan=lifespan)
+
+
+@app.exception_handler(ConflictError)
+async def _conflict_error_handler(_request: Request, exc: ConflictError):
+    """业务层可预期的并发/唯一约束冲突 → 409，而不是 500。"""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(IntegrityError)
+async def _integrity_error_handler(request: Request, _exc: IntegrityError):
+    """漏网的唯一约束冲突统一归一成 409；日志只记路由，不记可能含敏感值的 SQL 参数。"""
+    logging.getLogger("platform.api").warning(
+        "唯一约束冲突：%s %s", request.method, request.url.path
+    )
+    return JSONResponse(status_code=409, content={"detail": "资源冲突，请刷新后重试"})
 
 # 开发期允许 Vite dev server 跨域；生产同源部署不受影响
 app.add_middleware(
