@@ -1543,6 +1543,7 @@ export interface SemanticSearchOut {
   "reranked"?: boolean
   "vector_model"?: string
   "rerank_model"?: string
+  "needs_rebuild"?: boolean
 }
 
 /** SemanticStatusOut */
@@ -1554,6 +1555,9 @@ export interface SemanticStatusOut {
   "missing"?: number
   "rerank_model_key"?: string
   "reason"?: string
+  "spec_id"?: number | null
+  "dimensions"?: number
+  "needs_rebuild"?: boolean
 }
 
 /** SetupRequest */

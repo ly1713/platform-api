@@ -10,8 +10,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.storage import render_subdir
-from app.models import ContentItem, MediaAsset, PlatformAccount, Transcript
+from app.models import MediaAsset, PlatformAccount, Transcript
 from app.modules import article_import
+from app.services import content_service
 
 logger = logging.getLogger("platform.import_service")
 
@@ -41,7 +42,7 @@ def _system_owner(db: Session, platform: str) -> PlatformAccount:
 async def import_wechat_article(
     db: Session, url: str, account_id: int | None = None
 ) -> tuple[MediaAsset, bool]:
-    """导入单篇公众号文章，返回 (MediaAsset, 是否新建)。幂等：同 external_id 复用。"""
+    """导入单篇公众号文章，返回 (MediaAsset, 是否新建素材)。幂等：同 external_id 复用。"""
     owner = db.get(PlatformAccount, account_id) if account_id is not None else None
     if owner is not None and (owner.is_system or owner.status == "deleted"):
         raise ValueError("指定账号已停用、系统账号或不可用")
@@ -50,39 +51,30 @@ async def import_wechat_article(
     owner_id = owner.id
     item = await article_import.fetch_article(url)
 
-    content = db.scalar(
-        select(ContentItem).where(
-            ContentItem.platform == "wechat_mp",
-            ContentItem.external_id == item["external_id"],
-            ContentItem.account_id == owner_id,
-        )
+    content, _content_created = content_service.ingest(
+        db,
+        platform="wechat_mp",
+        external_id=item["external_id"],
+        account_id=owner_id,
+        source_kind="import",
+        source_id=None,
+        item={
+            **item,
+            "content_type": "article",
+            "extra": {"html": item["html"]},
+        },
     )
-    if content is not None:
-        asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
-        if asset is not None:
-            return asset, False
 
-    if content is None:
-        content = ContentItem(
-            account_id=owner_id,
-            platform="wechat_mp",
-            external_id=item["external_id"],
-            content_type="article",
-            title=item["title"],
-            author_name=item["author_name"],
-            author_id=item["author_id"],
-            url=item["url"],
-            cover_url=item["cover_url"],
-            published_at=item["published_at"],
-            source_kind="import",
-            source_id=None,
-            extra={"html": item["html"]},
-        )
-        db.add(content)
-        db.flush()
+    asset = content_service.live_asset_for_content(db, content.id)
+    if asset is not None:
+        return asset, False
 
-    asset = MediaAsset(
-        content_id=content.id,
+    asset, _asset_created = content_service.ensure_asset(
+        db,
+        content,
+        download_status="done",  # 文章的抓取即下载
+        transcribe_status="done",  # 正文已在 transcript，无需转录
+        analyze_status="",
         relative_path=render_subdir(
             "{platform}/{creator}/{date}/{content_id}",
             platform="wechat_mp",
@@ -90,13 +82,7 @@ async def import_wechat_article(
             date=item["published_at"] or content.created_at,
             content_id=item["external_id"],
         ),
-        download_status="done",  # 文章的抓取即下载
-        transcribe_status="done",  # 正文已在 transcript，无需转录
-        analyze_status="pending",
     )
-    db.add(asset)
-    db.flush()
-
     db.add(
         Transcript(
             asset_id=asset.id,
@@ -106,6 +92,9 @@ async def import_wechat_article(
             full_text=item["text"],
         )
     )
+    db.flush()
+    # 下游登记：分析任务（有模型就排、没模型标 skipped）+ 语义索引（配了嵌入模型才排）。
+    content_service.register_downstream(db, asset)
     db.commit()
     db.refresh(asset)
     logger.info("文章已入库 asset_id=%s title=%s", asset.id, item["title"])

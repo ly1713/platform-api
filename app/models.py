@@ -247,6 +247,17 @@ class SyncRun(Base):
     """一次订阅同步的执行记录。"""
 
     __tablename__ = "sync_run"
+    __table_args__ = (
+        # 同一订阅同一时刻只能有一次 running 的同步：两个并发触发各自查到
+        # 「没有 running」再插入，会出现两条同时写进度、互相覆盖计数。
+        Index(
+            "uq_sync_run_active_subscription",
+            "subscription_id",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+            sqlite_where=text("status = 'running'"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     subscription_id: Mapped[int] = mapped_column(ForeignKey("subscription.id", ondelete="CASCADE"), index=True)
@@ -448,6 +459,15 @@ class PipelineStep(Base):
     __table_args__ = (
         UniqueConstraint("run_id", "step", name="uq_pipeline_step_run_step"),
         Index("ix_pipeline_step_status_job", "status", "job_id"),
+        # 一个队列任务最多只能被一个步骤持有。历史 bug：两个步骤共享同一个 dedup
+        # job 时，先收尾的那个把步骤标 done，另一个永远停在 queued。
+        Index(
+            "uq_pipeline_step_job_id",
+            "job_id",
+            unique=True,
+            postgresql_where=text("job_id IS NOT NULL"),
+            sqlite_where=text("job_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -570,6 +590,30 @@ class AnalysisResult(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class EmbeddingSpec(Base):
+    """一次嵌入空间的完整身份：``(provider, model_key, dimensions)``。
+
+    只按 ``model_key`` 认向量是不够的：同一个模型名在不同供应商、或同一供应商
+    换了输出维度之后，向量空间并不兼容——把两批向量放一起算余弦会得到 0 分或
+    噪声，而且旧实现维度不等时余弦返回 0.0，界面上看起来「搜到了但都是 0 分」。
+    """
+
+    __tablename__ = "embedding_spec"
+    __table_args__ = (
+        UniqueConstraint(
+            "provider_id", "model_key", "dimensions", name="uq_embedding_spec_identity"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    provider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_provider.id", ondelete="SET NULL"), nullable=True
+    )
+    model_key: Mapped[str] = mapped_column(String(200))
+    dimensions: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class AssetEmbedding(Base):
     """一条素材的文字向量，供语义检索用。
 
@@ -589,16 +633,20 @@ class AssetEmbedding(Base):
 
     __tablename__ = "asset_embedding"
     __table_args__ = (
-        UniqueConstraint("asset_id", "model_key", name="uq_asset_embedding_asset_model"),
-        Index("ix_asset_embedding_model_dim", "model_key", "dim"),
+        UniqueConstraint("asset_id", "spec_id", name="uq_asset_embedding_asset_spec"),
+        Index("ix_asset_embedding_spec_dim", "spec_id", "dim"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(
         ForeignKey("media_asset.id", ondelete="CASCADE"), index=True
     )
-    # 产出这条向量的型号。换模型必须重建：不同模型的向量空间不可比，
-    # 混在一起算余弦会得到「看起来有结果但全是噪声」——比报错更糟。
+    # 向量所属的嵌入规格（供应商 + 型号 + 维度）。旧库迁移时按旧行回填；空值
+    # 视为未索引，绝不参与查询打分。
+    spec_id: Mapped[int | None] = mapped_column(
+        ForeignKey("embedding_spec.id", ondelete="CASCADE"), nullable=True
+    )
+    # 展示/清索引用的冗余字段，与 spec 一致。
     model_key: Mapped[str] = mapped_column(String(200))
     provider_id: Mapped[int | None] = mapped_column(
         ForeignKey("ai_provider.id", ondelete="SET NULL"), nullable=True

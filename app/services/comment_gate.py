@@ -21,12 +21,9 @@ COMMENT_PLATFORMS = frozenset({"douyin", "bilibili", "kuaishou", "xhs", "zhihu"}
 
 
 def _latest_metric(db: Session, content_id: int) -> ContentMetricSnapshot | None:
-    return db.scalar(
-        select(ContentMetricSnapshot)
-        .where(ContentMetricSnapshot.content_id == content_id)
-        .order_by(ContentMetricSnapshot.captured_at.desc())
-        .limit(1)
-    )
+    from app.services import queries
+
+    return queries.latest_snapshots(db, [content_id]).get(content_id)
 
 
 def select_targets(

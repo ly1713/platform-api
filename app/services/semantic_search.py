@@ -29,14 +29,26 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import struct
 from dataclasses import dataclass, field
+from datetime import datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.models import AiModel, AiProvider, AssetEmbedding, ContentItem, MediaAsset, Transcript
+from app.models import (
+    AiModel,
+    AiProvider,
+    AssetEmbedding,
+    ContentItem,
+    EmbeddingSpec,
+    MediaAsset,
+    SystemSetting,
+    Transcript,
+)
+from app.services import queries
 
 
 # 一次请求最多送几段文字。各家的上限不同（OpenAI 2048、多数国产 25 上下），
@@ -65,6 +77,8 @@ RERANK_BATCH_SIZE = 10
 # 送去重排的每条候选最多读多少字。重排模型的输入是「查询 + 文档」成对展开，
 # 文档越长 token 越多、显存越紧；前 512 字已经覆盖标题与开头主题，足够判断相关。
 RERANK_MAX_CHARS = 512
+# 当前激活的嵌入规格（provider + model_key + dimensions）存在 SystemSetting。
+ACTIVE_SPEC_KEY = "semantic.active_embedding_spec"
 
 
 class SemanticSearchUnavailable(RuntimeError):
@@ -226,6 +240,116 @@ async def embed_texts(
     return vectors
 
 
+def _spec_for_model(
+    db: Session, model: AiModel, provider: AiProvider
+) -> EmbeddingSpec | None:
+    return db.scalar(
+        select(EmbeddingSpec)
+        .where(
+            EmbeddingSpec.provider_id == provider.id,
+            EmbeddingSpec.model_key == model.model_key,
+        )
+        .order_by(EmbeddingSpec.id.desc())
+        .limit(1)
+    )
+
+
+def get_active_spec(
+    db: Session, model: AiModel, provider: AiProvider
+) -> EmbeddingSpec | None:
+    """当前激活的嵌入规格；缺失或指向别的模型时退回该模型最新规格。
+
+    设置里的 spec 与当前解析出的模型不一致（用户刚换了模型）时**不能**继续
+    用旧 spec 的向量：它们属于另一个向量空间，返回 None/新模型的 spec 才是
+    「还没有索引」的诚实表达。
+    """
+    setting = db.get(SystemSetting, ACTIVE_SPEC_KEY)
+    if setting is not None and setting.value:
+        try:
+            spec_id = int(json.loads(setting.value).get("spec_id"))
+        except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
+            spec_id = None
+        if spec_id is not None:
+            spec = db.get(EmbeddingSpec, spec_id)
+            if (
+                spec is not None
+                and spec.provider_id == provider.id
+                and spec.model_key == model.model_key
+            ):
+                return spec
+    return _spec_for_model(db, model, provider)
+
+
+def _get_or_create_spec(
+    db: Session, model: AiModel, provider: AiProvider, dimensions: int
+) -> EmbeddingSpec:
+    existing = db.scalar(
+        select(EmbeddingSpec).where(
+            EmbeddingSpec.provider_id == provider.id,
+            EmbeddingSpec.model_key == model.model_key,
+            EmbeddingSpec.dimensions == dimensions,
+        )
+    )
+    if existing is not None:
+        return existing
+    from app.core import db_ops
+
+    db_ops.upsert(
+        db,
+        EmbeddingSpec,
+        {
+            "provider_id": provider.id,
+            "model_key": model.model_key,
+            "dimensions": dimensions,
+            "created_at": datetime.utcnow(),
+        },
+        conflict_on=["provider_id", "model_key", "dimensions"],
+        update=None,
+    )
+    spec = db.scalar(
+        select(EmbeddingSpec).where(
+            EmbeddingSpec.provider_id == provider.id,
+            EmbeddingSpec.model_key == model.model_key,
+            EmbeddingSpec.dimensions == dimensions,
+        )
+    )
+    if spec is None:
+        raise RuntimeError("无法创建嵌入规格")
+    return spec
+
+
+def _activate_spec(db: Session, spec: EmbeddingSpec) -> None:
+    from app.core import db_ops
+
+    db_ops.upsert(
+        db,
+        SystemSetting,
+        {
+            "key": ACTIVE_SPEC_KEY,
+            "value": json.dumps({"spec_id": spec.id}),
+            "updated_at": datetime.utcnow(),
+        },
+        conflict_on=["key"],
+        update=["value", "updated_at"],
+    )
+
+
+def enqueue_full_reindex(db: Session) -> bool:
+    """排一个全量重建索引任务（未提交；队列去重吸收重复触发）。"""
+    if resolve_retrieval_model(db, "embedding") is None:
+        return False
+    from app.core import queue as queue_mod
+
+    queue_mod.enqueue(
+        db,
+        "embed_assets",
+        {"all": True, "force": False},
+        priority=200,
+        commit=False,
+    )
+    return True
+
+
 async def index_assets(
     db: Session,
     asset_ids: list[int],
@@ -234,11 +358,13 @@ async def index_assets(
 ) -> EmbeddingIndexResult:
     """为指定素材建立/刷新向量。
 
-    ``force=False`` 时跳过「文字没变」的素材——这是默认行为，因为
-    「给全部素材建索引」每次同步后都会重跑，没变的那些不该再花一次钱。
+    ``force=False`` 时跳过「同一规格下文字没变」的素材。跳过条件必须同时满足
+    ``spec_id == 当前激活规格`` 且 ``dim == 规格维度`` 且 ``content_hash`` 相等；
+    旧规格的向量永远不算已索引。
     """
     result = EmbeddingIndexResult()
-    if not asset_ids:
+    ids = [int(aid) for aid in dict.fromkeys(asset_ids or [])]
+    if not ids:
         return result
 
     resolved = resolve_retrieval_model(db, "embedding")
@@ -248,25 +374,30 @@ async def index_assets(
         )
     model, provider = resolved
 
+    bundle = queries.load_assets_bundle(db, ids, include_deleted=True)
+    active = get_active_spec(db, model, provider)
+    existing: dict[int, AssetEmbedding] = {}
+    if active is not None:
+        existing = {
+            row.asset_id: row
+            for row in db.scalars(
+                select(AssetEmbedding).where(
+                    AssetEmbedding.asset_id.in_(ids),
+                    AssetEmbedding.spec_id == active.id,
+                    AssetEmbedding.dim == active.dimensions,
+                )
+            ).all()
+        }
+
     pending: list[tuple[MediaAsset, str, str]] = []
-    existing = {
-        row.asset_id: row
-        for row in db.scalars(
-            select(AssetEmbedding).where(
-                AssetEmbedding.asset_id.in_(asset_ids),
-                AssetEmbedding.model_key == model.model_key,
-            )
-        ).all()
-    }
-    for asset_id in asset_ids:
-        asset = db.get(MediaAsset, asset_id)
-        if asset is None or asset.deleted_at is not None:
+    for asset_id in ids:
+        item = bundle.get(asset_id)
+        if item is None or item.asset.deleted_at is not None:
             result.skipped += 1
             continue
-        text = embed_source_text(db, asset)
+        text = item.source_text
         if not text.strip():
-            # 没有标题也没有转录：没东西可向量化。跳过而不是把空串送上去，
-            # 那会得到一条「和所有东西都差不多」的向量，污染搜索结果。
+            # 没有标题也没有转录：没东西可向量化。
             result.skipped += 1
             continue
         digest = content_hash_of(text)
@@ -274,22 +405,35 @@ async def index_assets(
         if not force and current is not None and current.content_hash == digest:
             result.skipped += 1
             continue
-        pending.append((asset, text, digest))
+        pending.append((item.asset, text, digest))
 
     for start in range(0, len(pending), EMBED_BATCH_SIZE):
         batch = pending[start : start + EMBED_BATCH_SIZE]
         texts = [text[:EMBED_MAX_CHARS] for _asset, text, _digest in batch]
         try:
             vectors = await embed_texts(db, texts, model=model, provider=provider)
-        except Exception as exc:  # noqa: BLE001 整批失败要如实归因，不能让调用方以为是配置问题
+        except Exception as exc:  # noqa: BLE001 整批失败要如实归因
             reason = str(exc)[:200] or type(exc).__name__
             result.failed += len(batch)
             result.errors[reason] = result.errors.get(reason, 0) + len(batch)
             continue
+        if (
+            not vectors
+            or any(not isinstance(v, (list, tuple)) or not v for v in vectors)
+            or len({len(v) for v in vectors}) != 1
+        ):
+            reason = "向量维度异常：同批向量为空或维度不一致"
+            result.failed += len(batch)
+            result.errors[reason] = result.errors.get(reason, 0) + len(batch)
+            continue
+        dim = len(vectors[0])
+        spec = _get_or_create_spec(db, model, provider, dim)
+        _activate_spec(db, spec)
         for (asset, text, digest), vector in zip(batch, vectors):
             _upsert_embedding(
                 db,
                 asset_id=asset.id,
+                spec=spec,
                 model=model,
                 provider=provider,
                 vector=vector,
@@ -305,27 +449,43 @@ def _upsert_embedding(
     db: Session,
     *,
     asset_id: int,
+    spec: EmbeddingSpec,
     model: AiModel,
     provider: AiProvider,
     vector: list[float],
     digest: str,
     text_chars: int,
 ) -> None:
-    """写入或更新一条向量。按 (asset_id, model_key) 唯一键落位。"""
-    row = db.scalar(
-        select(AssetEmbedding).where(
-            AssetEmbedding.asset_id == asset_id,
-            AssetEmbedding.model_key == model.model_key,
-        )
+    """写入或更新一条向量。按 ``(asset_id, spec_id)`` 原生 upsert，消除先查后插竞态。"""
+    from app.core import db_ops
+
+    now = datetime.utcnow()
+    db_ops.upsert(
+        db,
+        AssetEmbedding,
+        {
+            "asset_id": asset_id,
+            "spec_id": spec.id,
+            "model_key": model.model_key,
+            "provider_id": provider.id,
+            "dim": len(vector),
+            "vector": pack_vector(vector),
+            "content_hash": digest,
+            "source_text_chars": text_chars,
+            "created_at": now,
+            "updated_at": now,
+        },
+        conflict_on=["asset_id", "spec_id"],
+        update=[
+            "model_key",
+            "provider_id",
+            "dim",
+            "vector",
+            "content_hash",
+            "source_text_chars",
+            "updated_at",
+        ],
     )
-    if row is None:
-        row = AssetEmbedding(asset_id=asset_id, model_key=model.model_key)
-        db.add(row)
-    row.provider_id = provider.id
-    row.dim = len(vector)
-    row.vector = pack_vector(vector)
-    row.content_hash = digest
-    row.source_text_chars = text_chars
 
 
 async def semantic_search(
@@ -335,17 +495,22 @@ async def semantic_search(
     top_k: int = DEFAULT_TOP_K,
     candidates: list[int] | None = None,
 ) -> dict:
-    """按意思搜索素材。
+    """按意思搜索素材（同规格向量召回 → 可选重排）。
 
-    两段式：向量召回（粗）→ 可选重排（精）。重排没配就跳过第二步，直接用
-    向量相似度排序——这不是降级处理，是设计：重排是增强项，不是前提。
-
-    ``candidates`` 允许调用方先按平台/账号/分类筛一遍，再在这个子集里按语义排。
-    没有它，语义搜索只能在一个全局池子里找，无法和素材库现有的筛选条件叠加。
+    查询前先解析当前激活规格并用 query 向量的维度校验：维度对不上或没有规格时
+    直接返回空结果并标 ``needs_rebuild``，再排一次全量重建——绝不把不同维度的
+    向量按 0 分混排展示。命中前还会比对当前文字指纹，过期向量不入结果并排队重建。
     """
     query = (query or "").strip()
     if not query:
-        return {"items": [], "count": 0, "reranked": False, "vector_model": "", "rerank_model": ""}
+        return {
+            "items": [],
+            "count": 0,
+            "reranked": False,
+            "vector_model": "",
+            "rerank_model": "",
+            "needs_rebuild": False,
+        }
 
     resolved = resolve_retrieval_model(db, "embedding")
     if resolved is None:
@@ -354,21 +519,72 @@ async def semantic_search(
         )
     model, provider = resolved
     query_vector = (await embed_texts(db, [query], model=model, provider=provider))[0]
+    query_dim = len(query_vector) if isinstance(query_vector, (list, tuple)) else 0
 
-    stmt = select(AssetEmbedding).where(AssetEmbedding.model_key == model.model_key)
-    # 判 ``is not None`` 而不是真值：``candidates=[]`` 是「筛选条件一条都没匹配上」，
-    # 不是「没有筛选」。写成 ``if candidates:`` 会让空结果退回全库搜索——用户筛了
-    # 「只看文章」，却看到所有视频，看起来像筛选失灵。
+    active = get_active_spec(db, model, provider)
+    if query_dim <= 0 or active is None or active.dimensions != query_dim:
+        # 模型换了供应商/维度，或还没有任何规格：按实际维度建立/激活规格，
+        # 旧规格的行自然失效；有素材时自动排队重建，用户不需要手动清库。
+        if query_dim > 0:
+            spec = _get_or_create_spec(db, model, provider, query_dim)
+            _activate_spec(db, spec)
+        has_assets = bool(
+            db.scalar(
+                select(func.count())
+                .select_from(MediaAsset)
+                .where(MediaAsset.deleted_at.is_(None))
+            )
+            or 0
+        )
+        if has_assets:
+            enqueue_full_reindex(db)
+        db.commit()
+        return {
+            "items": [],
+            "count": 0,
+            "reranked": False,
+            "vector_model": model.model_key,
+            "rerank_model": "",
+            "needs_rebuild": True,
+        }
+
+    stmt = (
+        select(AssetEmbedding)
+        .join(MediaAsset, MediaAsset.id == AssetEmbedding.asset_id)
+        .where(
+            AssetEmbedding.spec_id == active.id,
+            AssetEmbedding.dim == active.dimensions,
+            MediaAsset.deleted_at.is_(None),
+        )
+    )
     if candidates is not None:
         stmt = stmt.where(AssetEmbedding.asset_id.in_(candidates))
     rows = list(db.scalars(stmt).all())
 
-    scored: list[tuple[float, AssetEmbedding]] = []
+    bundles = queries.load_assets_bundle(db, [row.asset_id for row in rows])
+    fresh: list[AssetEmbedding] = []
+    texts: dict[int, str] = {}
+    stale_ids: list[int] = []
     for row in rows:
+        item = bundles.get(row.asset_id)
+        if item is None:
+            continue
+        text = item.source_text
+        if not text.strip():
+            continue
+        if row.content_hash != content_hash_of(text):
+            stale_ids.append(row.asset_id)
+            continue
+        texts[row.asset_id] = text
+        fresh.append(row)
+
+    scored: list[tuple[float, AssetEmbedding]] = []
+    for row in fresh:
         try:
             vector = unpack_vector(row.vector, row.dim)
         except ValueError:
-            # 损坏的向量不该让整次搜索失败，跳过即可（下次建索引会覆盖它）。
+            continue
+        if len(vector) != query_dim:
             continue
         scored.append((cosine_similarity(query_vector, vector), row))
     scored.sort(key=lambda pair: pair[0], reverse=True)
@@ -383,13 +599,12 @@ async def semantic_search(
         rerank_model, rerank_provider = rerank_resolved
         rerank_model_key = rerank_model.model_key
         try:
-            ranked = await _rerank(db, query, recalled, rerank_model, rerank_provider)
-        except Exception:  # noqa: BLE001 重排失败要退回向量序，不能让搜索整个失败
+            ranked = await _rerank(
+                db, query, recalled, rerank_model, rerank_provider, texts=texts
+            )
+        except Exception:  # noqa: BLE001 重排失败要退回向量序
             ranked = None
         if ranked:
-            # 重排给的分数是「查询与这条候选的相关度」，它才是这里真正要展示的
-            # 「相关度」；向量余弦只是召回阶段的粗分（二者量纲不同，混着用会让
-            # 用户看到 0.87 和 0.03 并排，以为重排没生效）。卡片上的 score 用重排分。
             by_id = {row.asset_id: (score, row) for score, row in recalled}
             recalled = [
                 (rerank_score, by_id[asset_id][1])
@@ -400,26 +615,29 @@ async def semantic_search(
 
     items = []
     for score, row in recalled[:top_k]:
-        asset = db.get(MediaAsset, row.asset_id)
-        if asset is None or asset.deleted_at is not None:
+        item = bundles.get(row.asset_id)
+        if item is None:
             continue
-        content = db.get(ContentItem, asset.content_id)
         items.append(
             {
-                "asset_id": asset.id,
-                "content_id": asset.content_id,
-                "title": (content.title if content is not None else "") or "",
-                "platform": (content.platform if content is not None else "") or "",
+                "asset_id": item.asset.id,
+                "content_id": item.asset.content_id,
+                "title": item.content.title or "",
+                "platform": item.content.platform or "",
                 "score": round(float(score), 6),
                 "source_text_chars": row.source_text_chars,
             }
         )
+
+    if stale_ids and enqueue_asset_index(db, stale_ids):
+        db.commit()
     return {
         "items": items,
         "count": len(items),
         "reranked": reranked,
         "vector_model": model.model_key,
         "rerank_model": rerank_model_key,
+        "needs_rebuild": False,
     }
 
 
@@ -429,6 +647,8 @@ async def _rerank(
     recalled: list[tuple[float, AssetEmbedding]],
     model: AiModel,
     provider: AiProvider,
+    *,
+    texts: dict[int, str] | None = None,
 ) -> list[tuple[int, float]] | None:
     """把候选交给重排模型重新排序，返回 ``[(asset_id, 重排分), ...]`` 按分数降序。
 
@@ -441,6 +661,10 @@ async def _rerank(
     documents: list[str] = []
     asset_ids: list[int] = []
     for _score, row in recalled:
+        if texts is not None and row.asset_id in texts:
+            documents.append(texts[row.asset_id][:RERANK_MAX_CHARS])
+            asset_ids.append(row.asset_id)
+            continue
         asset = db.get(MediaAsset, row.asset_id)
         if asset is None:
             continue
@@ -482,13 +706,7 @@ async def _rerank(
 
 
 def embedding_index_stats(db: Session) -> dict:
-    """索引覆盖情况，供页面显示「已索引 N / 共 M」。
-
-    语义搜索的入口要能一眼回答「现在搜得出多少东西」——那是个规模问题，
-    所以这里给总数与已覆盖数两个数，而不是逐条状态列表。
-    """
-    from sqlalchemy import func
-
+    """索引覆盖情况（只统计当前激活规格 + 维度匹配的 live 素材）。"""
     resolved = resolve_retrieval_model(db, "embedding")
     model_key = resolved[0].model_key if resolved else ""
     asset_total = (
@@ -500,25 +718,32 @@ def embedding_index_stats(db: Session) -> dict:
         or 0
     )
     indexed = 0
-    if model_key:
-        indexed = (
-            db.scalar(
-                select(func.count())
-                .select_from(AssetEmbedding)
-                .join(MediaAsset, MediaAsset.id == AssetEmbedding.asset_id)
-                .where(
-                    AssetEmbedding.model_key == model_key,
-                    MediaAsset.deleted_at.is_(None),
+    active: EmbeddingSpec | None = None
+    if resolved is not None:
+        active = get_active_spec(db, resolved[0], resolved[1])
+        if active is not None:
+            indexed = (
+                db.scalar(
+                    select(func.count())
+                    .select_from(AssetEmbedding)
+                    .join(MediaAsset, MediaAsset.id == AssetEmbedding.asset_id)
+                    .where(
+                        AssetEmbedding.spec_id == active.id,
+                        AssetEmbedding.dim == active.dimensions,
+                        MediaAsset.deleted_at.is_(None),
+                    )
                 )
+                or 0
             )
-            or 0
-        )
     return {
         "model_key": model_key,
         "ready": bool(model_key),
         "asset_total": int(asset_total),
         "indexed": int(indexed),
         "missing": max(int(asset_total) - int(indexed), 0),
+        "spec_id": int(active.id) if active is not None else None,
+        "dimensions": int(active.dimensions) if active is not None else 0,
+        "needs_rebuild": bool(resolved is not None and active is None),
     }
 
 

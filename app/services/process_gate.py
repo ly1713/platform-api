@@ -135,13 +135,10 @@ def select_tier(candidates: list[dict], s: dict) -> list[dict]:
 
 
 def _latest_metric(db: Session, content_id: int) -> ContentMetricSnapshot | None:
-    """取某内容最新的指标快照（与 comment_gate 同义）。"""
-    return db.scalar(
-        select(ContentMetricSnapshot)
-        .where(ContentMetricSnapshot.content_id == content_id)
-        .order_by(ContentMetricSnapshot.captured_at.desc())
-        .limit(1)
-    )
+    """取某内容最新的指标快照（与 comment_gate 同义，共享查询层）。"""
+    from app.services import queries
+
+    return queries.latest_snapshots(db, [content_id]).get(content_id)
 
 
 def _ready_asset(db: Session, content_id: int) -> MediaAsset | None:
@@ -278,13 +275,15 @@ def enqueue_process_jobs(
             pending.add((job_type, asset.id))
             reserved.add(asset.id)
             created += 1
+        from app.services import asset_service
+
         if result.queued_jobs:
             # 入队即置状态，前端轮询能立刻看到（与手动 API 行为一致）。
-            asset.understand_status = "pending"
+            asset_service.mark_pending(db, asset, stage="understand", commit=False)
         elif "understand_video" in result.skipped_steps:
             # 平台明确跳过时不写 pending：写了就是「显示排队中但队列里什么都没有」，
             # 用户会一直等一个永远不会开始的加工。写 ``skipped`` 而不是留空：留空在
             # 界面上读作「还没开始」，用户看不出是自己关的还是缺配置。
-            asset.understand_status = "skipped"
+            asset_service.mark_skipped(db, asset, stage="understand", commit=False)
     db.commit()
     return created

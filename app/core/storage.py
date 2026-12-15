@@ -423,17 +423,50 @@ def sizes_for_asset_rows(db: Session, rows) -> dict[int, int]:
 # ---------------------------------------------------------------------------
 _dir_size_cache: dict[str, tuple[float, int]] = {}
 _DIR_SIZE_TTL = 300.0  # 秒
+_file_index_cache: dict[str, tuple[float, dict[str, int]]] = {}
+_FILE_INDEX_TTL = 300.0
+
+import threading  # noqa: E402
+import time  # noqa: E402
+
+_cache_lock = threading.Lock()
+_cache_inflight: set[tuple[str, str]] = set()
+_cold_load_events: dict[tuple[str, str], threading.Event] = {}
+
+
+def _spawn_refresh_once(kind: str, path: str, fn) -> bool:
+    """同一 (kind, path) 同时只跑一个后台刷新线程，避免请求风暴各自整树遍历。"""
+    key = (kind, path)
+    with _cache_lock:
+        if key in _cache_inflight:
+            return False
+        _cache_inflight.add(key)
+
+    def _runner() -> None:
+        try:
+            fn()
+        finally:
+            with _cache_lock:
+                _cache_inflight.discard(key)
+
+    threading.Thread(target=_runner, name=f"{kind}-refresh", daemon=True).start()
+    return True
+
+
+def _reset_storage_caches() -> None:
+    """测试辅助：清空所有进程级缓存与单飞状态。"""
+    with _cache_lock:
+        _dir_size_cache.clear()
+        _file_index_cache.clear()
+        _cache_inflight.clear()
+        _cold_load_events.clear()
 
 
 def cached_dir_size(path: str, *, ttl: float = _DIR_SIZE_TTL) -> int:
     """返回目录体积；命中缓存直接返回，miss 时后台线程刷新、本次先给旧值（无则 0）。
 
-    这样单次请求永远不会被整树遍历阻塞（原先每次总览请求都同步 dir_size，
-    246G 的库能卡到十几秒）。
+    过期刷新是单飞的：10 个并发请求只启动 1 个整树遍历线程。
     """
-    import threading
-    import time
-
     now = time.time()
     hit = _dir_size_cache.get(path)
     if hit is not None and now - hit[0] < ttl:
@@ -445,35 +478,33 @@ def cached_dir_size(path: str, *, ttl: float = _DIR_SIZE_TTL) -> int:
         except Exception:  # noqa: BLE001 后台刷新失败不影响接口
             _dir_size_cache[path] = (time.time(), hit[1] if hit else 0)
 
-    threading.Thread(target=_refresh, name="dir-size-refresh", daemon=True).start()
+    _spawn_refresh_once("dir-size", path, _refresh)
     return hit[1] if hit else 0
-
-
-# 存储根文件索引缓存：整树遍历 71k 文件约 2-4s，总览每次请求都走一遍太久。
-_file_index_cache: dict[str, tuple[float, dict[str, int]]] = {}
-_FILE_INDEX_TTL = 300.0
 
 
 def cached_root_file_sizes(path: str, *, ttl: float = _FILE_INDEX_TTL) -> dict[str, int]:
     """带缓存的文件索引（相对路径 -> 字节数）。
 
-    内存里保留最近一次遍历结果；过期后由后台线程刷新，本次先返回旧值，
-    保证 compute 侧永远不会被整树遍历阻塞。首次调用会同步遍历一次。
+    内存里保留最近一次遍历结果；过期后由后台线程刷新，本次先返回旧值。
+    冷启动没有缓存时**单飞同步加载**：一个线程读磁盘索引/遍历目录，其余并发
+    调用等待同一次结果，不会每个请求各 walk 一遍整棵树。有旧索引时过期刷新也
+    是单飞的。
     """
-    import threading
-    import time
-
     now = time.time()
-    hit = _file_index_cache.get(path)
-    if hit is not None and now - hit[0] < ttl:
-        return hit[1]
-
-    if hit is None:
-        # 冷启动先读磁盘索引（上次进程落盘的），避免重启后再整树遍历一次。
-        disk = _load_index_from_disk(path)
-        if disk is not None:
-            _file_index_cache[path] = (time.time(), disk)
-            hit = _file_index_cache[path]
+    with _cache_lock:
+        hit = _file_index_cache.get(path)
+        if hit is not None and now - hit[0] < ttl:
+            return hit[1]
+        key = ("file-index", path)
+        event = None
+        if hit is None:
+            event = _cold_load_events.get(key)
+            loader = event is None
+            if loader:
+                event = threading.Event()
+                _cold_load_events[key] = event
+        else:
+            loader = False
 
     def _refresh() -> None:
         try:
@@ -483,16 +514,33 @@ def cached_root_file_sizes(path: str, *, ttl: float = _FILE_INDEX_TTL) -> dict[s
         except Exception:  # noqa: BLE001 后台刷新失败保留旧值
             pass
 
-    if hit is None:
-        # 连磁盘缓存都没有：同步建一次，否则体积会全 0（导入/首次部署时才会走到）
+    if hit is not None:
+        # 有旧索引：后台刷新（单飞），本次先返回旧值。
+        _spawn_refresh_once("file-index", path, _refresh)
+        return hit[1]
+
+    if not loader:
+        # 另一个线程正在做冷加载：等它的结果，不重复遍历。
+        event.wait()
+        with _cache_lock:
+            loaded = _file_index_cache.get(path)
+        return loaded[1] if loaded is not None else {}
+    try:
+        # 冷启动先读磁盘索引（上次进程落盘的），避免重启后再整树遍历一次。
+        disk = _load_index_from_disk(path)
+        if disk is not None:
+            with _cache_lock:
+                _file_index_cache[path] = (time.time(), disk)
+            return disk
         idx = root_file_sizes(path)
-        _file_index_cache[path] = (time.time(), idx)
+        with _cache_lock:
+            _file_index_cache[path] = (time.time(), idx)
         _save_index_to_disk(path, idx)
         return idx
-
-    # 有（内存或磁盘）旧索引：后台刷新，本次先返回旧值
-    threading.Thread(target=_refresh, name="file-index-refresh", daemon=True).start()
-    return hit[1]
+    finally:
+        with _cache_lock:
+            _cold_load_events.pop(key, None)
+        event.set()
 
 
 def _index_cache_path(path: str) -> Path:

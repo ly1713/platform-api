@@ -56,6 +56,8 @@ def semantic_status(db: Session = Depends(get_db)):
             "还没有指定嵌入模型：去「模型接入 → 工作分配」给「语义检索」选一个，"
             "然后在素材库点「建立索引」"
         )
+    elif stats["needs_rebuild"]:
+        stats["reason"] = "嵌入模型已变更，旧索引不可用，请点「建立索引」全量重建"
     elif stats["indexed"] == 0:
         stats["reason"] = "嵌入模型已就绪，但还没有任何素材建立索引"
     else:

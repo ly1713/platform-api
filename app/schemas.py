@@ -1449,6 +1449,8 @@ class SemanticSearchOut(BaseModel):
     reranked: bool = False
     vector_model: str = ""
     rerank_model: str = ""
+    # 模型/维度变了且旧向量不能再用：本次返回空结果，已自动排队重建。
+    needs_rebuild: bool = False
 
 
 class SemanticStatusOut(BaseModel):
@@ -1460,6 +1462,9 @@ class SemanticStatusOut(BaseModel):
     rerank_model_key: str = ""
     # ready=false 时说清缺的是哪一步；ready=true 且没建索引时说「还没建」。
     reason: str = ""
+    spec_id: int | None = None
+    dimensions: int = 0
+    needs_rebuild: bool = False
 
 
 class SemanticIndexOut(BaseModel):

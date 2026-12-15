@@ -10,14 +10,14 @@ sync_run 记 error，不影响平台其他部分。
 """
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import events
 from app.core.crypto import decrypt_credential
-from app.core.queue import enqueue
 from app.models import (
     ContentItem,
     ContentMetricSnapshot,
@@ -28,7 +28,7 @@ from app.models import (
     SyncRun,
 )
 from app.modules import get_adapter
-from app.services import foundation
+from app.services import content_service, foundation
 from app.domain.metrics import normalize_metrics
 
 # 单次订阅同步的拉取上限（保守频率，避免触发平台风控）。
@@ -55,7 +55,29 @@ async def run_subscription_sync(
         started_at=now,
         heartbeat_at=now,
     )
-    db.add(run)
+    savepoint = db.begin_nested()
+    try:
+        db.add(run)
+        db.flush()
+        savepoint.commit()
+    except IntegrityError:
+        # 并发触发了同一订阅的同步：数据库部分唯一索引只允许一条 running。
+        # 不再 500，也不产生第二条 running；本次尝试记为一条可读的 error run。
+        savepoint.rollback()
+        run = SyncRun(
+            subscription_id=subscription.id,
+            job_id=job_id,
+            status="error",
+            started_at=now,
+            finished_at=now,
+            heartbeat_at=None,
+            error="该订阅已有同步正在运行，本次触发已跳过",
+        )
+        db.add(run)
+        subscription.last_attempt_at = now
+        db.commit()
+        db.refresh(run)
+        return run
     # 无论成败都记一次尝试时间：调度器据此退避，避免失败订阅被反复入队打平台
     # （风控期尤其重要）。
     subscription.last_attempt_at = now
@@ -314,129 +336,23 @@ def _apply_sync_settings(items: list[dict], sub: Subscription, *, full: bool = F
     return items[:limit]
 
 
-def _parse_published_at(value) -> datetime | None:
-    """把 ISO/date 发布时间解析为 naive UTC；无法解析返回 None（tz-safe）。"""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        dt = value
-    elif isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return None
-        if text.endswith("Z"):
-            text = text[:-1] + "+00:00"
-        try:
-            dt = datetime.fromisoformat(text)
-        except ValueError:
-            dt = None
-            for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y-%m-%d %H:%M:%S"):
-                try:
-                    dt = datetime.strptime(text, fmt)
-                    break
-                except ValueError:
-                    continue
-        if dt is None:
-            return None
-    else:
-        return None
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
-    return dt
-
-
-# only_new=False 时允许被本次拉取值刷新的可变字段。
-_REFRESH_FIELDS = ("title", "url", "cover_url", "author_name")
-
-
-def _refresh_extra(existing: dict | None, fresh: dict | None) -> dict | None:
-    """全量刷新时合并 extra：平台的直链会过期，必须换成这次拉的。
-
-    不能整体覆盖：其它平台（如小红书）在 extra 里存的是自己抓取的上下文
-    （``xsec_token``），本次响应不一定带，整体覆盖会把它抹掉。
-    合并方向按 key 逐个来 —— 本次带了就用本次的，没带就留旧值，
-    本次明确给了空值（比如图文帖的 ``download_url: ""``）也要盖上去。
-    """
-    if not isinstance(fresh, dict):
-        return None
-    merged = dict(existing or {})
-    merged.update(fresh)
-    return merged
-
-
-def _retire_misclassified_asset(db: Session, content: ContentItem, fresh_type: str) -> None:
-    """内容改了类型（视频→图文）时，把旧的"视频"素材记录作废。
-
-    真实场景：抖音图文帖曾被当成视频，``media_asset.download_status=done``、
-    ``video_file`` 实际是 2.6MB 的 m4a。只把 ``content_item.content_type`` 改对还不够
-    —— 素材库会继续把那个音频文件当"视频已下载"，全量的补下载也永远碰不到它
-    （状态是 done、文件名非空，不在补下载的缺口里）。
-
-    这里把状态退回 ``pending`` 并清空文件名与错误：列表上不再谎报"完成"，
-    同时它自动落进 ``_backfill_downloads`` 的缺口（``pending`` 那一支），
-    由全量决定是否重下。绝不替用户删文件。
-    """
-    asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
-    if asset is None or asset.download_status != "done":
-        return
-    if fresh_type == "video":
-        return  # 反向纠正（图文→视频）不带旧文件，交给补下载
-    asset.download_status = "pending"
-    asset.error = f"平台把这条改判为{fresh_type}，原先下载的文件作废，待重新处理"
-    asset.video_file = ""
-    asset.audio_file = ""
-    asset.updated_at = datetime.utcnow()
+_parse_published_at = content_service.parse_published_at
 
 
 def _upsert_content(db: Session, sub: Subscription, item: dict) -> tuple[ContentItem, bool]:
-    # 平台返回的文案可能超长（抖音长简介上千字），先按列宽截断再入库，
-    # 否则 PG 直接 StringDataRightTruncation。
-    item = foundation.normalize_content_fields(item)
-    existing = db.scalar(
-        select(ContentItem).where(
-            ContentItem.platform == sub.platform,
-            ContentItem.external_id == item["external_id"],
-            ContentItem.account_id == sub.account_id,
-        )
-    )
-    if existing:
-        _touch_source(db, existing.id, sub)
-        if not sub.only_new:
-            # 覆盖更新：用本次拉到的值刷新可变字段（空值不覆盖，避免拉取缺字段时清空）。
-            for field in _REFRESH_FIELDS:
-                value = item.get(field)
-                if value:
-                    setattr(existing, field, value)
-            # content_type 与 extra 也要刷：分类是会变的（抖音图文帖曾被当成视频，
-            # 直链是背景音乐）。不刷这两项，全量同步会一直拿着那条假视频反复下载，
-            # 「全量 = 所有视频都下载」就永远修不干净。
-            fresh_type = item.get("content_type")
-            if fresh_type and existing.content_type != fresh_type:
-                _retire_misclassified_asset(db, existing, fresh_type)
-                existing.content_type = fresh_type
-            merged = _refresh_extra(existing.extra, item.get("extra"))
-            if merged is not None:
-                existing.extra = merged
-        return existing, False
-    content = ContentItem(
-        account_id=sub.account_id,
+    content, created = content_service.ingest(
+        db,
         platform=sub.platform,
         external_id=item["external_id"],
-        content_type=item.get("content_type", "video"),
-        title=item.get("title", ""),
-        author_name=item.get("author_name", ""),
-        author_id=item.get("author_id", ""),
-        url=item.get("url", ""),
-        cover_url=item.get("cover_url", ""),
-        published_at=_parse_published_at(item.get("published_at")),
+        account_id=sub.account_id,
         source_kind="subscription",
         source_id=sub.id,
-        extra=item.get("extra", {}),
+        item=item,
+        refresh=not sub.only_new,
+        on_type_change=content_service.retire_misclassified_asset,
     )
-    db.add(content)
-    db.flush()
     _touch_source(db, content.id, sub)
-    return content, True
+    return content, created
 
 
 def _touch_source(db: Session, content_id: int, sub: Subscription) -> None:
@@ -511,17 +427,7 @@ def _record_metric(db: Session, content: ContentItem, item: dict) -> None:
 
 
 def _ensure_download(db: Session, content: ContentItem, quality: str = "best") -> None:
-    asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
-    if asset is None:
-        asset = MediaAsset(content_id=content.id, download_status="pending")
-        db.add(asset)
-        db.flush()
-    enqueue(
-        db,
-        "download",
-        {"asset_id": asset.id, "url": content.url, "quality": quality},
-        commit=False,
-    )
+    content_service.ensure_download(db, content, quality=quality)
 
 
 # 全量补下载一次最多排多少个。全量是"往回翻到全部视频"，一个老博主可能有几百条；
@@ -553,15 +459,10 @@ def _backfill_downloads(db: Session, sub: Subscription) -> int:
     # 外层 ContentItem 卷进子查询的 FROM，直接报 auto-correlation。
     broken_asset = or_(
         MediaAsset.id.is_(None),
+        MediaAsset.download_status.in_(("error", "pending")),
         and_(
-            MediaAsset.deleted_at.is_(None),
-            or_(
-                MediaAsset.download_status.in_(("error", "pending")),
-                and_(
-                    MediaAsset.download_status == "done",
-                    func.coalesce(MediaAsset.video_file, "") == "",
-                ),
-            ),
+            MediaAsset.download_status == "done",
+            func.coalesce(MediaAsset.video_file, "") == "",
         ),
     )
 
@@ -580,7 +481,13 @@ def _backfill_downloads(db: Session, sub: Subscription) -> int:
 
     rows = db.execute(
         select(ContentItem.id, MediaAsset.id)
-        .outerjoin(MediaAsset, MediaAsset.content_id == ContentItem.id)
+        .outerjoin(
+            MediaAsset,
+            and_(
+                MediaAsset.content_id == ContentItem.id,
+                MediaAsset.deleted_at.is_(None),
+            ),
+        )
         .where(
             ContentItem.id.in_(content_ids),
             ContentItem.content_type == "video",

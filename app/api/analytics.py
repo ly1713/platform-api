@@ -28,31 +28,13 @@ from app.models import (
     VideoUnderstanding,
 )
 from app.services.foundation import follower_count_of
+from app.services.queries import (
+    latest_snapshot_subquery as _latest_snapshot_subquery,
+    latest_snapshots as _latest_snapshots,
+)
 from app.core.authz import Action, require
 
 router = APIRouter(prefix="/api", tags=["analytics"])
-
-
-def _latest_snapshot_subquery(*, since: datetime | None = None):
-    """Select exactly one latest snapshot per content.
-
-    ``max(captured_at)`` alone is ambiguous when two rows share a timestamp,
-    which made dashboard sums count the same content twice.  The row-number
-    ordering includes ``id`` as the stable tiebreaker and is portable across
-    PostgreSQL and SQLite.
-    """
-    stmt = select(ContentMetricSnapshot.id.label("snapshot_id"), ContentMetricSnapshot.content_id)
-    if since is not None:
-        stmt = stmt.where(ContentMetricSnapshot.captured_at >= since)
-    ranked = stmt.add_columns(
-        func.row_number()
-        .over(
-            partition_by=ContentMetricSnapshot.content_id,
-            order_by=(ContentMetricSnapshot.captured_at.desc(), ContentMetricSnapshot.id.desc()),
-        )
-        .label("rn")
-    ).subquery()
-    return select(ranked.c.snapshot_id, ranked.c.content_id).where(ranked.c.rn == 1).subquery()
 
 
 @router.get("/dashboard/summary", response_model=schemas.DashboardSummary, dependencies=[Depends(require(Action.ANALYTICS_READ))])
@@ -535,25 +517,6 @@ def _median(values: list[float]) -> float:
     if n % 2:
         return float(vals[mid])
     return (float(vals[mid - 1]) + float(vals[mid])) / 2.0
-
-
-def _latest_snapshots(db: Session, content_ids: list[int]) -> dict[int, ContentMetricSnapshot]:
-    """每个 content 的最新互动快照（无 -> 不出现）。"""
-    if not content_ids:
-        return {}
-    rows = db.scalars(
-        select(ContentMetricSnapshot)
-        .where(ContentMetricSnapshot.content_id.in_(content_ids))
-        .order_by(
-            ContentMetricSnapshot.content_id,
-            ContentMetricSnapshot.captured_at.desc(),
-            ContentMetricSnapshot.id.desc(),
-        )
-    ).all()
-    latest: dict[int, ContentMetricSnapshot] = {}
-    for row in rows:
-        latest.setdefault(row.content_id, row)
-    return latest
 
 
 def _category_map(db: Session, content_ids: list[int]) -> dict[int, str]:

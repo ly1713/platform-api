@@ -10,6 +10,7 @@
 import json
 import mimetypes
 import os
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -27,6 +28,8 @@ from app.core import storage
 from app.core.egress import EgressContentTypeBlocked, is_public_image_url
 from app.db import get_db
 from app import schemas
+from app.services import asset_service
+from app.services import queries
 from app.models import (
     AnalysisResult,
     Comment,
@@ -73,7 +76,7 @@ def _understand_skip_out(db: Session, asset: MediaAsset, result) -> dict | None:
     # 素材层与步骤层说同一件事。写 pending 会让界面显示「排队中」直到用户永远等下去
     # （NAS 上实测过 277 条这种）；写 ``skipped`` 而不是留空，是因为留空在界面上读作
     # 「还没开始」——用户看不出是自己关的、还是缺配置。
-    asset.understand_status = "skipped"
+    asset_service.mark_skipped(db, asset, stage="understand", commit=False)
     return {"skipped": reason, "hint": setup_hint(db, Decision(SKIP, reason))}
 
 
@@ -211,36 +214,12 @@ def _range_file_response(path: str, request: Request, media_type: str):
 
 
 def _latest_metric(db: Session, content_id: int) -> ContentMetricSnapshot | None:
-    return db.scalar(
-        select(ContentMetricSnapshot)
-        .where(ContentMetricSnapshot.content_id == content_id)
-        .order_by(ContentMetricSnapshot.captured_at.desc())
-        .limit(1)
-    )
+    return queries.latest_snapshots(db, [content_id]).get(content_id)
 
 
 def _latest_metrics(db: Session, content_ids: list[int]) -> dict[int, ContentMetricSnapshot]:
-    """Latest snapshot per content in one query.
-
-    A list page used to call ``_latest_metric`` once per row (up to 200 extra
-    queries).  Keep the single-row helper for detail endpoints and use this
-    batch loader for collections.
-    """
-    if not content_ids:
-        return {}
-    rows = db.scalars(
-        select(ContentMetricSnapshot)
-        .where(ContentMetricSnapshot.content_id.in_(content_ids))
-        .order_by(
-            ContentMetricSnapshot.content_id,
-            ContentMetricSnapshot.captured_at.desc(),
-            ContentMetricSnapshot.id.desc(),
-        )
-    ).all()
-    latest: dict[int, ContentMetricSnapshot] = {}
-    for row in rows:
-        latest.setdefault(row.content_id, row)
-    return latest
+    """最新快照批量加载（共享查询层，固定 1 条 SQL）。"""
+    return queries.latest_snapshots(db, content_ids)
 
 
 def _live_asset_or_404(db: Session, asset_id: int) -> MediaAsset:
@@ -565,15 +544,26 @@ def stream_media(asset_id: int, request: Request, db: Session = Depends(get_db))
     return resp
 
 
+_cover_cache_ready: set[str] = set()
+_cover_cache_lock = threading.Lock()
+
+
 def _cover_cache_dir():
     """封面缓存目录：落在 data_dir 下（不进 git，可随时重建）。
 
     路径统一由 ``StoragePaths.current()`` 给出，不再各处手拼 data_dir。
+    目录只在进程内首次访问某个路径时创建一次：列表页每行都要 ``_has_cached_cover``，
+    每行一次 ``mkdir`` 等于每页几十次无意义的系统调用。
     """
     from app.core.workspace import StoragePaths
 
     path = StoragePaths.current().cover_cache
-    path.mkdir(parents=True, exist_ok=True)
+    key = str(path)
+    if key not in _cover_cache_ready:
+        with _cover_cache_lock:
+            if key not in _cover_cache_ready:
+                path.mkdir(parents=True, exist_ok=True)
+                _cover_cache_ready.add(key)
     return path
 
 
@@ -812,11 +802,13 @@ def enqueue_transcribe(asset_id: int, db: Session = Depends(get_db)):
 
     try:
         result = register_workflow(
-            db, asset_id, ["transcribe"], force=["transcribe"], commit=True
+            db, asset_id, ["transcribe"], force=["transcribe"], commit=False
         )
     except WorkflowInputError as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    asset.transcribe_status = "pending"
+    if result.queued_jobs:
+        asset_service.mark_pending(db, asset, stage="transcribe", commit=False)
     db.commit()
     return {"job_id": result.queued_jobs[0] if result.queued_jobs else None, "run_id": result.run.id}
 
@@ -824,16 +816,22 @@ def enqueue_transcribe(asset_id: int, db: Session = Depends(get_db)):
 @router.post("/assets/{asset_id}/analyze", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_analyze(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
-    asset.analyze_status = "pending"
-    db.commit()
     from app.services.workflow_engine import WorkflowInputError, register_workflow
 
+    # 顺序不能反：先登记任务，成功排队后才把素材标成 pending。反过来写时，
+    # 登记失败（409，比如素材未下载完）会把 pending 留在素材上永远没人清。
     try:
         result = register_workflow(
-            db, asset_id, ["analyze"], force=["analyze"], commit=True
+            db, asset_id, ["analyze"], force=["analyze"], commit=False
         )
     except WorkflowInputError as exc:
+        db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result.queued_jobs:
+        asset_service.mark_pending(db, asset, stage="analyze", commit=False)
+    elif "analyze" in result.skipped_steps:
+        asset_service.mark_skipped(db, asset, stage="analyze", commit=False)
+    db.commit()
     return {
         "job_id": result.queued_jobs[0] if result.queued_jobs else None,
         "run_id": result.run.id,
@@ -856,13 +854,15 @@ def enqueue_download(asset_id: int, db: Session = Depends(get_db)):
         )
         if sub is not None:
             quality = sub.download_quality
-    asset.download_status = "pending"
-    db.commit()
     job = enqueue(
         db,
         "download",
         {"asset_id": asset_id, "url": content.url if content else "", "quality": quality},
+        commit=False,
     )
+    # 先拿到 job（真正排进队列）再写 pending；写入与入队同一个事务提交。
+    asset_service.mark_pending(db, asset, stage="download", commit=False)
+    db.commit()
     return {"job_id": job.id}
 
 
@@ -898,20 +898,9 @@ def enqueue_bulk_refresh_metrics(body: BulkRefreshMetricsRequest, db: Session = 
     ]
     if not play_platforms:
         return {"matched": 0, "job_ids": []}
-    latest = (
-        select(
-            ContentMetricSnapshot.id.label("snapshot_id"),
-            ContentMetricSnapshot.content_id,
-            ContentMetricSnapshot.play,
-            func.row_number()
-            .over(
-                partition_by=ContentMetricSnapshot.content_id,
-                order_by=(ContentMetricSnapshot.captured_at.desc(), ContentMetricSnapshot.id.desc()),
-            )
-            .label("rn"),
-        )
-        .subquery()
-    )
+    # 共享的「每个 content 恰好一条最新快照」子查询：必须带 rn==1 过滤，否则
+    # 旧的所有 NULL 快照都会通过 join，反复占满 limit。
+    latest = queries.latest_snapshot_subquery()
     stmt = (
         select(ContentItem.id)
         .outerjoin(latest, latest.c.content_id == ContentItem.id)
@@ -973,7 +962,10 @@ def get_understanding(asset_id: int, db: Session = Depends(get_db)):
     }
 
 
-def _breakdown_payload(db: Session, row: ViralBreakdown) -> dict:
+_UNSET = object()
+
+
+def _breakdown_payload(db: Session, row: ViralBreakdown, *, claim=_UNSET) -> dict:
     """把 ViralBreakdown 行序列化为 API 响应（含报告全部字段与认领状态）。
 
     历史/外部数据里的 sections 可能是旧形状或坏类型（MOD7）：读出时先经
@@ -1007,7 +999,7 @@ def _breakdown_payload(db: Session, row: ViralBreakdown) -> dict:
         "produced_by": row.produced_by or "",
         "contract_version": row.contract_version or "",
         # 认领信息：让前端能显示「已被谁接管、剩余多久」，而不必另调一个接口。
-        "claim": _claim_view(db, row.asset_id),
+        "claim": _claim_view(db, row.asset_id) if claim is _UNSET else claim,
     }
 
 
@@ -1104,10 +1096,14 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
         from app.services.workflow_engine import WorkflowInputError, register_workflow
 
         try:
-            result = register_workflow(db, asset_id, ["transcribe"], force=["transcribe"])
+            result = register_workflow(
+                db, asset_id, ["transcribe"], force=["transcribe"], commit=False
+            )
         except WorkflowInputError as exc:
+            db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        asset.transcribe_status = "pending"
+        if result.queued_jobs:
+            asset_service.mark_pending(db, asset, stage="transcribe", commit=False)
         # 记录「普通」档（不得把已完成的「高级」降级回 basic）。
         if asset.process_tier != "advanced":
             asset.process_tier = "basic"
@@ -1139,7 +1135,7 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     skipped = _understand_skip_out(db, asset, result)
     if result.queued_jobs:
-        asset.understand_status = "pending"
+        asset_service.mark_pending(db, asset, stage="understand", commit=False)
     db.commit()
     return {
         "job_id": result.queued_jobs[0] if result.queued_jobs else None,
@@ -1179,7 +1175,7 @@ def enqueue_reclassify(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     skipped = _understand_skip_out(db, asset, result)
     if result.queued_jobs:
-        asset.understand_status = "pending"
+        asset_service.mark_pending(db, asset, stage="understand", commit=False)
     db.commit()
     return {
         "job_id": result.queued_jobs[0] if result.queued_jobs else None,
@@ -1197,15 +1193,18 @@ def export_assets(body: ExportRequest, db: Session = Depends(get_db)):
         return _export_breakdown_docs(body, db)
 
     docs = []
+    # 一次批量取全（最多 5 条 SQL），不再逐条 db.get/scalar 造成 N+1。
+    bundles = queries.load_assets_bundle(db, body.asset_ids)
     for asset_id in body.asset_ids:
-        asset = db.get(MediaAsset, asset_id)
-        if asset is None or asset.deleted_at is not None:
+        bundle = bundles.get(asset_id)
+        if bundle is None:
             # Export is a bulk operation: skip stale/deleted ids instead of
             # failing the whole request because one selection vanished.
             continue
-        content = db.get(ContentItem, asset.content_id)
-        transcript = db.scalar(select(Transcript).where(Transcript.asset_id == asset_id))
-        analysis = db.scalar(select(AnalysisResult).where(AnalysisResult.asset_id == asset_id))
+        asset = bundle.asset
+        content = bundle.content
+        transcript = bundle.transcript
+        analysis = bundle.analysis
         raw_tags = analysis.tags if analysis else []
         if isinstance(raw_tags, list):
             tags = [str(tag) for tag in raw_tags if tag not in (None, "")]
@@ -1257,12 +1256,20 @@ def _export_breakdown_docs(body: ExportRequest, db: Session) -> JSONResponse:
     skipped: list[dict] = []
     exported: list[int] = []
 
+    bundles = queries.load_assets_bundle(db, body.asset_ids)
+    claims = queries.load_claims(db, body.asset_ids)
+    content_ids = [
+        bundles[aid].content.id for aid in body.asset_ids if aid in bundles
+    ]
+    totals, top_comments = queries.load_comment_summaries(db, content_ids, top_n=10)
+
     for asset_id in body.asset_ids:
-        asset = db.get(MediaAsset, asset_id)
-        if asset is None or asset.deleted_at is not None:
+        bundle = bundles.get(asset_id)
+        if bundle is None:
             skipped.append({"asset_id": asset_id, "reason": "素材不存在或已删除"})
             continue
-        row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
+        asset = bundle.asset
+        row = bundle.breakdown
         if row is None or row.status != "done":
             skipped.append(
                 {
@@ -1272,13 +1279,10 @@ def _export_breakdown_docs(body: ExportRequest, db: Session) -> JSONResponse:
             )
             continue
 
-        content = db.get(ContentItem, asset.content_id)
-        payload = _breakdown_payload(db, row)
-        base = select(Comment).where(Comment.content_id == asset.content_id)
-        total = db.scalar(select(func.count()).select_from(base.subquery()))
-        top = db.scalars(
-            base.order_by(Comment.like_count.desc(), Comment.id).limit(10)
-        ).all()
+        content = bundle.content
+        payload = _breakdown_payload(db, row, claim=claims.get(asset_id))
+        total = totals.get(asset.content_id, 0)
+        top = top_comments.get(asset.content_id, [])
         comments = [
             {"nickname": c.nickname, "like_count": c.like_count, "content": c.content}
             for c in top

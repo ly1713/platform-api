@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from app.core import events
 from app.core.crypto import decrypt_credential
-from app.core.queue import enqueue
 from app.models import (
     ContentItem,
     ContentMetricSnapshot,
@@ -27,7 +26,7 @@ from app.models import (
 from app.domain.capabilities import CRAWL_PLATFORMS
 from app.modules import crawler
 from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
-from app.services import foundation
+from app.services import content_service, foundation
 from app.domain.metrics import normalize_metrics
 
 
@@ -194,8 +193,6 @@ def list_crawled_contents(
     "这个任务抓到了什么"，这是 ``list_crawl_runs`` 给出 ``fetched/added`` 数字之后
     缺的那一半。
     """
-    from app.models import ContentMetricSnapshot
-
     stmt = select(ContentItem).where(ContentItem.source_kind == "crawl")
     if task_id is not None:
         stmt = stmt.where(ContentItem.source_id == task_id)
@@ -207,16 +204,26 @@ def list_crawled_contents(
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(ContentItem.id.desc()).limit(limit).offset(offset)).all()
 
+    from app.services import queries
+
+    row_ids = [c.id for c in rows]
+    snaps = queries.latest_snapshots(db, row_ids)
+    live_assets: dict[int, MediaAsset] = {}
+    if row_ids:
+        for asset in db.scalars(
+            select(MediaAsset)
+            .where(
+                MediaAsset.content_id.in_(row_ids),
+                MediaAsset.deleted_at.is_(None),
+            )
+            .order_by(MediaAsset.id.asc())
+        ).all():
+            live_assets.setdefault(asset.content_id, asset)
     out = []
     for c in rows:
         # 最近一次指标快照（播放/点赞），没有就留空——不能因为没快照就不返回这条内容。
-        snap = db.scalar(
-            select(ContentMetricSnapshot)
-            .where(ContentMetricSnapshot.content_id == c.id)
-            .order_by(ContentMetricSnapshot.captured_at.desc(), ContentMetricSnapshot.id.desc())
-            .limit(1)
-        )
-        asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == c.id))
+        snap = snaps.get(c.id)
+        asset = live_assets.get(c.id)
         out.append(
             {
                 "content_id": c.id,
@@ -236,8 +243,8 @@ def list_crawled_contents(
                 "comment": snap.comment if snap else None,
                 # has_asset 明确告诉调用方「这条能不能用 search_assets / get_asset_detail 拿到」，
                 # 省得它拿 content_id 去当 asset_id 试。
-                "has_asset": asset is not None and asset.deleted_at is None,
-                "asset_id": asset.id if asset is not None and asset.deleted_at is None else None,
+                "has_asset": asset is not None,
+                "asset_id": asset.id if asset is not None else None,
             }
         )
     return {"items": out, "count": len(out), "total": total}
@@ -348,35 +355,16 @@ def _upsert(
 ) -> tuple[ContentItem, bool]:
     if account_id is None:
         raise RuntimeError("没有可用于采集的账号（跨账号独立素材要求内容必须有账号归属）")
-    # 同 sync：长文案按列宽截断，避免超长写库报错。
-    item = foundation.normalize_content_fields(item)
-    existing = db.scalar(
-        select(ContentItem).where(
-            ContentItem.platform == task.platform,
-            ContentItem.external_id == item["external_id"],
-            ContentItem.account_id == account_id,
-        )
-    )
-    if existing:
-        return existing, False
-    content = ContentItem(
-        account_id=account_id,
+    return content_service.ingest(
+        db,
         platform=task.platform,
         external_id=item["external_id"],
-        content_type=item.get("content_type", "video"),
-        title=item.get("title", ""),
-        author_name=item.get("author_name", ""),
-        author_id=item.get("author_id", ""),
-        url=item.get("url", ""),
-        cover_url=item.get("cover_url", ""),
-        published_at=item.get("published_at"),
+        account_id=account_id,
         source_kind="crawl",
         source_id=task.id,
-        extra=item.get("extra", {}),
+        item=item,
+        refresh=False,
     )
-    db.add(content)
-    db.flush()
-    return content, True
 
 
 def _persist_foundation(
@@ -426,12 +414,7 @@ def _record_metric(db: Session, content: ContentItem, item: dict) -> None:
 
 
 def _ensure_download(db: Session, content: ContentItem) -> None:
-    asset = db.scalar(select(MediaAsset).where(MediaAsset.content_id == content.id))
-    if asset is None:
-        asset = MediaAsset(content_id=content.id, download_status="pending")
-        db.add(asset)
-        db.flush()
-    enqueue(db, "download", {"asset_id": asset.id, "url": content.url}, commit=False)
+    content_service.ensure_download(db, content)
 
 
 def _finish(

@@ -36,6 +36,7 @@ from app.models import (
     ViralBreakdown,
 )
 from app.modules import breakdown, prefilter
+from app.services import queries
 
 logger = logging.getLogger("platform.breakdown")
 
@@ -77,22 +78,8 @@ def _percentile(values: list[float], x: float) -> float:
 
 
 def _latest_metrics(db: Session, content_ids: list[int]) -> dict[int, ContentMetricSnapshot]:
-    """每个 content 的最新一条互动快照（无 -> 不出现）。"""
-    if not content_ids:
-        return {}
-    rows = db.scalars(
-        select(ContentMetricSnapshot)
-        .where(ContentMetricSnapshot.content_id.in_(content_ids))
-        .order_by(
-            ContentMetricSnapshot.content_id,
-            ContentMetricSnapshot.captured_at.desc(),
-            ContentMetricSnapshot.id.desc(),
-        )
-    ).all()
-    latest: dict[int, ContentMetricSnapshot] = {}
-    for row in rows:
-        latest.setdefault(row.content_id, row)
-    return latest
+    """每个 content 的最新一条互动快照（无 -> 不出现）。共享查询层，固定 1 条 SQL。"""
+    return queries.latest_snapshots(db, content_ids)
 
 
 def _author_content_ids(db: Session, content: ContentItem) -> list[int]:

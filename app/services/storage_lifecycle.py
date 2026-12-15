@@ -15,6 +15,7 @@ from app.core import storage
 from app.core.queue import NonRetryableJobError, enqueue
 from app.models import (
     AnalysisResult,
+    AssetEmbedding,
     ContentItem,
     DeletionAudit,
     JobQueue,
@@ -113,6 +114,36 @@ def delete_root(db: Session, root_id: int) -> dict[str, int]:
     return refs
 
 
+def _payload_targets_asset(payload: dict, asset_id: int, content_id: int | None) -> bool:
+    """队列 payload 的多种形状里是否指向该素材（asset_id / asset_ids / content_id）。
+
+    批量建索引任务用 ``asset_ids`` 列表、刷新指标用 ``content_id``；旧实现只认
+    单数 ``asset_id``，删除素材后批量任务仍会跑起来写孤儿向量。
+    """
+    raw_asset = payload.get("asset_id")
+    if raw_asset is not None:
+        try:
+            if int(raw_asset) == asset_id:
+                return True
+        except (TypeError, ValueError):
+            pass
+    raw_ids = payload.get("asset_ids")
+    if isinstance(raw_ids, (list, tuple, set)):
+        for raw in raw_ids:
+            try:
+                if int(raw) == asset_id:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    if content_id is not None and payload.get("content_id") is not None:
+        try:
+            if int(payload.get("content_id")) == int(content_id):
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
 def request_asset_deletion(
     db: Session,
     asset_id: int,
@@ -149,11 +180,7 @@ def request_asset_deletion(
             JobQueue.status == "queued",
         )
     ).all():
-        try:
-            stale_asset_id = int((stale.payload or {}).get("asset_id"))
-        except (TypeError, ValueError):
-            continue
-        if stale_asset_id == asset.id:
+        if _payload_targets_asset(stale.payload or {}, asset.id, asset.content_id):
             db.delete(stale)
     db.flush()
     job = enqueue(
@@ -222,7 +249,13 @@ def _delete_asset_children(db: Session, asset_id: int) -> None:
     Audit rows (``model_call_attempt`` / ``deletion_audit``) are intentionally
     retained for investigation.
     """
-    for model in (Transcript, AnalysisResult, VideoUnderstanding, ViralBreakdown):
+    for model in (
+        Transcript,
+        AnalysisResult,
+        VideoUnderstanding,
+        ViralBreakdown,
+        AssetEmbedding,
+    ):
         db.execute(delete(model).where(model.asset_id == asset_id))
 
 
@@ -343,11 +376,15 @@ def scan_orphan_files(db: Session, *, root_id: int | None = None) -> dict[str, i
         base = Path(root.path)
         if not base.is_dir():
             continue
-        for file in base.rglob("*"):
-            if not file.is_file():
-                continue
-            rel = file.relative_to(base).as_posix()
-            directory_key = storage.normalize_root_key(str(file.parent))
-            if (directory_key, file.name) not in known:
-                report.append(rel)
+        # 用缓存的根文件索引（rel -> size）做对比，避免每次孤儿扫描都 rglob
+        # 整棵树 + 逐文件 is_file/relative_to；同一份索引也被素材体积统计复用。
+        files = storage.cached_root_file_sizes(root.path)
+        base_resolved = base.resolve()
+        for rel_file in files:
+            parts = rel_file.split("/")
+            name = parts[-1]
+            parent = base_resolved.joinpath(*parts[:-1]) if len(parts) > 1 else base_resolved
+            directory_key = storage.normalize_root_key(str(parent))
+            if (directory_key, name) not in known:
+                report.append(rel_file)
     return {"orphan_count": len(report), "orphans": sorted(report)[:500]}

@@ -772,15 +772,19 @@ def test_search_returns_full_asset_cards(client, session, monkeypatch):
     from app.core.crypto import encrypt_credential
     from app.modules import model_protocols as mp
 
-    model, _provider = _retrieval_model(session)
+    model, provider = _retrieval_model(session)
     asset = _asset(session, title="露营踩坑")
+    spec = semantic_search._get_or_create_spec(session, model, provider, 2)
+    semantic_search._activate_spec(session, spec)
     session.add(
         AssetEmbedding(
             asset_id=asset.id,
+            spec_id=spec.id,
             model_key=model.model_key,
+            provider_id=provider.id,
             dim=2,
             vector=semantic_search.pack_vector([1.0, 0.0]),
-            content_hash="x",
+            content_hash=semantic_search.content_hash_of("露营踩坑"),
             source_text_chars=4,
         )
     )
