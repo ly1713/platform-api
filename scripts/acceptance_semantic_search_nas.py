@@ -56,6 +56,21 @@ async def _api(page, method: str, path: str, body: dict | None = None):
     )
 
 
+async def _open(page, url: str, settle_ms: int = 1200) -> None:
+    """打开页面并等它稳定。
+
+    生产实例首页会建立一条常驻的 SSE 流 ``/api/events/stream``，连接一直开着，
+    ``wait_until="networkidle"`` 永远等不到（超时）。所以用 ``domcontentloaded`` +
+    固定等待；只有 hash 不同的跳转浏览器不会重新加载文档，SPA 会留在旧数据上，
+    这里在 URL 只差 hash 时补一次 reload。
+    """
+    before = page.url.split("#")[0]
+    await page.goto(url, wait_until="domcontentloaded")
+    if before == url.split("#")[0]:
+        await page.reload(wait_until="domcontentloaded")
+    await page.wait_for_timeout(settle_ms)
+
+
 async def main() -> int:
     base = os.environ.get("ACCEPTANCE_BASE", "").rstrip("/")
     token = os.environ.get("ACCEPTANCE_TOKEN", "")
@@ -77,6 +92,7 @@ async def main() -> int:
         "checks": [],
         "console_errors": [],
         "known_avatar_errors": [],
+        "expected_409_console": [],
         "page_errors": [],
         "api_5xx": [],
         "screenshots": [],
@@ -106,6 +122,11 @@ async def main() -> int:
             if "/api/media/avatars/" in loc:
                 report["known_avatar_errors"].append({"url": loc, "text": m.text})
                 return
+            # 下面会主动调一次 POST /api/semantic/search 断言「未配置回 409」，
+            # 浏览器把 4xx 响应记成 console error，单独归类，不算页面报错。
+            if "/api/semantic/search" in loc and "409" in m.text:
+                report["expected_409_console"].append({"url": loc, "text": m.text})
+                return
             report["console_errors"].append({"url": loc, "text": m.text})
 
         page.on("console", _on_console)
@@ -121,8 +142,7 @@ async def main() -> int:
 
         try:
             # ---------- 版本先确认：不在不是 v1.0.37 的实例上用 v1.0.37 做验收 ----------
-            await page.goto(base + "/#/overview", wait_until="networkidle")
-            await page.wait_for_timeout(1000)
+            await _open(page, base + "/#/overview", 1000)
             ver = (await _api(page, "GET", "/api/system/version"))["data"] or {}
             check(f"实例版本是 {EXPECTED_VERSION}",
                   ver.get("app_version") == EXPECTED_VERSION, ver.get("app_version"))
@@ -146,8 +166,7 @@ async def main() -> int:
                       s.get("reason"))
 
             # ---------- 模型接入页：检索分组 + 说明 + 下拉候选过滤（只展开、不点选） ----------
-            await page.goto(base + "/#/models", wait_until="networkidle")
-            await page.wait_for_timeout(1200)
+            await _open(page, base + "/#/models", 1200)
             await page.locator("button.ui-tab", has_text="工作分配").first.click()
             await page.wait_for_timeout(1200)
 
@@ -198,12 +217,11 @@ async def main() -> int:
                 await page.keyboard.press("Escape")
                 await page.wait_for_timeout(300)
             # 展开下拉时为了露出选择器点了「指定模型」——没保存，刷新页面即回到已保存状态
-            await page.reload(wait_until="networkidle")
+            await page.reload(wait_until="domcontentloaded")
             await page.wait_for_timeout(1200)
 
             # ---------- 素材库：未配置时是「未启用」+ 解释 + 跳转按钮 ----------
-            await page.goto(base + "/#/assets", wait_until="networkidle")
-            await page.wait_for_timeout(2000)
+            await _open(page, base + "/#/assets", 2000)
             if not s.get("ready"):
                 idle_bar = page.locator(".sem-bar.idle")
                 check("未配置时素材库显示「未启用」状态条", await idle_bar.count() == 1,
@@ -246,12 +264,10 @@ async def main() -> int:
                 if name == "assets":
                     await shot("nas-assets")
                 elif name == "models":
-                    await page.goto(base + path, wait_until="networkidle")
-                    await page.wait_for_timeout(1200)
+                    await _open(page, base + path, 1200)
                     await shot("nas-models")
                 else:
-                    await page.goto(base + path, wait_until="networkidle")
-                    await page.wait_for_timeout(1200)
+                    await _open(page, base + path, 1200)
                     await shot(f"nas-{name}")
 
             for path in ("/api/system/version", "/api/assets?limit=1",
@@ -262,8 +278,7 @@ async def main() -> int:
 
             # ---------- 窄屏 ----------
             await page.set_viewport_size({"width": 390, "height": 844})
-            await page.goto(base + "/#/assets", wait_until="networkidle")
-            await page.wait_for_timeout(2000)
+            await _open(page, base + "/#/assets", 2000)
             overflow = await page.evaluate(
                 "() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
             check("390px 无横向溢出", overflow <= 1, overflow)

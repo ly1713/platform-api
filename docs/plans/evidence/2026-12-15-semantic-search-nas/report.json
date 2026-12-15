@@ -1,0 +1,209 @@
+{
+  "passed": true,
+  "base": "http://192.168.2.4:9100",
+  "read_only": true,
+  "checks": [
+    {
+      "name": "实例版本是 v1.0.37",
+      "ok": true,
+      "detail": "v1.0.37"
+    },
+    {
+      "name": "数据库与代码同版本（db_revision=0040）",
+      "ok": true,
+      "detail": {
+        "db_in_sync": true,
+        "db_revision": "0040",
+        "db_head": "0040"
+      }
+    },
+    {
+      "name": "语义检索状态接口 200",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "状态接口字段齐全（ready/asset_total/indexed/missing/reason）",
+      "ok": true,
+      "detail": [
+        "model_key",
+        "ready",
+        "asset_total",
+        "indexed",
+        "missing",
+        "rerank_model_key",
+        "reason"
+      ]
+    },
+    {
+      "name": "未配置时 reason 指出去「模型接入 → 工作分配」",
+      "ok": true,
+      "detail": "还没有指定嵌入模型：去「模型接入 → 工作分配」给「语义检索」选一个，然后在素材库点「建立索引」"
+    },
+    {
+      "name": "工作分配页出现「素材库检索」分组",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "语义检索槽位卡片存在",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "搜索结果重排槽位卡片存在",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "嵌入模型卡片写明这个模块的作用",
+      "ok": true,
+      "detail": "配了之后，素材库多一个「按意思搜」的入口：说「露营踩坑」能搜到讲装备翻车的视频，不需要标题里出现这些字。索引按文字（标题 + 转录）建立，通常每条素材一次调用。"
+    },
+    {
+      "name": "重排卡片写明它是二审、不是前提",
+      "ok": true,
+      "detail": "配了之后，语义搜索的候选会再被重排模型读一遍重新打分，结果更准（尤其短查询）。不配就直接用向量相似度排序，搜索照常可用——它只是二审，不是前提。"
+    },
+    {
+      "name": "语义检索（向量）：下拉只列出具备 embedding 能力的型号",
+      "ok": true,
+      "detail": [
+        "qwen3-embedding-8b"
+      ]
+    },
+    {
+      "name": "搜索结果重排：下拉只列出具备 reranker 能力的型号",
+      "ok": true,
+      "detail": [
+        "qwen3-reranker-8b"
+      ]
+    },
+    {
+      "name": "未配置时素材库显示「未启用」状态条",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "位置在素材库顶部、首屏内",
+      "ok": true,
+      "detail": {
+        "x": 286,
+        "y": 163.1875,
+        "width": 1112,
+        "height": 140.421875
+      }
+    },
+    {
+      "name": "未启用状态条解释了模块作用（嵌入模型 / 标题 / 转录）",
+      "ok": true,
+      "detail": "按意思搜 | 未启用 |  | 配一个嵌入模型后，这里可以用大白话找素材：「露营踩坑」能搜到讲装备翻车的视频， 不需要标题里出现这些字。索引按标题 + 转录文字建立。不配则素材库照常按条件筛选。 |  | 去「模型接入」配置"
+    },
+    {
+      "name": "有「去「模型接入」配置」按钮",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "点按钮真的跳到模型页",
+      "ok": true,
+      "detail": "http://192.168.2.4:9100/#/models"
+    },
+    {
+      "name": "未配模型时搜索返回 409（可执行的冲突，不是 500）",
+      "ok": true,
+      "detail": 409
+    },
+    {
+      "name": "409 文案指向「模型接入 → 工作分配」",
+      "ok": true,
+      "detail": "没有可用的向量模型：请到「模型接入 → 工作分配」给「语义检索」指定一个嵌入模型"
+    },
+    {
+      "name": "关键接口 200：/api/system/version",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "关键接口 200：/api/assets?limit=1",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "关键接口 200：/api/model-access/assignments",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "关键接口 200：/api/jobs?limit=1",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "关键接口 200：/api/semantic/status",
+      "ok": true,
+      "detail": 200
+    },
+    {
+      "name": "390px 无横向溢出",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "窄屏下语义搜索条仍在",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "无 console error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 page error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "无 5xx",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "console_errors": [],
+  "known_avatar_errors": [],
+  "expected_409_console": [
+    {
+      "url": "http://192.168.2.4:9100/api/semantic/search",
+      "text": "Failed to load resource: the server responded with a status of 409 (Conflict)"
+    }
+  ],
+  "page_errors": [],
+  "api_5xx": [],
+  "screenshots": [
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-models-retrieval-group.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-models-embedding-dropdown.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-models-reranker-dropdown.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-assets-semantic-idle.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-assets.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-models.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-pipeline.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-followed.png",
+    "docs/plans/evidence/2026-12-15-semantic-search-nas/nas-assets-semantic-narrow.png"
+  ],
+  "semantic_status": {
+    "model_key": "",
+    "ready": false,
+    "asset_total": 10100,
+    "indexed": 0,
+    "missing": 10100,
+    "rerank_model_key": "",
+    "reason": "还没有指定嵌入模型：去「模型接入 → 工作分配」给「语义检索」选一个，然后在素材库点「建立索引」"
+  },
+  "embedding_options": [
+    "qwen3-embedding-8b"
+  ],
+  "reranker_options": [
+    "qwen3-reranker-8b"
+  ]
+}
