@@ -316,9 +316,15 @@ def test_resolve_retrieval_model_returns_none_when_unassigned(session):
 
 
 def test_resolve_retrieval_model_requires_capability(session):
-    """分配了模型但能力表没标 embedding：不能拿它去调 /embeddings。"""
+    """分配了模型但能力表没标 embedding：不能拿它去调 /embeddings。
+
+    用能力表里没有的型号：``qwen3-embedding-8b`` 这类收录在能力表里的型号，
+    读取时会被按能力表补出 ``embedding=true``（旧库升级后槽位不能没候选），
+    要让「没有 embedding 能力」这个前提成立，得挑一个能力表查不到的型号。
+    """
     _retrieval_model(
         session,
+        model_key="my-private-chat-model",
         caps={"text": {"value": True, "source": "probe", "config_revision": 1}},
     )
     assert semantic_search.resolve_retrieval_model(session, "embedding") is None

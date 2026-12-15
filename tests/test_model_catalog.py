@@ -360,3 +360,60 @@ def test_outdated_probe_that_proved_capable_is_not_downgraded(session):
     assert caps["image"]["kept_by_probe"] is True
     # 不能让用户以为这是重新确认过的结论。
     assert "需复核" in caps["image"]["detail"]
+
+
+def test_missing_new_capability_keys_are_backfilled_from_catalog(session):
+    """升级前导入的模型行没有 embedding / rerank 键：读取时要按能力表补出来。
+
+    真实场景：NAS 生产库 44 个模型是 v1.0.18 时导入的，``ai_model.capabilities``
+    只有 text/json/image/video 四个键。新版本新增了 embedding / rerank 两维，
+    但没人会为了这个重新导入 44 个模型——如果读取侧不补，``qwen3-embedding-8b``
+    的工作分配下拉就是空的，用户配不了语义检索。
+    """
+    from app.models import AiModel, AiProvider
+    from app.services.model_access_service import capabilities_of
+
+    provider = AiProvider(name="xsai", base_url="https://relay.test/v1", protocol="openai")
+    session.add(provider)
+    session.flush()
+    old_probe = {
+        "value": False,
+        "source": "probe",
+        "config_revision": 1,
+        "protocol": "openai",
+        "probe_version": "v2",
+        "detail": "400 Bad Request",
+    }
+    emb = AiModel(
+        provider_id=provider.id,
+        model_key="qwen3-embedding-8b",
+        probe_status="failed",
+        capabilities={k: dict(old_probe) for k in ("text", "json")},
+    )
+    rer = AiModel(
+        provider_id=provider.id,
+        model_key="qwen3-reranker-8b",
+        probe_status="failed",
+        capabilities={k: dict(old_probe) for k in ("text", "json")},
+    )
+    chat = AiModel(
+        provider_id=provider.id,
+        model_key="claude-sonnet-5",
+        capabilities={k: dict(old_probe) for k in ("text", "json", "image")},
+    )
+    session.add_all([emb, rer, chat])
+    session.commit()
+
+    caps_emb = capabilities_of(emb, provider)
+    assert caps_emb["embedding"]["value"] is True
+    assert caps_emb["embedding"]["source"] == "catalog"
+    assert caps_emb["rerank"]["value"] is False
+
+    caps_rer = capabilities_of(rer, provider)
+    assert caps_rer["rerank"]["value"] is True
+    assert caps_rer["embedding"]["value"] is False
+
+    # 对话模型补齐两个新维度且都是 False，不能误进检索槽位的候选。
+    caps_chat = capabilities_of(chat, provider)
+    assert caps_chat["embedding"]["value"] is False
+    assert caps_chat["rerank"]["value"] is False

@@ -490,6 +490,19 @@ def capabilities_of(model: AiModel, provider: AiProvider | None = None) -> dict:
                             else "供应商连接配置已变更，需重新检测"
                         )
         out[name] = item
+    # 能力维度会随版本新增（例如 ``embedding`` / ``rerank``）。升级前导入的
+    # 模型行里只有旧的四个键，新增维度根本不在 ``raw`` 里，上面那句循环就永远
+    # 补不出来——结果就是旧库升级后向量 / 重排槽位「一个候选都没有」，用户
+    # 明明导入过 qwen3-embedding-8b 也配不了。所以缺的维度按能力表补一条：
+    # 有能力表依据（内置表里有这个型号）才补，没依据的型号保持原样，不猜。
+    from app.services import model_catalog
+
+    for name in model_catalog.CAPABILITY_KEYS:
+        if name in out:
+            continue
+        fallback = _catalog_fallback(model, name)
+        if fallback is not None:
+            out[name] = fallback
     return out
 
 
