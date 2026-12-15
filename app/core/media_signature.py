@@ -29,14 +29,23 @@ import time
 DEFAULT_TTL_SECONDS = 15 * 60
 
 # 派生标签：改它等于作废所有已发出的链接（reload 后旧链接立刻 403）。
+# 不同用途用不同标签派生独立密钥，互不影响。
 _HMAC_LABEL = b"understand-media-url-v1"
+_ARTICLE_HMAC_LABEL = b"article-image-url-v1"
+
+# 文章图片签名有效期。文章 HTML 每次渲染都会重新签名，6 小时足够一次阅读会话。
+ARTICLE_IMAGE_TTL_SECONDS = 6 * 3600
+
+
+def _key_for(label: bytes) -> bytes:
+    from app.core.crypto import _load_key
+
+    return hmac.new(_load_key(), label, hashlib.sha256).digest()
 
 
 def _signing_key() -> bytes:
     """从凭证密钥派生签名密钥。"""
-    from app.core.crypto import _load_key
-
-    return hmac.new(_load_key(), _HMAC_LABEL, hashlib.sha256).digest()
+    return _key_for(_HMAC_LABEL)
 
 
 def _payload(asset_id: int, key_id: int | None, expires_at: int) -> bytes:
@@ -76,5 +85,47 @@ def verify_media_signature(
         return False
     expected = hmac.new(
         _signing_key(), _payload(asset_id, key_id, expires_at), hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest(expected, signature or "")
+
+
+def _article_image_payload(asset_id: int, index: int, expires_at: int) -> bytes:
+    return f"article-image:{int(asset_id)}:{int(index)}:{int(expires_at)}".encode()
+
+
+def sign_article_image(asset_id: int, index: int, *, ttl: int = ARTICLE_IMAGE_TTL_SECONDS) -> dict:
+    """生成一张文章配图的短时签名（绑定素材、图片序号与过期时刻）。
+
+    返回 ``{"sig", "expires_at", "expires_in"}``；调用方拼成
+    ``/api/articles/{asset_id}/images/{index}?sig=...&exp=...``。
+    """
+    expires_at = int(time.time()) + max(1, int(ttl))
+    digest = hmac.new(
+        _key_for(_ARTICLE_HMAC_LABEL),
+        _article_image_payload(asset_id, index, expires_at),
+        hashlib.sha256,
+    ).hexdigest()
+    return {
+        "sig": digest,
+        "expires_at": expires_at,
+        "expires_in": max(0, expires_at - int(time.time())),
+    }
+
+
+def verify_article_image_signature(
+    asset_id: int, index: int, *, signature: str, expires_at: int, now: int | None = None
+) -> bool:
+    """校验文章图片签名与时效；任一不过都返回 False。"""
+    current = int(now if now is not None else time.time())
+    try:
+        expires = int(expires_at)
+    except (TypeError, ValueError):
+        return False
+    if expires <= current:
+        return False
+    expected = hmac.new(
+        _key_for(_ARTICLE_HMAC_LABEL),
+        _article_image_payload(asset_id, index, expires),
+        hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(expected, signature or "")

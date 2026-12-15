@@ -50,9 +50,9 @@ def _base() -> str:
     另一个开发实例占着 9100，远程工具把带本服务 Key 的请求全发给了它，回来
     只是「API Key 无效」，错误信息完全指向不了真实原因。
 
-    刻意**不用** ``settings.port``：那是配置项（默认 9100），并不等于进程实际
-    监听端口——``uvicorn --port 9331`` 时 ``settings.port`` 仍是 9100，拿它拼
-    地址会又转回上面的错误。远程模式下问自己，用回环地址最稳。
+    端口来自 ASGI ``scope["server"]`` 记录的真实监听端口（拿不到才退回
+    ``settings.port``），绝不读调用方可控的 Host 头。远程模式下问自己，
+    用回环地址最稳。
     """
     try:
         from app.core.mcp_remote import current_api_key, current_self_port
@@ -60,8 +60,7 @@ def _base() -> str:
         return _BASE
     if current_api_key() is None:
         return _BASE
-    # 端口取自中间件从 Host 头读到的实际值；拿不到就退回配置默认，但那种情况
-    # 已经不该出现（能走到这里说明请求正打在远程端点上）。
+    # 端口取自 ASGI scope 的真实监听端口；拿不到才退回配置默认。
     port = current_self_port()
     return f"http://127.0.0.1:{port}" if port else _BASE
 

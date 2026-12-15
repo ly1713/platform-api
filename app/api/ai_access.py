@@ -14,8 +14,9 @@ from app import schemas
 from app.core import agent_manifest, api_auth, call_log_catalog, security
 from app.db import get_db
 from app.models import ApiCallLog, ApiKey
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api/ai", tags=["ai-access"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api/ai", tags=["ai-access"])
 
 # 合法 scope 从清单目录推导，不在这里另写一份。
 # 写死过一次的后果：新增 ``understand`` 后，创建 Key 的接口仍然拒绝它，而界面上
@@ -30,7 +31,7 @@ class KeyCreate(BaseModel):
     rate_limit_per_min: int = Field(default=60, ge=1, le=10000)
 
 
-@router.get("/keys", response_model=list[schemas.ApiKeyOut])
+@router.get("/keys", response_model=list[schemas.ApiKeyOut], dependencies=[Depends(require(Action.AI_ACCESS_READ))])
 def list_keys(db: Session = Depends(get_db)):
     keys = db.scalars(select(ApiKey).order_by(ApiKey.id.desc())).all()
     return [
@@ -48,7 +49,7 @@ def list_keys(db: Session = Depends(get_db)):
     ]
 
 
-@router.post("/keys", response_model=schemas.ApiKeyCreatedOut)
+@router.post("/keys", response_model=schemas.ApiKeyCreatedOut, dependencies=[Depends(require(Action.AI_KEY_MANAGE))])
 def create_key(body: KeyCreate, db: Session = Depends(get_db)):
     bad = set(body.scopes) - _VALID_SCOPES
     if bad:
@@ -68,7 +69,7 @@ def create_key(body: KeyCreate, db: Session = Depends(get_db)):
     return {"id": key.id, "name": key.name, "api_key": raw, "scopes": key.scopes}
 
 
-@router.delete("/keys/{key_id}", response_model=schemas.OkOut)
+@router.delete("/keys/{key_id}", response_model=schemas.OkOut, dependencies=[Depends(require(Action.AI_KEY_MANAGE))])
 def revoke_key(key_id: int, db: Session = Depends(get_db)):
     key = db.get(ApiKey, key_id)
     if key is None:
@@ -78,7 +79,7 @@ def revoke_key(key_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.get("/call-logs", response_model=list[schemas.ApiCallLogOut])
+@router.get("/call-logs", response_model=list[schemas.ApiCallLogOut], dependencies=[Depends(require(Action.AI_ACCESS_READ))])
 def call_logs(
     db: Session = Depends(get_db),
     limit: int = Query(100, ge=1, le=500),

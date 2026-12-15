@@ -14,18 +14,14 @@ from sqlalchemy.orm import Session
 
 from app import schemas
 from app.core import queue as queue_mod
-from app.core.api_auth import require_admin_or_scope
+from app.core.authz import Action, require
 from app.db import get_db
 from app.models import ContentItem, MediaAsset
 from app.services import semantic_search
 
-# 鉴权挂在路由器上而不是逐个端点：语义搜的是素材的**全部文字**（标题 + 转录），
-# 和素材库同级敏感。漏挂一个端点等于把整个素材库的全文检索裸奔——按端点挂迟早会漏。
-router = APIRouter(
-    prefix="/api/semantic",
-    tags=["semantic"],
-    dependencies=[Depends(require_admin_or_scope("read", "operate", "admin"))],
-)
+# 鉴权由策略表统一声明（app.core.authz）：读类 SEMANTIC_READ，建/清索引 SEMANTIC_INDEX。
+# 架构测试会核对每个路由都带 Action 标记，新增端点漏挂会直接失败。
+router = APIRouter(prefix="/api/semantic", tags=["semantic"])
 
 
 class SemanticSearchBody(BaseModel):
@@ -45,7 +41,7 @@ class IndexBody(BaseModel):
     force: bool = False
 
 
-@router.get("/status", response_model=schemas.SemanticStatusOut)
+@router.get("/status", response_model=schemas.SemanticStatusOut, dependencies=[Depends(require(Action.SEMANTIC_READ))])
 def semantic_status(db: Session = Depends(get_db)):
     """语义检索就绪状态与索引覆盖情况。
 
@@ -67,7 +63,7 @@ def semantic_status(db: Session = Depends(get_db)):
     return stats
 
 
-@router.post("/search", response_model=schemas.SemanticSearchOut)
+@router.post("/search", response_model=schemas.SemanticSearchOut, dependencies=[Depends(require(Action.SEMANTIC_READ))])
 async def semantic_search_api(body: SemanticSearchBody, db: Session = Depends(get_db)):
     """按意思搜索素材。未配置向量模型时返回 409（可执行的冲突），而不是 500。
 
@@ -133,7 +129,7 @@ def _candidate_ids(db: Session, body: SemanticSearchBody) -> list[int] | None:
 def semantic_index_api(
     body: IndexBody,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("operate", "admin")),
+    actor=Depends(require(Action.SEMANTIC_INDEX)),
 ):
     """排队建立向量索引。返回排了什么、跳过了什么。
 
@@ -163,7 +159,7 @@ def semantic_index_api(
 @router.delete("/index", response_model=schemas.SemanticClearOut)
 def semantic_clear_index(
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("operate", "admin")),
+    actor=Depends(require(Action.SEMANTIC_INDEX)),
     model_key: str | None = None,
 ):
     """清空向量索引（换嵌入模型后必须清，否则新旧向量空间混在一起）。"""

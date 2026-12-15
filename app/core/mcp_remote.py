@@ -55,9 +55,9 @@ _REQUEST_API_KEY: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "mcp_request_api_key", default=None
 )
 
-# 当前进程实际监听的端口，由中间件从 ASGI scope 的 Host 头里取。
-# 为什么不用 settings.port：那是配置默认值，``uvicorn --port 9331`` 时它仍是
-# 9100。工具据此拼出的转发地址会指到别的实例上（真实踩过）。
+# 当前进程实际监听的端口：优先取 ASGI scope["server"]（服务器填的真实绑定端口），
+# 拿不到才退回 settings.port。绝不读 Host 请求头——那是调用方可控的输入，
+# 反代下还是外部域名端口，拿它拼内部转发地址既不可靠也有被指向任意端口的问题。
 _SELF_PORT: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "mcp_self_port", default=None
 )
@@ -119,24 +119,28 @@ def _bearer(scope: Scope) -> str:
 
 
 def _scope_port(scope: Scope) -> str | None:
-    """从 Host 头里取本进程实际监听的端口。
+    """取本进程实际监听的端口。
 
-    MCP 客户端必须连到本机某个端口才发得出这个请求，所以 Host 里的端口就是
-    「自己」的端口——比 settings.port（配置默认值）可靠，比瞎猜端口安全。
-    反代场景下 Host 是外部域名+端口，但那种部署里 ``PLATFORM_API_BASE`` 通常
-    已显式配好，走不到这个兜底。
+    首选 ASGI ``scope["server"]``（uvicorn/hypercorn 填的是真实绑定地址，例如
+    ``("0.0.0.0", 9331)``），它不受任何请求头影响；缺失时退回 ``settings.port``。
+    不再解析 ``Host`` 头：请求头由调用方控制，反代后还是外部端口，不可靠。
     """
-    for name, value in scope.get("headers") or []:
-        if name == b"host":
-            host = value.decode("latin-1").strip()
-            # [::1]:9100 / 192.168.2.4:9100 / nas.local:9100
-            if host.startswith("["):
-                _, _, tail = host.partition("]")
-                return tail.lstrip(":") or None
-            if ":" in host:
-                return host.rsplit(":", 1)[1] or None
-            return None
-    return None
+    server = scope.get("server")
+    if isinstance(server, (tuple, list)) and len(server) >= 2:
+        try:
+            port = int(server[1])
+        except (TypeError, ValueError):
+            port = 0
+        if port > 0:
+            return str(port)
+    from app.config import settings
+
+    configured = getattr(settings, "port", None)
+    try:
+        value = int(configured)
+    except (TypeError, ValueError):
+        return None
+    return str(value) if value > 0 else None
 
 
 class _AsgiApp:
@@ -185,9 +189,15 @@ class BearerGuard:
         db = next(gen)
         try:
             try:
-                # 只要能读就能用这个端点；写操作仍由工具背后的 /api/skills/*
-                # 按 Key 实际 scope 再拦一次，两处规则同源。
-                authenticate_scope(raw, db, ("read", "operate", "admin"))
+                # 只校验 Key 本身（存在、启用、未超频），不在这里限定 scope：
+                # 具体接口需要什么权限由工具背后的 /api/skills/* 与
+                # /api/agent/* 按 authz 策略表判定，两处规则同源。这里只拒绝
+                # 一个 scope 都没有的 Key（它什么接口都进不去）。
+                from fastapi import HTTPException
+
+                key = authenticate_scope(raw, db)
+                if not [scope_name for scope_name in (key.scopes or []) if scope_name]:
+                    raise HTTPException(status_code=403, detail="API Key 未授予任何 scope")
             except Exception as exc:  # noqa: BLE001 鉴权失败与 DB 故障都要变成可读拒绝
                 status = getattr(exc, "status_code", 500)
                 detail = getattr(exc, "detail", None) or f"鉴权失败：{type(exc).__name__}"

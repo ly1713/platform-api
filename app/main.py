@@ -30,13 +30,13 @@ from app.api import (
     system,
 )
 from app.config import settings
-from app.core import security
 from app.core.db_ops import ConflictError
 from app.core.events import subscribe
 from app.core.scheduler import start_scheduler, stop_scheduler
 from app.core.version import load_build_info
 from app.core.version_guard import check as check_version_guard
 from app.db import init_db
+from app.core.authz import Action, require
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -204,7 +204,7 @@ from app.core.mcp_remote import mount_remote_mcp  # noqa: E402  (需在路由注
 mcp_remote_path = mount_remote_mcp(app)
 
 
-@app.get("/api/events/stream", include_in_schema=False, dependencies=[Depends(security.require_admin)])
+@app.get("/api/events/stream", include_in_schema=False, dependencies=[Depends(require(Action.EVENTS_READ))])
 async def events_stream(request: Request):
     from fastapi.responses import StreamingResponse
 

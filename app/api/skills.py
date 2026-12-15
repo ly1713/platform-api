@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.api.assets import ExportRequest, export_assets
 from app.application.commands.crawl_task import CrawlTaskCommand, create_crawl_task
-from app.core.api_auth import require_scope
+from app.core.authz import Action, require
 from app.db import get_db
 from app.models import (
     ApiCallLog,
@@ -46,7 +46,7 @@ def _log(db: Session, key_id: int | None, tool: str, params: str, status: str, m
 # ---------- 查询类（read scope） ----------
 @router.get("/accounts")
 def skill_list_accounts(
-    request: Request, db: Session = Depends(get_db), key: ApiKey = Depends(require_scope("read", "operate", "admin"))
+    request: Request, db: Session = Depends(get_db), key: ApiKey = Depends(require(Action.SKILLS_READ))
 ):
     t0 = time.time()
     accounts = db.scalars(
@@ -83,7 +83,7 @@ def skill_search_assets(
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     from app.models import ContentMetricSnapshot
 
@@ -159,7 +159,7 @@ async def skill_semantic_search(
     transcribe_status: str | None = None,
     top_k: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """按**意思**搜索素材库（语义检索），与 ``search_assets`` 的字面匹配互补。
 
@@ -205,7 +205,7 @@ async def skill_semantic_search(
 @router.get("/crawl-tasks")
 def skill_list_crawl_tasks(
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """列出关键词采集任务（与前端 /api/crawl-tasks 对齐，只读视图）。"""
     t0 = time.time()
@@ -236,7 +236,7 @@ async def skill_search_platform(
     limit: int = Query(20, ge=1, le=100),
     account_id: int | None = None,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """试搜平台关键词，**直接返回搜索结果，不落库、不建任务、不触发下载**。
 
@@ -276,7 +276,7 @@ def skill_list_crawled_contents(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """列出已采集入库的内容（`source_kind='crawl'`），**有没有素材行都能查到**。
 
@@ -302,7 +302,7 @@ def skill_list_crawled_contents(
 @router.get("/analytics")
 def skill_get_analytics(
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """数据看板摘要（复用与前端 /api/dashboard/summary 相同的聚合逻辑）。"""
     from app.api.analytics import dashboard_summary
@@ -318,7 +318,7 @@ def skill_list_followed_creators(
     platform: str | None = None,
     account_id: int | None = None,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """列出关注博主及同步状态（供 AI 决策"该同步谁"）。
 
@@ -340,7 +340,7 @@ def skill_list_followed_creators(
 def skill_get_transcript(
     asset_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     t0 = time.time()
     from app.services.storage_lifecycle import get_live_asset
@@ -360,7 +360,7 @@ def skill_get_transcript(
 def skill_create_crawl_task(
     body: CrawlTaskCommand,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     t0 = time.time()
     try:
@@ -376,7 +376,7 @@ def skill_create_crawl_task(
 def skill_trigger_sync(
     subscription_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     t0 = time.time()
     from app.application.commands.sync import SyncCommandError, enqueue_sync
@@ -395,7 +395,7 @@ async def skill_start_qr_login(
     platform: str,
     account_id: int | None = None,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """发起扫码登录，返回 session_id + 二维码 base64（AI 直接展示给用户）。"""
     t0 = time.time()
@@ -433,7 +433,7 @@ async def skill_start_qr_login(
 async def skill_poll_qr_login(
     session_id: str,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """轮询扫码状态：pending/scanned/success/expired。
 
@@ -470,7 +470,7 @@ class CookieUpdateOut(BaseModel):
 def skill_update_cookie(
     body: CookieUpdateBody,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """手动用 Cookie 录入/更新账号（扫码不可用时的兜底，与前端录入等价）。
 
@@ -564,7 +564,7 @@ def skill_update_cookie(
 async def skill_check_account(
     account_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """立即对某账号做一次登录态体检。"""
     from app.api.accounts import _run_check
@@ -583,7 +583,7 @@ async def skill_check_account(
 def skill_export_assets(
     body: ExportRequest,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """导出素材文档（md / json / breakdown），与前端 /api/assets/export 等价。
 
@@ -614,7 +614,7 @@ async def skill_import_article(
     request: Request,
     body: dict,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """导入单篇公众号文章（API Key 通道，与前端能力对等）。"""
     from app.modules.article_import import ArticleImportError
@@ -636,7 +636,7 @@ def skill_delete_asset(
     asset_id: int,
     body: dict,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """外部 Agent 删除素材：必须 confirm=true；软删除后由 worker 清理文件。"""
     from app.services.storage_lifecycle import request_asset_deletion
@@ -662,7 +662,7 @@ def skill_delete_asset(
 def skill_get_asset_detail(
     asset_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """获取单条素材详情（元数据、互动指标、状态、转录与 AI 摘要/标签）。"""
     from app.api.assets import get_asset
@@ -681,7 +681,7 @@ def skill_get_asset_detail(
 def skill_get_article(
     asset_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """读取文章类素材（如公众号）的正文与元数据。"""
     from app.api.assets import get_article
@@ -702,7 +702,7 @@ def skill_get_asset_comments(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """分页读取素材的热门评论。"""
     from app.api.assets import list_comments
@@ -721,7 +721,7 @@ def skill_get_asset_comments(
 def skill_get_breakdown(
     asset_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """查询素材已生成的爆款拆解报告或当前处理/认领状态。"""
     from app.api.assets import get_breakdown
@@ -740,7 +740,7 @@ def skill_get_breakdown(
 def skill_get_understanding(
     asset_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """查询素材的高级档视频理解结果。"""
     from app.api.assets import get_understanding
@@ -775,7 +775,7 @@ def skill_process_asset(
     asset_id: int,
     body: SkillProcessBody,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """触发素材加工：download / transcribe / analyze / understand / breakdown。"""
     from app.api.assets import (
@@ -823,7 +823,7 @@ def skill_list_subscriptions(
     source_type: str | None = None,
     enabled: bool | None = None,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """列出所有活跃订阅源（收藏夹/点赞/合集/关注），返回的 id 可直接用于 trigger_sync。"""
     t0 = time.time()
@@ -861,7 +861,7 @@ def skill_list_subscriptions(
 def skill_run_crawl_task(
     task_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """立即触发一个已有的关键词采集任务执行。"""
     from app.application.commands.crawl import CrawlCommandError, enqueue_crawl
@@ -883,7 +883,7 @@ def skill_list_jobs(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """列出处理队列任务（复用 /api/pipeline/jobs）。"""
     from app.api.pipeline import list_jobs
@@ -900,7 +900,7 @@ def skill_get_job(
     include_logs: bool = False,
     log_limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """查看单条队列任务的进度、错误信息与可选执行日志。"""
     from app.api.pipeline import get_job, get_job_logs
@@ -921,7 +921,7 @@ def skill_get_job(
 def skill_retry_job(
     job_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """重试一条失败的处理队列任务。"""
     from app.api.pipeline import retry_job
@@ -955,7 +955,7 @@ def skill_update_crawl_task(
     task_id: int,
     body: SkillCrawlTaskUpdateBody,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """局部更新或启停一个关键词采集任务（仅传需要修改的字段）。"""
     from app.api.crawl_tasks import _out as _crawl_out
@@ -995,7 +995,7 @@ def skill_delete_crawl_task(
     task_id: int,
     body: dict,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """删除一个关键词采集任务（必须显式传 confirm=true）。"""
     t0 = time.time()
@@ -1016,7 +1016,7 @@ def skill_list_crawl_runs(
     task_id: int,
     limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """查看某个关键词采集任务的历次运行记录。"""
     from app.api.crawl_tasks import list_runs
@@ -1036,7 +1036,7 @@ class SkillRefreshFollowsBody(BaseModel):
 async def skill_refresh_followed_creators(
     body: SkillRefreshFollowsBody,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """刷新指定账号的关注博主列表（带缓存与风控冷却保护）。"""
     from app.api.followed_creators import RefreshIn, refresh
@@ -1062,7 +1062,7 @@ def skill_update_followed_creator(
     fc_id: int,
     body: SkillFollowedCreatorToggleBody,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """切换单个关注博主的跟踪/同步视频/全量同步开关。"""
     from app.api.followed_creators import ToggleIn, update_followed_creator
@@ -1089,7 +1089,7 @@ def skill_update_followed_creator(
 def skill_list_sync_switches(
     account_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """查看账号总开关（沉默期）以及收藏/稍后再看/关注列表同步开关状态。"""
     from app.api.sync_switches import list_switches
@@ -1117,7 +1117,7 @@ async def skill_update_sync_switch(
     account_id: int,
     body: SkillSyncSwitchBody,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """切换账号级同步开关：key='account' 控制沉默期总开关，或 favorite/watch_later/creator。"""
     from app import schemas
@@ -1147,7 +1147,7 @@ def skill_get_creator_analytics(
     limit: int = Query(20, ge=1, le=200),
     account_id: int | None = None,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """作者维度排行榜（发布量、粉丝、认证信息）。"""
     from app.api.analytics import analytics_creators
@@ -1162,7 +1162,7 @@ def skill_get_creator_analytics(
 def skill_get_keyword_analytics(
     limit: int = Query(20, ge=1, le=200),
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """关键词采集任务产出统计排行。"""
     from app.api.analytics import analytics_keywords
@@ -1177,7 +1177,7 @@ def skill_get_keyword_analytics(
 def skill_get_content_trend(
     content_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """单条内容的历史互动指标趋势快照。"""
     from app.api.analytics import content_trend
@@ -1193,7 +1193,7 @@ def skill_get_creator_report(
     author_id: str,
     platform: str | None = None,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("read", "operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
 ):
     """单个对标博主的内容策略深度报告（概览/节奏/Top/爆款规律/支柱/基准/缺口）。"""
     from app.api.analytics import creator_report
@@ -1212,7 +1212,7 @@ def skill_get_creator_report(
 def skill_refresh_asset_metrics(
     asset_id: int,
     db: Session = Depends(get_db),
-    key: ApiKey = Depends(require_scope("operate", "admin")),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
 ):
     """按需入队刷新单条素材的最新互动指标（播放/点赞/评论/收藏/分享）。"""
     from app.api.assets import enqueue_refresh_metrics

@@ -354,12 +354,25 @@ def test_remote_account_write_still_blocked(monkeypatch):
     assert not called, "账号类写操作在远程通道下不该发到后端"
 
 
-def test_scope_port_parses_host_header():
-    def scope(host: bytes):
-        return {"type": "http", "headers": [(b"host", host)]}
+def test_scope_less_key_is_the_only_scope_rejected_here(mcp_client):
+    """有任意非空 scope（如 breakdown / understand）就允许进入 MCP 层；
+    具体接口由后端 authz 策略表判定，不在网关这一层提前误杀。"""
+    key = _make_key(mcp_client, ["breakdown"])
+    resp = mcp_client.post(
+        "/mcp",
+        headers={"Authorization": f"Bearer {key}"},
+        json={"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert key in resp.text
 
-    assert mcp_remote._scope_port(scope(b"192.168.2.4:9100")) == "9100"
-    assert mcp_remote._scope_port(scope(b"nas.local:9100")) == "9100"
-    assert mcp_remote._scope_port(scope(b"[::1]:9331")) == "9331"
-    # 无端口（默认 80/443）时返回 None，交给上层回落
-    assert mcp_remote._scope_port(scope(b"nas.local")) is None
+
+def test_scope_port_uses_asgi_server_not_host_header(monkeypatch):
+    """端口取 ASGI scope["server"]，不受 Host 头影响。"""
+    monkeypatch.setattr("app.config.settings.port", 9100)
+    scope = {"type": "http", "server": ("127.0.0.1", 9331), "headers": [(b"host", b"evil.example:1234")]}
+    assert mcp_remote._scope_port(scope) == "9331"
+
+    # 没有 server 信息时退回配置端口，而不是请求头里的端口
+    scope_without_server = {"type": "http", "headers": [(b"host", b"evil.example:1234")]}
+    assert mcp_remote._scope_port(scope_without_server) == "9100"

@@ -95,7 +95,7 @@ def rewrite_article_images(content, *, asset_id: int | None = None) -> list[str]
     Disguised external forms such as ``/\\host`` have already been removed by
     the sanitizer and must never be treated as local images.
     """
-    from app.core.security import sign_article_image
+    from app.core.media_signature import sign_article_image
 
     sources: list[str] = []
     for tag in content.find_all("img"):
@@ -109,8 +109,11 @@ def rewrite_article_images(content, *, asset_id: int | None = None) -> list[str]
         index = len(sources)
         sources.append(raw)
         if asset_id is not None:
-            signature = sign_article_image(asset_id, index)
-            tag["src"] = f"/api/articles/{asset_id}/images/{index}?sig={signature}"
+            signed = sign_article_image(asset_id, index)
+            tag["src"] = (
+                f"/api/articles/{asset_id}/images/{index}"
+                f"?sig={signed['sig']}&exp={signed['expires_at']}"
+            )
             tag["data-source-index"] = str(index)
         else:
             del tag["src"]

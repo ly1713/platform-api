@@ -13,7 +13,6 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core import security
 from app.core.breakdown_settings import get_breakdown_settings
 from app.db import get_db
 from app.domain.capabilities import metric_applies_to
@@ -29,8 +28,9 @@ from app.models import (
     VideoUnderstanding,
 )
 from app.services.foundation import follower_count_of
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api", tags=["analytics"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api", tags=["analytics"])
 
 
 def _latest_snapshot_subquery(*, since: datetime | None = None):
@@ -55,7 +55,7 @@ def _latest_snapshot_subquery(*, since: datetime | None = None):
     return select(ranked.c.snapshot_id, ranked.c.content_id).where(ranked.c.rn == 1).subquery()
 
 
-@router.get("/dashboard/summary", response_model=schemas.DashboardSummary)
+@router.get("/dashboard/summary", response_model=schemas.DashboardSummary, dependencies=[Depends(require(Action.ANALYTICS_READ))])
 def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = None):
     today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     week_ago = today - timedelta(days=7)
@@ -435,7 +435,7 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
     }
 
 
-@router.get("/analytics/creators", response_model=list[schemas.CreatorStatOut])
+@router.get("/analytics/creators", response_model=list[schemas.CreatorStatOut], dependencies=[Depends(require(Action.ANALYTICS_READ))])
 def analytics_creators(
     db: Session = Depends(get_db),
     limit: int = Query(20, ge=1, le=200),
@@ -484,7 +484,7 @@ def analytics_creators(
     return out
 
 
-@router.get("/analytics/keywords", response_model=list[schemas.KeywordStatOut])
+@router.get("/analytics/keywords", response_model=list[schemas.KeywordStatOut], dependencies=[Depends(require(Action.ANALYTICS_READ))])
 def analytics_keywords(db: Session = Depends(get_db), limit: int = Query(20, ge=1, le=200)):
     """关键词维度：各采集任务近期新增内容量。"""
     rows = db.execute(
@@ -496,7 +496,7 @@ def analytics_keywords(db: Session = Depends(get_db), limit: int = Query(20, ge=
     return [{"task_id": tid, "total_added": added or 0, "runs": runs} for tid, added, runs in rows]
 
 
-@router.get("/analytics/content/{content_id}/trend", response_model=list[schemas.MetricSnapshotOut])
+@router.get("/analytics/content/{content_id}/trend", response_model=list[schemas.MetricSnapshotOut], dependencies=[Depends(require(Action.ANALYTICS_READ))])
 def content_trend(content_id: int, db: Session = Depends(get_db)):
     """单条内容的互动走势（画趋势图用）。"""
     snaps = db.scalars(
@@ -590,7 +590,7 @@ def _avg(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
-@router.get("/analytics/creator/{author_id}/report", response_model=schemas.CreatorReportOut)
+@router.get("/analytics/creator/{author_id}/report", response_model=schemas.CreatorReportOut, dependencies=[Depends(require(Action.ANALYTICS_READ))])
 def creator_report(author_id: str, platform: str | None = None, db: Session = Depends(get_db)):
     """对标账号拆解：单个作者的内容策略聚合（确定性、实时计算）。
 

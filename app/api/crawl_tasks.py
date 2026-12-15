@@ -8,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core import security
 from app.application.commands.crawl import CrawlCommandError, enqueue_crawl
 from app.application.commands.crawl_task import (
     CrawlTaskCommand,
@@ -17,8 +16,9 @@ from app.application.commands.crawl_task import (
 )
 from app.db import get_db
 from app.models import CrawlRun, CrawlTask
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api/crawl-tasks", tags=["crawl"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api/crawl-tasks", tags=["crawl"])
 
 
 class CrawlTaskIn(CrawlTaskCommand):
@@ -49,13 +49,13 @@ def _out(t: CrawlTask) -> dict:
     }
 
 
-@router.get("", response_model=list[schemas.CrawlTaskOut])
+@router.get("", response_model=list[schemas.CrawlTaskOut], dependencies=[Depends(require(Action.CRAWL_TASK_READ))])
 def list_tasks(db: Session = Depends(get_db)):
     tasks = db.scalars(select(CrawlTask).order_by(CrawlTask.id.desc())).all()
     return [_out(t) for t in tasks]
 
 
-@router.post("", response_model=schemas.CrawlTaskOut)
+@router.post("", response_model=schemas.CrawlTaskOut, dependencies=[Depends(require(Action.CRAWL_TASK_MANAGE))])
 def create_task(body: CrawlTaskIn, db: Session = Depends(get_db)):
     try:
         task = create_crawl_task(db, body)
@@ -64,7 +64,7 @@ def create_task(body: CrawlTaskIn, db: Session = Depends(get_db)):
     return _out(task)
 
 
-@router.put("/{task_id}", response_model=schemas.CrawlTaskOut)
+@router.put("/{task_id}", response_model=schemas.CrawlTaskOut, dependencies=[Depends(require(Action.CRAWL_TASK_MANAGE))])
 def update_task(task_id: int, body: CrawlTaskIn, db: Session = Depends(get_db)):
     task = db.get(CrawlTask, task_id)
     if task is None:
@@ -76,7 +76,7 @@ def update_task(task_id: int, body: CrawlTaskIn, db: Session = Depends(get_db)):
     return _out(task)
 
 
-@router.delete("/{task_id}", response_model=schemas.OkOut)
+@router.delete("/{task_id}", response_model=schemas.OkOut, dependencies=[Depends(require(Action.CRAWL_TASK_MANAGE))])
 def delete_task(task_id: int, db: Session = Depends(get_db)):
     task = db.get(CrawlTask, task_id)
     if task is None:
@@ -86,7 +86,7 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.post("/{task_id}/run", response_model=schemas.JobRefOut)
+@router.post("/{task_id}/run", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.CRAWL_RUN))])
 def run_task(task_id: int, db: Session = Depends(get_db)):
     try:
         job = enqueue_crawl(db, task_id)
@@ -95,7 +95,7 @@ def run_task(task_id: int, db: Session = Depends(get_db)):
     return {"job_id": job.id, "status": "queued"}
 
 
-@router.get("/{task_id}/runs", response_model=list[schemas.CrawlRunOut])
+@router.get("/{task_id}/runs", response_model=list[schemas.CrawlRunOut], dependencies=[Depends(require(Action.CRAWL_TASK_READ))])
 def list_runs(task_id: int, db: Session = Depends(get_db), limit: int = Query(20, ge=1, le=100)):
     runs = db.scalars(
         select(CrawlRun).where(CrawlRun.task_id == task_id).order_by(CrawlRun.id.desc()).limit(limit)
@@ -124,7 +124,7 @@ def list_runs(task_id: int, db: Session = Depends(get_db), limit: int = Query(20
 # （现在挪不挪都一样，注释写在这里是为了那一刻有人能看见。）
 
 
-@router.get("/search", response_model=schemas.KeywordSearchOut)
+@router.get("/search", response_model=schemas.KeywordSearchOut, dependencies=[Depends(require(Action.CRAWL_TASK_READ))])
 async def search_platform(
     platform: str = Query(..., description="bilibili / douyin / xhs / kuaishou / zhihu"),
     keyword: str = Query(..., min_length=1, max_length=256),
@@ -149,7 +149,7 @@ async def search_platform(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-@router.get("/contents", response_model=schemas.CrawledContentListOut)
+@router.get("/contents", response_model=schemas.CrawledContentListOut, dependencies=[Depends(require(Action.CRAWL_TASK_READ))])
 def list_crawled_contents(
     task_id: int | None = Query(None, description="只看某个采集任务抓到的内容"),
     platform: str | None = None,

@@ -13,15 +13,15 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core import security
 from app.core.crypto import decrypt_credential
 from app.db import get_db
 from app.models import ContentSource, CreatorProfile, PlatformAccount, StorageRoot, Subscription, SyncRun
 from app.modules import get_adapter
 from app.application.commands.sync import SyncCommandError, enqueue_sync
 from app.domain.capabilities import ALL_QUALITIES, require_quality, require_source_type
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api", tags=["subscriptions"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api", tags=["subscriptions"])
 
 
 class SubscriptionIn(BaseModel):
@@ -152,7 +152,7 @@ class SubscriptionOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-@router.get("/accounts/{account_id}/remote-sources", response_model=list[schemas.RemoteSourceOut])
+@router.get("/accounts/{account_id}/remote-sources", response_model=list[schemas.RemoteSourceOut], dependencies=[Depends(require(Action.SUBSCRIPTION_READ))])
 async def remote_sources(account_id: int, source_type: str = "favorite", db: Session = Depends(get_db)):
     """拉取账号的收藏夹/合集/关注列表（source_type: favorite/collection/creator）。需要有效凭证。"""
     account = db.get(PlatformAccount, account_id)
@@ -177,7 +177,7 @@ async def remote_sources(account_id: int, source_type: str = "favorite", db: Ses
         raise HTTPException(status_code=502, detail=f"拉取远端源失败: {exc}")
 
 
-@router.get("/subscriptions", response_model=list[SubscriptionOut])
+@router.get("/subscriptions", response_model=list[SubscriptionOut], dependencies=[Depends(require(Action.SUBSCRIPTION_READ))])
 def list_subscriptions(
     archived: bool = Query(False, description="true = 只返回已归档的订阅"),
     db: Session = Depends(get_db),
@@ -204,7 +204,7 @@ def list_subscriptions(
     return subs
 
 
-@router.post("/subscriptions", response_model=SubscriptionOut)
+@router.post("/subscriptions", response_model=SubscriptionOut, dependencies=[Depends(require(Action.SUBSCRIPTION_MANAGE))])
 def create_subscription(body: SubscriptionIn, db: Session = Depends(get_db)):
     account = db.get(PlatformAccount, body.account_id)
     if account is None:
@@ -283,7 +283,7 @@ def _apply_subscription_changes(sub: Subscription, changes: dict, db: Session) -
         set_sync_intent(sub, on=sync_intent_on(changes))
 
 
-@router.put("/subscriptions/{sub_id}", response_model=SubscriptionOut)
+@router.put("/subscriptions/{sub_id}", response_model=SubscriptionOut, dependencies=[Depends(require(Action.SUBSCRIPTION_MANAGE))])
 def update_subscription(sub_id: int, body: SubscriptionIn, db: Session = Depends(get_db)):
     sub = db.get(Subscription, sub_id)
     if sub is None or sub.deleted_at is not None:
@@ -294,7 +294,7 @@ def update_subscription(sub_id: int, body: SubscriptionIn, db: Session = Depends
     return sub
 
 
-@router.patch("/subscriptions/{sub_id}", response_model=SubscriptionOut)
+@router.patch("/subscriptions/{sub_id}", response_model=SubscriptionOut, dependencies=[Depends(require(Action.SUBSCRIPTION_MANAGE))])
 def patch_subscription(sub_id: int, body: SubscriptionPatch, db: Session = Depends(get_db)):
     """Update only the named fields.
 
@@ -314,7 +314,7 @@ def patch_subscription(sub_id: int, body: SubscriptionPatch, db: Session = Depen
     return sub
 
 
-@router.delete("/subscriptions/{sub_id}", response_model=schemas.SubscriptionDeletedOut)
+@router.delete("/subscriptions/{sub_id}", response_model=schemas.SubscriptionDeletedOut, dependencies=[Depends(require(Action.SUBSCRIPTION_MANAGE))])
 def delete_subscription(sub_id: int, db: Session = Depends(get_db)):
     sub = db.get(Subscription, sub_id)
     if sub is None or sub.deleted_at is not None:
@@ -329,7 +329,7 @@ def delete_subscription(sub_id: int, db: Session = Depends(get_db)):
     return {"ok": True, "deactivated_sources": len(sources), "kept_contents": len(sources)}
 
 
-@router.post("/subscriptions/{sub_id}/restore", response_model=SubscriptionOut)
+@router.post("/subscriptions/{sub_id}/restore", response_model=SubscriptionOut, dependencies=[Depends(require(Action.SUBSCRIPTION_MANAGE))])
 def restore_subscription(sub_id: int, db: Session = Depends(get_db)):
     """从归档复原一条订阅（收藏夹/合集等）。
 
@@ -352,7 +352,7 @@ def restore_subscription(sub_id: int, db: Session = Depends(get_db)):
     return sub
 
 
-@router.post("/subscriptions/{sub_id}/sync", status_code=202, response_model=schemas.JobRefOut)
+@router.post("/subscriptions/{sub_id}/sync", status_code=202, response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.SUBSCRIPTION_MANAGE))])
 async def trigger_sync(sub_id: int, db: Session = Depends(get_db)):
     try:
         job = enqueue_sync(db, sub_id, force=True)
@@ -361,7 +361,7 @@ async def trigger_sync(sub_id: int, db: Session = Depends(get_db)):
     return {"job_id": job.id, "status": "queued"}
 
 
-@router.get("/subscriptions/{sub_id}/runs", response_model=list[schemas.SyncRunOut])
+@router.get("/subscriptions/{sub_id}/runs", response_model=list[schemas.SyncRunOut], dependencies=[Depends(require(Action.SUBSCRIPTION_READ))])
 def sync_runs(sub_id: int, db: Session = Depends(get_db)):
     rows = db.scalars(
         select(SyncRun).where(SyncRun.subscription_id == sub_id).order_by(SyncRun.id.desc()).limit(50)
@@ -384,7 +384,7 @@ def sync_runs(sub_id: int, db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/subscriptions/{sub_id}/runs/{run_id}", response_model=schemas.SyncRunOut)
+@router.get("/subscriptions/{sub_id}/runs/{run_id}", response_model=schemas.SyncRunOut, dependencies=[Depends(require(Action.SUBSCRIPTION_READ))])
 def sync_run_detail(sub_id: int, run_id: int, db: Session = Depends(get_db)):
     run = db.scalar(
         select(SyncRun).where(SyncRun.id == run_id, SyncRun.subscription_id == sub_id)

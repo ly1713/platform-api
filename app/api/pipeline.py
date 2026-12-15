@@ -13,11 +13,12 @@ from app import schemas
 from app.core import queue, security
 from app.db import get_db
 from app.models import ContentItem, JobQueue, MediaAsset, TaskLog
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api/pipeline", tags=["pipeline"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api/pipeline", tags=["pipeline"])
 
 
-@router.get("/jobs", response_model=list[schemas.QueueJob])
+@router.get("/jobs", response_model=list[schemas.QueueJob], dependencies=[Depends(require(Action.PIPELINE_READ))])
 def list_jobs(
     db: Session = Depends(get_db),
     status: str | None = None,
@@ -95,7 +96,7 @@ def list_jobs(
     return out
 
 
-@router.get("/jobs/{job_id}", response_model=schemas.JobStatusOut)
+@router.get("/jobs/{job_id}", response_model=schemas.JobStatusOut, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def get_job(job_id: int, db: Session = Depends(get_db)):
     """轻量任务状态端点：手动操作提交后，前端只轮询这一条任务。"""
     job = db.get(JobQueue, job_id)
@@ -134,7 +135,7 @@ def get_job(job_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/jobs/{job_id}/logs", response_model=schemas.JobLogsOut)
+@router.get("/jobs/{job_id}/logs", response_model=schemas.JobLogsOut, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def get_job_logs(
     job_id: int,
     db: Session = Depends(get_db),
@@ -170,7 +171,7 @@ def get_job_logs(
     }
 
 
-@router.get("/assets/{asset_id}", response_model=schemas.AssetWorkflow)
+@router.get("/assets/{asset_id}", response_model=schemas.AssetWorkflow, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def get_asset_workflow(asset_id: int, db: Session = Depends(get_db)):
     """Expose the durable processing DAG for one asset.
 
@@ -197,7 +198,7 @@ def get_asset_workflow(asset_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/summary", response_model=schemas.PipelineSummaryOut)
+@router.get("/summary", response_model=schemas.PipelineSummaryOut, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def queue_summary(db: Session = Depends(get_db)):
     """各 job_type x status 的计数，前端流水线视图用。"""
     rows = db.execute(
@@ -209,7 +210,7 @@ def queue_summary(db: Session = Depends(get_db)):
     return summary
 
 
-@router.get("/alerts", response_model=schemas.QueueAlertList)
+@router.get("/alerts", response_model=schemas.QueueAlertList, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def list_alerts(
     db: Session = Depends(get_db),
     status: str | None = None,
@@ -239,7 +240,7 @@ def list_alerts(
     }
 
 
-@router.post("/alerts/{alert_id}/acknowledge", response_model=schemas.AlertActionOut)
+@router.post("/alerts/{alert_id}/acknowledge", response_model=schemas.AlertActionOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def acknowledge_alert(alert_id: int, db: Session = Depends(get_db)):
     from app.services import alerts
 
@@ -249,7 +250,7 @@ def acknowledge_alert(alert_id: int, db: Session = Depends(get_db)):
     return {"id": row.id, "status": row.status}
 
 
-@router.post("/alerts/{alert_id}/resolve", response_model=schemas.AlertActionOut)
+@router.post("/alerts/{alert_id}/resolve", response_model=schemas.AlertActionOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
     from app.services import alerts
 
@@ -259,7 +260,7 @@ def resolve_alert(alert_id: int, db: Session = Depends(get_db)):
     return {"id": row.id, "status": row.status}
 
 
-@router.post("/alerts/acknowledge-group", response_model=schemas.AlertBulkOut)
+@router.post("/alerts/acknowledge-group", response_model=schemas.AlertBulkOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def acknowledge_alert_group(
     db: Session = Depends(get_db),
     kind: str | None = None,
@@ -275,7 +276,7 @@ def acknowledge_alert_group(
     return {"changed": alerts.acknowledge_many(db, kind=kind, job_type=job_type)}
 
 
-@router.post("/alerts/resolve-group", response_model=schemas.AlertBulkOut)
+@router.post("/alerts/resolve-group", response_model=schemas.AlertBulkOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def resolve_alert_group(
     db: Session = Depends(get_db),
     kind: str | None = None,
@@ -291,7 +292,7 @@ def resolve_alert_group(
     return {"changed": alerts.resolve_many(db, kind=kind, job_type=job_type)}
 
 
-@router.get("/ai-schedule", response_model=schemas.AiScheduleOut)
+@router.get("/ai-schedule", response_model=schemas.AiScheduleOut, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def pipeline_ai_schedule(db: Session = Depends(get_db)):
     """队列页展示的 AI 时段状态（与系统设置读写同一份配置）。"""
     from app.core.ai_schedule import ai_schedule_status, get_ai_schedule
@@ -299,7 +300,7 @@ def pipeline_ai_schedule(db: Session = Depends(get_db)):
     return ai_schedule_status(get_ai_schedule(db))
 
 
-@router.post("/jobs/{job_id}/retry", response_model=schemas.AlertActionOut)
+@router.post("/jobs/{job_id}/retry", response_model=schemas.AlertActionOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def retry_job(job_id: int, db: Session = Depends(get_db)):
     job = queue.retry(db, job_id)
     if job is None:
@@ -311,7 +312,7 @@ def retry_job(job_id: int, db: Session = Depends(get_db)):
     return {"id": job.id, "status": job.status}
 
 
-@router.get("/jobs/failed/preview", response_model=schemas.QueueCleanupPreviewOut)
+@router.get("/jobs/failed/preview", response_model=schemas.QueueCleanupPreviewOut, dependencies=[Depends(require(Action.PIPELINE_READ))])
 def preview_failed_cleanup(db: Session = Depends(get_db)):
     """清除前的预览：一共多少条、分别是什么类型。
 
@@ -323,7 +324,7 @@ def preview_failed_cleanup(db: Session = Depends(get_db)):
     return {"total": sum(by_type.values()), "by_type": by_type}
 
 
-@router.post("/jobs/failed/cleanup", response_model=schemas.QueueCleanupOut)
+@router.post("/jobs/failed/cleanup", response_model=schemas.QueueCleanupOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def cleanup_failed_jobs(db: Session = Depends(get_db), job_type: str | None = None):
     """一键清除失败任务：标成 ``dismissed``，并连带收尾它们驱动着的业务状态。
 
@@ -341,7 +342,7 @@ def cleanup_failed_jobs(db: Session = Depends(get_db), job_type: str | None = No
     }
 
 
-@router.post("/jobs/retry-failed", response_model=schemas.RetryAllOut)
+@router.post("/jobs/retry-failed", response_model=schemas.RetryAllOut, dependencies=[Depends(require(Action.PIPELINE_MANAGE))])
 def retry_all_failed(db: Session = Depends(get_db), job_type: str | None = None):
     """批量重试所有失败任务。"""
     ids = queue.retry_failed(db, job_type=job_type)

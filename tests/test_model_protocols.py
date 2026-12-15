@@ -8,6 +8,22 @@ from app.models import AiProvider
 from app.modules import model_protocols
 
 
+def _patch_egress_transport(monkeypatch, handler):
+    """把 egress 的 DNS 解析与 httpx transport 换成桩，避免真实联网。"""
+    from app.core import egress
+
+    real_client = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(egress.httpx, "AsyncClient", factory)
+    monkeypatch.setattr(
+        egress, "_resolve_public", lambda url: (egress.urlsplit(url).hostname, "93.184.216.34")
+    )
+
+
 def _provider(**kw) -> AiProvider:
     values = {
         "name": "p",
@@ -164,13 +180,7 @@ def test_send_request_uses_get_for_model_listing_and_post_for_chat(monkeypatch):
             return httpx.Response(200, json={"data": [{"id": "a"}]})
         return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
 
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(handler)
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr(model_protocols.httpx, "AsyncClient", client_factory)
+    _patch_egress_transport(monkeypatch, handler)
 
     listing = model_protocols.list_models_request(_provider(), api_key="k")
     listed = asyncio.run(model_protocols.send_request(listing, timeout=5))
@@ -255,13 +265,7 @@ def test_upstream_error_message_keeps_what_the_server_actually_said(monkeypatch)
         status, payload = bodies[request.url.path]
         return httpx.Response(status, json=payload)
 
-    real_client = httpx.AsyncClient
-
-    def factory(*args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(handler)
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr(model_protocols.httpx, "AsyncClient", factory)
+    _patch_egress_transport(monkeypatch, handler)
     req = model_protocols.chat_request(
         _provider(), "claude-sonnet-5", {"messages": [{"role": "user", "content": "hi"}]}, api_key="k"
     )
@@ -279,26 +283,22 @@ def test_upstream_error_message_keeps_what_the_server_actually_said(monkeypatch)
     assert model_protocols.http_status_of(caught.value) == 400
 
 
-def test_upstream_error_message_falls_back_to_plain_text_body(monkeypatch):
-    """网关直接回纯文本时也要留住内容，不能只剩状态码。"""
+def test_upstream_error_message_does_not_echo_plain_text_body(monkeypatch):
+    """纯文本/HTML 正文不回显，只保留状态码，避免把网关内部细节带进审计与界面。"""
     import asyncio
 
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(502, text="upstream gateway exploded")
+        return httpx.Response(502, text="upstream gateway exploded <html>secret</html>")
 
-    real_client = httpx.AsyncClient
-
-    def factory(*args, **kwargs):
-        kwargs["transport"] = httpx.MockTransport(handler)
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr(model_protocols.httpx, "AsyncClient", factory)
+    _patch_egress_transport(monkeypatch, handler)
     req = model_protocols.chat_request(
         _provider(), "m", {"messages": [{"role": "user", "content": "hi"}]}, api_key="k"
     )
     with pytest.raises(model_protocols.ModelProtocolError) as caught:
         asyncio.run(model_protocols.send_request(req, timeout=5))
-    assert "upstream gateway exploded" in str(caught.value)
+    assert "上游 HTTP 502" in str(caught.value)
+    assert "upstream gateway exploded" not in str(caught.value)
+    assert "secret" not in str(caught.value)
 
 
 def test_chat_request_drops_temperature_when_model_rejects_it():

@@ -25,7 +25,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import agent_manifest as catalog
-from app.core import api_auth, storage
+from app.core import storage
+from app.core.authz import Action, require
 from app.core import understand_contract as contract
 from app.core.media_signature import sign_media_url, verify_media_signature
 from app.core.process_settings import get_taxonomy
@@ -40,13 +41,9 @@ from app.services.storage_lifecycle import get_live_asset
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
-# 取料只需 read（先看再决定接不接）；认领/回传/放弃要 understand。
-UNDERSTAND_SCOPE = catalog.UNDERSTAND_SCOPE
-READ_SCOPES = ("read", "operate", "admin")
-WRITE_SCOPES = (UNDERSTAND_SCOPE, "operate", "admin")
-
-ReadDep = api_auth.require_admin_or_scope(*READ_SCOPES)
-WriteDep = api_auth.require_admin_or_scope(*WRITE_SCOPES)
+# 取料只需 read（先看再决定接不接）；认领/回传/放弃要 understand（见 app.core.authz）。
+ReadDep = require(Action.AGENT_READ)
+WriteDep = require(Action.AGENT_UNDERSTAND)
 
 
 def _log(db: Session, key_id: int | None, tool: str, params: str, status: str, t0: float) -> None:
@@ -63,7 +60,7 @@ def _log(db: Session, key_id: int | None, tool: str, params: str, status: str, t
 
 
 def _key_id(key) -> int | None:
-    """管理员通道没有 ApiKey 行（``require_admin_or_scope`` 返回 ``"admin"``）。"""
+    """管理员通道没有 ApiKey 行（``require`` 返回 ``"admin"``）。"""
     return key.id if isinstance(key, ApiKey) else None
 
 

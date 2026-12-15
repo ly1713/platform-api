@@ -8,7 +8,7 @@
 """
 
 import hashlib
-import hmac
+import ipaddress
 import secrets
 import threading
 from datetime import datetime, timedelta
@@ -29,23 +29,7 @@ ADMIN_PASSWORD_KEY = "admin_password_hash"
 SESSION_EPOCH_KEY = "session_epoch"
 # 会话 Cookie 名；视频等标签无法带 Authorization 头，靠它鉴权。
 SESSION_COOKIE = "xsai_session"
-_ARTICLE_IMAGE_KEY = "article-image-proxy-v1"
 _SQLITE_LOGIN_LOCK = threading.Lock()
-
-
-def sign_article_image(asset_id: int, index: int) -> str:
-    """Short-lived-enough capability for one rendered article image.
-
-    The signature binds the asset and source index, so the proxy cannot be used
-    as an arbitrary URL fetcher even by a logged-in browser.
-    """
-    payload = f"{int(asset_id)}:{int(index)}".encode()
-    digest = hmac.new(_ARTICLE_IMAGE_KEY.encode(), payload, hashlib.sha256).hexdigest()
-    return digest[:32]
-
-
-def valid_article_image_signature(asset_id: int, index: int, value: str) -> bool:
-    return hmac.compare_digest(sign_article_image(asset_id, index), value or "")
 
 
 def hash_password(password: str) -> str:
@@ -239,13 +223,135 @@ def login_allowed(db: Session, client_ip: str, *, now: datetime | None = None) -
     return False, retry
 
 
-def clear_login_budget(db: Session, client_ip: str, *, now: datetime | None = None) -> None:
-    """Clear the per-IP bucket after a successful login."""
+def _bucket_allowed(
+    db: Session, key: str, limit: int, current: datetime
+) -> tuple[bool, int]:
+    cutoff = _login_cutoff(current)
+    if _count_events(db, key, cutoff) < limit:
+        return True, 0
+    oldest = _oldest_event_at(db, key, cutoff)
+    retry = 1
+    if oldest is not None:
+        retry = max(1, int((oldest + timedelta(seconds=_LOGIN_WINDOW_SECONDS) - current).total_seconds()))
+    return False, retry
+
+
+def login_ip_allowed(
+    db: Session, client_ip: str, *, now: datetime | None = None
+) -> tuple[bool, int]:
+    """IP 桶只读预检：该 IP 是否还有登录机会（不计入预算）。"""
+    current = now or utcnow()
+    ip_key, _global_key = _login_keys(client_ip)
+    return _bucket_allowed(db, ip_key, _LOGIN_PER_IP_LIMIT, current)
+
+
+def login_global_allowed(
+    db: Session, *, now: datetime | None = None
+) -> tuple[bool, int]:
+    """全局（管理员身份）失败预算只读预检。"""
+    current = now or utcnow()
+    _ip_key, global_key = _login_keys("")
+    return _bucket_allowed(db, global_key, _LOGIN_GLOBAL_LIMIT, current)
+
+
+def _record_sliding_failures(db: Session, keys: list[str], *, now: datetime) -> None:
     from sqlalchemy import delete
 
-    ip_key, _global_key = _login_keys(client_ip)
-    db.execute(delete(AuthRateEvent).where(AuthRateEvent.key == ip_key))
+    cutoff = _login_cutoff(now)
+    _lock_login_keys(db, keys)
+    db.execute(
+        delete(AuthRateEvent).where(
+            AuthRateEvent.key.in_(keys),
+            AuthRateEvent.created_at <= cutoff,
+        )
+    )
+    db.add_all([AuthRateEvent(key=key, created_at=now) for key in keys])
     db.commit()
+
+
+def record_login_failure(db: Session, client_ip: str, *, now: datetime | None = None) -> None:
+    """一次**失败**登录同时计入 IP 桶与全局桶。
+
+    成功登录从不预扣预算，只由本函数在密码错误时计数；因此正常的重试不会被
+    自己的失败拖累，攻击者的失败才消耗额度。
+    """
+    current = now or utcnow()
+    ip_key, global_key = _login_keys(client_ip)
+    keys = [ip_key, global_key]
+    if db.get_bind().dialect.name != "postgresql":
+        with _SQLITE_LOGIN_LOCK:
+            _record_sliding_failures(db, keys, now=current)
+        return
+    _record_sliding_failures(db, keys, now=current)
+
+
+def clear_login_budget(db: Session, client_ip: str, *, now: datetime | None = None) -> None:
+    """成功登录后清空 IP 桶与全局桶。
+
+    清全局桶是必要的：否则攻击者用 25 次失败（可轮换 IP）就能把管理员锁在门外
+    直到窗口过期——真正的管理员用正确密码登录必须能立即恢复并清零失败记录。
+    """
+    from sqlalchemy import delete
+
+    ip_key, global_key = _login_keys(client_ip)
+    db.execute(delete(AuthRateEvent).where(AuthRateEvent.key.in_((ip_key, global_key))))
+    db.commit()
+
+
+def _trusted_proxy_networks() -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+    from app.config import settings
+
+    networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+    for part in (settings.trusted_proxies or "").replace(";", ",").split(","):
+        item = part.strip()
+        if not item:
+            continue
+        try:
+            networks.append(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            continue
+    return networks
+
+
+def _ip_in_networks(address: str, networks: list) -> bool:
+    try:
+        ip = ipaddress.ip_address(address.strip())
+    except ValueError:
+        return False
+    return any(ip in network for network in networks)
+
+
+def client_ip_from_request(request) -> str:
+    """取客户端 IP；只有来自受信反向代理的请求才采信转发头。
+
+    默认（``trusted_proxies`` 为空）直接用 TCP 对端地址，客户端伪造
+    ``X-Forwarded-For`` / ``X-Real-IP`` 不影响登录限流桶。配置了受信代理后，
+    从 XFF 右侧往左跳过受信代理，取第一个不受信的地址（真实客户端）。
+    """
+    peer = request.client.host if request.client else "unknown"
+    networks = _trusted_proxy_networks()
+    if not networks or not _ip_in_networks(peer, networks):
+        return peer
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        candidates = [part.strip() for part in forwarded.split(",") if part.strip()]
+        for candidate in reversed(candidates):
+            try:
+                ipaddress.ip_address(candidate)
+            except ValueError:
+                continue
+            if not _ip_in_networks(candidate, networks):
+                return candidate
+        if candidates:
+            return candidates[0]
+    real_ip = request.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        try:
+            ipaddress.ip_address(real_ip)
+            return real_ip
+        except ValueError:
+            pass
+    return peer
 
 
 def issue_token(db: Session | None = None) -> str:

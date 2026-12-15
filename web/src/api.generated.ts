@@ -3366,6 +3366,7 @@ export interface ApiQueryParams {
 }
   "get_article_image_api_articles__asset_id__images__index__get": {
   "sig"?: string
+  "exp"?: number
 }
   "list_assets_api_assets_get": {
   "platform"?: string | null

@@ -380,3 +380,65 @@ def test_article_proxy_rejects_cached_html_even_with_png_metadata(client, sessio
     assert response.status_code == 422
     assert response.headers["content-type"].startswith("application/json")
     assert b"<script>" not in response.content
+
+
+def test_article_image_url_expired_or_tampered_signature_is_404(
+    client, session, tmp_path, monkeypatch
+):
+    from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+
+    from bs4 import BeautifulSoup
+
+    import app.core.egress as egress_mod
+    import app.core.media_cache as media_cache_mod
+    from app.models import ContentItem, MediaAsset, PlatformAccount
+
+    monkeypatch.setattr(media_cache_mod.settings, "data_dir", tmp_path)
+    from pathlib import Path
+
+    png = Path(__file__).resolve().parent.parent.joinpath("web/public/favicon-32.png").read_bytes()
+
+    async def fake_fetch(url, **_kwargs):
+        return egress_mod.ImageResponse(
+            url=url, status_code=200, content_type="image/png", content=png
+        )
+
+    monkeypatch.setattr(egress_mod, "fetch_image", fake_fetch)
+    account = PlatformAccount(platform="wechat_mp", display_name="test")
+    session.add(account)
+    session.flush()
+    content = ContentItem(
+        account_id=account.id,
+        platform="wechat_mp",
+        external_id="article-image-signature",
+        content_type="article",
+        extra={"html": '<img src="https://mmbiz.qpic.cn/signed.jpg">'},
+    )
+    session.add(content)
+    session.flush()
+    asset = MediaAsset(content_id=content.id)
+    session.add(asset)
+    session.commit()
+
+    html = client.get(f"/api/assets/{asset.id}/article").json()["html"]
+    src = BeautifulSoup(html, "html.parser").find("img")["src"]
+    parts = urlsplit(src)
+    query = parse_qs(parts.query)
+    assert "exp" in query
+
+    assert client.get(src).status_code == 200
+
+    # 过期：把 exp 改成过去的时间（签名没变）→ 404
+    expired_query = {"sig": query["sig"][0], "exp": "1"}
+    expired = urlunsplit(parts._replace(query=urlencode(expired_query)))
+    assert client.get(expired).status_code == 404
+
+    # 篡改签名 → 404
+    bad_sig = urlunsplit(
+        parts._replace(query=urlencode({"sig": query["sig"][0][:-1] + "0", "exp": query["exp"][0]}))
+    )
+    assert client.get(bad_sig).status_code == 404
+
+    # 去掉签名 → 404
+    unsigned = urlunsplit(parts._replace(query=""))
+    assert client.get(unsigned).status_code == 404

@@ -151,3 +151,73 @@ def test_sliding_window_allows_only_five_concurrent_attempts(session):
         accepted += int(allowed)
     assert accepted == 5
     assert session.query(AuthRateEvent).filter(AuthRateEvent.key != "global").count() == 5
+
+
+def test_successful_login_clears_ip_and_global_failure_buckets(anon_client, session):
+    from app.models import AuthRateEvent
+
+    _setup(anon_client)
+    now = security.utcnow()
+    for _ in range(4):
+        security.record_login_failure(session, "testclient", now=now)
+    assert session.query(AuthRateEvent).count() == 8  # IP 桶 4 + 全局桶 4
+
+    # 成功登录不消耗预算，反而把 IP 桶和全局桶一起清空
+    resp = anon_client.post("/api/auth/login", json={"password": "test1234"})
+    assert resp.status_code == 200, resp.text
+    assert session.query(AuthRateEvent).count() == 0
+    assert security.login_ip_allowed(session, "testclient", now=now)[0]
+
+
+def test_global_failure_saturation_does_not_lock_out_correct_password(anon_client, session):
+    now = security.utcnow()
+    _setup(anon_client)
+    for index in range(30):
+        security.record_login_failure(session, f"198.51.100.{index}", now=now)
+    assert not security.login_global_allowed(session, now=now)[0]
+
+    # 全局预算打满后，错误密码被限速（分布式猜测到此为止）
+    wrong = anon_client.post("/api/auth/login", json={"password": "wrong-pass"})
+    assert wrong.status_code == 429
+    # 但正确密码仍能登录，并清空全局桶——攻击者无法把管理员锁在门外
+    good = anon_client.post("/api/auth/login", json={"password": "test1234"})
+    assert good.status_code == 200, good.text
+    assert security.login_global_allowed(session, now=now)[0]
+
+
+def test_client_ip_honors_forwarded_headers_only_from_trusted_proxy(monkeypatch):
+    from starlette.requests import Request
+
+    def make_request(peer: str, headers: list[tuple[bytes, bytes]]) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "client": (peer, 12345),
+                "server": ("testserver", 80),
+                "scheme": "http",
+                "method": "POST",
+                "path": "/api/auth/login",
+                "query_string": b"",
+                "headers": headers,
+            }
+        )
+
+    headers = [
+        (b"x-forwarded-for", b"203.0.113.5, 10.0.0.7"),
+        (b"x-real-ip", b"203.0.113.9"),
+    ]
+
+    # 默认不信任任何代理：伪造请求头无效
+    monkeypatch.setattr("app.config.settings.trusted_proxies", "")
+    assert security.client_ip_from_request(make_request("10.0.0.2", headers)) == "10.0.0.2"
+
+    # 配置受信代理后：右侧跳过受信代理，取真实客户端
+    monkeypatch.setattr("app.config.settings.trusted_proxies", "10.0.0.0/8")
+    assert security.client_ip_from_request(make_request("10.0.0.2", headers)) == "203.0.113.5"
+
+    # 对端不在受信网段：仍然用对端地址
+    assert security.client_ip_from_request(make_request("192.168.1.9", headers)) == "192.168.1.9"
+
+    # 没有 XFF 时回落到 X-Real-IP
+    only_real_ip = [(b"x-real-ip", b"203.0.113.9")]
+    assert security.client_ip_from_request(make_request("10.0.0.2", only_real_ip)) == "203.0.113.9"

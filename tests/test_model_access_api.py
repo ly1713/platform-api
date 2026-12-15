@@ -416,7 +416,7 @@ def test_provider_test_and_discovery_handle_undecryptable_key(client, session):
 def test_provider_connection_change_keeps_capabilities_visible_as_stale(client, session):
     provider = AiProvider(
         name="p", preset_key="custom", protocol="openai", base_url="https://old.example.com/v1",
-        api_key_encrypted="cipher", enabled=True, config_revision=1,
+        api_key_encrypted=encrypt_credential({"api_key": "old-key"}), enabled=True, config_revision=1,
     )
     session.add(provider)
     session.flush()
@@ -435,7 +435,7 @@ def test_provider_connection_change_keeps_capabilities_visible_as_stale(client, 
 
     resp = client.patch(
         f"/api/model-access/providers/{provider.id}",
-        json={"base_url": "https://new.example.com/v1"},
+        json={"base_url": "https://new.example.com/v1", "api_key": "new-key"},
     )
     assert resp.status_code == 200, resp.text
 
@@ -477,7 +477,8 @@ def test_api_key_change_marks_capabilities_stale(client, session):
 def test_provider_connection_change_only_clears_its_own_pending_flag(client, session):
     changed = AiProvider(
         name="changed", preset_key="custom", protocol="openai",
-        base_url="https://changed.example/v1", api_key_encrypted="cipher", config_revision=1,
+        base_url="https://changed.example/v1",
+        api_key_encrypted=encrypt_credential({"api_key": "old-key"}), config_revision=1,
     )
     other = AiProvider(
         name="other", preset_key="custom", protocol="openai",
@@ -495,7 +496,10 @@ def test_provider_connection_change_only_clears_its_own_pending_flag(client, ses
     ])
     session.commit()
 
-    response = client.patch(f"/api/model-access/providers/{changed.id}", json={"base_url": "https://changed2.example/v1"})
+    response = client.patch(
+        f"/api/model-access/providers/{changed.id}",
+        json={"base_url": "https://changed2.example/v1", "api_key": "new-key"},
+    )
     assert response.status_code == 200, response.text
     session.expire_all()
     changed_flag = session.scalar(select(ModelAssignment).where(ModelAssignment.work_type == "text_analysis"))
@@ -884,3 +888,130 @@ def test_assigning_a_model_clears_the_left_empty_choice(client, session):
     )
     assert row.primary_model_id == model.id
     assert row.left_empty is False
+
+
+def test_patch_provider_address_change_requires_a_new_key(client, session):
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai", base_url="https://old.example.com/v1",
+        api_key_encrypted=encrypt_credential({"api_key": "old-key"}), enabled=True, config_revision=1,
+    )
+    session.add(provider)
+    session.commit()
+
+    # 只换地址不带新密钥：拒绝（否则旧密钥会被发往新地址）。
+    resp = client.patch(
+        f"/api/model-access/providers/{provider.id}",
+        json={"base_url": "https://new.example.com/v1"},
+    )
+    assert resp.status_code == 422
+    session.refresh(provider)
+    assert provider.base_url == "https://old.example.com/v1"
+
+    # 换地址但复用旧密钥：拒绝。
+    resp = client.patch(
+        f"/api/model-access/providers/{provider.id}",
+        json={"base_url": "https://new.example.com/v1", "api_key": "old-key"},
+    )
+    assert resp.status_code == 422
+
+    # 换地址 + 新密钥：允许并落库。
+    resp = client.patch(
+        f"/api/model-access/providers/{provider.id}",
+        json={"base_url": "https://new.example.com/v1", "api_key": "new-key"},
+    )
+    assert resp.status_code == 200, resp.text
+    session.refresh(provider)
+    assert provider.base_url == "https://new.example.com/v1"
+    assert crypto_decrypt(provider.api_key_encrypted)["api_key"] == "new-key"
+
+
+def crypto_decrypt(value):
+    from app.core.crypto import decrypt_credential
+
+    return decrypt_credential(value)
+
+
+def test_preview_models_stored_key_cannot_be_sent_to_another_base_url(client, session, monkeypatch):
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai", base_url="https://old.example.com/v1",
+        api_key_encrypted=encrypt_credential({"api_key": "stored-key"}), enabled=True, config_revision=1,
+    )
+    session.add(provider)
+    session.commit()
+
+    called = {}
+
+    async def fake_fetch(row, api_key, **kwargs):
+        called["base_url"] = row.base_url
+        called["api_key"] = api_key
+        return ["m1"]
+
+    monkeypatch.setattr("app.api.model_access._fetch_model_names", fake_fetch)
+
+    resp = client.post(
+        "/api/model-access/providers/preview-models",
+        json={"protocol": "openai", "base_url": "https://attacker.example/v1", "provider_id": provider.id},
+    )
+    assert resp.status_code == 422
+    assert "base_url" not in called
+
+    resp = client.post(
+        "/api/model-access/providers/preview-models",
+        json={"protocol": "openai", "base_url": "https://old.example.com/v1", "provider_id": provider.id},
+    )
+    assert resp.status_code == 200, resp.text
+    assert called == {"base_url": "https://old.example.com/v1", "api_key": "stored-key"}
+
+
+def test_provider_import_address_change_needs_new_key_and_verification(client, session, monkeypatch):
+    provider = AiProvider(
+        name="p", preset_key="custom", protocol="openai", base_url="https://old.example.com/v1",
+        api_key_encrypted=encrypt_credential({"api_key": "old-key"}), enabled=True, config_revision=1,
+    )
+    session.add(provider)
+    session.commit()
+
+    base_body = {
+        "provider_id": provider.id,
+        "protocol": "openai",
+        "base_url": "https://new.example.com/v1",
+        "models": [{"model_key": "m1"}],
+        "probe": {"text": False, "image": False, "video": False},
+    }
+
+    resp = client.post("/api/model-access/providers/import-models", json=base_body)
+    assert resp.status_code == 422
+
+    resp = client.post(
+        "/api/model-access/providers/import-models", json={**base_body, "api_key": "old-key"}
+    )
+    assert resp.status_code == 422
+
+    calls = {"n": 0}
+
+    async def failing_fetch(row, api_key, **kwargs):
+        calls["n"] += 1
+        raise RuntimeError("上游 401")
+
+    monkeypatch.setattr("app.api.model_access._fetch_model_names", failing_fetch)
+    resp = client.post(
+        "/api/model-access/providers/import-models", json={**base_body, "api_key": "new-key"}
+    )
+    assert resp.status_code == 502
+    assert "new-key" not in resp.text
+    session.expire_all()
+    row = session.get(AiProvider, provider.id)
+    assert row.base_url == "https://old.example.com/v1"
+
+    async def good_fetch(row, api_key, **kwargs):
+        calls["n"] += 1
+        return ["m1"]
+
+    monkeypatch.setattr("app.api.model_access._fetch_model_names", good_fetch)
+    resp = client.post(
+        "/api/model-access/providers/import-models", json={**base_body, "api_key": "new-key"}
+    )
+    assert resp.status_code == 200, resp.text
+    session.expire_all()
+    row = session.get(AiProvider, provider.id)
+    assert row.base_url == "https://new.example.com/v1"

@@ -13,6 +13,8 @@ from typing import Any
 
 import httpx
 
+from app.core.egress import build_url
+
 _V1_SUFFIX_RE = re.compile(r"/v1/?$")
 _DATA_URI_RE = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<data>.*)$", re.DOTALL)
 
@@ -117,15 +119,15 @@ def _v1_root(base_url: str) -> str:
 
 
 def _openai_url(base_url: str, path: str) -> str:
-    return f"{_root(base_url)}{path}"
+    return build_url(_root(base_url), path)
 
 
 def _anthropic_url(base_url: str, path: str) -> str:
-    return f"{_v1_root(base_url)}{path}"
+    return build_url(_v1_root(base_url), path)
 
 
 def _gemini_url(base_url: str, path: str) -> str:
-    return f"{_v1_root(base_url)}{path}"
+    return build_url(_v1_root(base_url), path)
 
 
 def _merge_system(messages: list[dict]) -> tuple[str, list[dict]]:
@@ -521,11 +523,26 @@ def balance_requests(provider, *, api_key: str) -> list[tuple[str, ProtocolReque
     """
     if _protocol(provider) != "openai":
         return []
-    base = _root(provider.base_url)
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     return [
-        ("subscription", ProtocolRequest(f"{base}/dashboard/billing/subscription", dict(headers), {}, method="GET")),
-        ("usage", ProtocolRequest(f"{base}/dashboard/billing/usage", dict(headers), {}, method="GET")),
+        (
+            "subscription",
+            ProtocolRequest(
+                build_url(_root(provider.base_url), "/dashboard/billing/subscription"),
+                dict(headers),
+                {},
+                method="GET",
+            ),
+        ),
+        (
+            "usage",
+            ProtocolRequest(
+                build_url(_root(provider.base_url), "/dashboard/billing/usage"),
+                dict(headers),
+                {},
+                method="GET",
+            ),
+        ),
     ]
 
 
@@ -644,12 +661,16 @@ def classify_error(exc: BaseException) -> str:
     declared = getattr(exc, "error_class", "")
     if isinstance(declared, str) and declared:
         return declared
+    from app.core.egress import EgressBlocked
+
     if isinstance(exc, httpx.TimeoutException):
         return "timeout"
     if isinstance(exc, httpx.HTTPStatusError):
         return classify_http_status(exc.response.status_code)
     if isinstance(exc, httpx.TransportError):
         return "network"
+    if isinstance(exc, EgressBlocked):
+        return "blocked"
     if isinstance(exc, json.JSONDecodeError):
         return "invalid_json"
     return "unknown"
@@ -669,13 +690,16 @@ def http_status_of(exc: BaseException) -> int | None:
     return None
 
 
-def _upstream_error_message(response: httpx.Response) -> str:
-    """从非 2xx 响应里取出上游真正说了什么。
+def _upstream_error_message(response: Any) -> str:
+    """从非 2xx 响应里取出上游真正说了什么（只认结构化错误字段）。
 
     之前直接 ``raise_for_status()``，得到的只有「Client error '400 Bad Request'
     for url ...」——上游明明回了 ``claude_passthrough_only``、
     ``model_endpoint_mismatch``、``does not support non-default temperature``
     这类可执行的理由，全被丢掉了，于是页面上只能看到状态码，排障全靠猜。
+
+    纯文本/HTML 正文不再回显：上游可能把网关内部信息甚至请求上下文写进
+    正文，整段透传会把内部细节带进调用审计和界面，只保留状态码。
     """
     status = response.status_code
     detail = ""
@@ -699,10 +723,7 @@ def _upstream_error_message(response: httpx.Response) -> str:
             detail = error.strip()
         if not detail:
             detail = str(payload.get("message") or payload.get("detail") or "").strip()
-    if not detail:
-        # 有些网关直接回纯文本 HTML/字符串。
-        text = (response.text or "").strip()
-        detail = text[:300]
+    detail = detail[:300]
     base = f"上游 HTTP {status}"
     return f"{base}：{detail}" if detail else base
 
@@ -711,25 +732,40 @@ async def send_request(request: ProtocolRequest, *, timeout: float) -> dict:
     """发送一次请求并返回响应 JSON；非 2xx 抛带**上游原话**的 ``ModelProtocolError``。
 
     GET（模型清单）不带请求体；POST（对话/视频）发送 JSON body。
+    出站统一走 ``app.core.egress.request``（SSRF 校验、固定 IP、重定向上限）。
     """
-    method = (request.method or "POST").upper()
-    from app.core.egress import client_kwargs
+    from app.core.egress import request as egress_request
 
-    async with httpx.AsyncClient(timeout=timeout, **client_kwargs("llm")) as client:
-        if method == "GET":
-            response = await client.get(request.url, headers=request.headers)
-        else:
-            response = await client.post(request.url, headers=request.headers, json=request.body)
-        if response.status_code >= 400:
-            raise ModelProtocolError(
-                _upstream_error_message(response),
-                error_class=classify_http_status(response.status_code),
-                http_status=response.status_code,
-            )
-        try:
-            data = response.json()
-        except ValueError as exc:
-            raise InvalidJSONError("上游返回不是 JSON") from exc
+    method = (request.method or "POST").upper()
+    if method == "GET":
+        response = await egress_request(
+            "GET",
+            request.url,
+            purpose="llm",
+            platform="llm",
+            headers=request.headers,
+            timeout=timeout,
+        )
+    else:
+        response = await egress_request(
+            method,
+            request.url,
+            purpose="llm",
+            platform="llm",
+            headers=request.headers,
+            json=request.body,
+            timeout=timeout,
+        )
+    if response.status_code >= 400:
+        raise ModelProtocolError(
+            _upstream_error_message(response),
+            error_class=classify_http_status(response.status_code),
+            http_status=response.status_code,
+        )
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise InvalidJSONError("上游返回不是 JSON") from exc
     if not isinstance(data, dict):
         raise SchemaMismatchError("上游响应不是 JSON 对象")
     return data

@@ -20,6 +20,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core import security
+from app.core.authz import Action, require
 from app.core.archive_avatar import ArchiveAvatarInvalid, resolve_archive_avatar
 from app.core.queue import enqueue
 from app.core import storage
@@ -39,7 +40,7 @@ from app.models import (
     StorageRoot,
 )
 
-router = APIRouter(prefix="/api", tags=["assets"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api", tags=["assets"])
 
 
 def _ai_schedule_hold(db: Session) -> dict:
@@ -256,6 +257,7 @@ def _live_asset_or_404(db: Session, asset_id: int) -> MediaAsset:
     "/assets",
     response_model=list[schemas.AssetCard],
     responses={200: {"headers": {"X-Total-Count": {"schema": {"type": "integer"}}}}},
+    dependencies=[Depends(require(Action.ASSET_READ))],
 )
 def list_assets(
     response: Response,
@@ -431,7 +433,7 @@ def build_asset_cards(db: Session, rows: list[tuple[MediaAsset, ContentItem]]) -
     return out
 
 
-@router.get("/assets/{asset_id}", response_model=schemas.AssetDetail)
+@router.get("/assets/{asset_id}", response_model=schemas.AssetDetail, dependencies=[Depends(require(Action.ASSET_READ))])
 def get_asset(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
     content = db.get(ContentItem, asset.content_id)
@@ -493,7 +495,7 @@ def get_asset(asset_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/assets/{asset_id}/model-calls", response_model=list[schemas.AssetModelCallOut])
+@router.get("/assets/{asset_id}/model-calls", response_model=list[schemas.AssetModelCallOut], dependencies=[Depends(require(Action.ASSET_READ))])
 def get_asset_model_calls(asset_id: int, db: Session = Depends(get_db)):
     """素材详情里的模型调用审计：按 attempt_group 展示主备尝试。"""
     from app.models import ModelCallAttempt
@@ -527,7 +529,7 @@ def get_asset_model_calls(asset_id: int, db: Session = Depends(get_db)):
     ]
 
 
-@router.delete("/assets/{asset_id}", status_code=202, response_model=schemas.AssetDeleteOut)
+@router.delete("/assets/{asset_id}", status_code=202, response_model=schemas.AssetDeleteOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def delete_asset(asset_id: int, body: AssetDeleteRequest | None = None, db: Session = Depends(get_db)):
     """管理员删除素材：先软删除，worker 清理文件后再物理删除。"""
     from app.services.storage_lifecycle import request_asset_deletion
@@ -544,7 +546,7 @@ def delete_asset(asset_id: int, body: AssetDeleteRequest | None = None, db: Sess
     return {"ok": True, "asset_id": asset_id, "audit_id": audit.id, "job_id": job.id, "status": "pending"}
 
 
-@router.get("/assets/{asset_id}/media")
+@router.get("/assets/{asset_id}/media", dependencies=[Depends(require(Action.ASSET_READ))])
 def stream_media(asset_id: int, request: Request, db: Session = Depends(get_db)):
     """视频流式播放：支持 HTTP Range（拖动进度条），未下载则 404。
 
@@ -629,7 +631,7 @@ def _write_article_image_cache(asset_id: int, index: int, source: str, ctype: st
     media_cache.write("article", asset_id, index, source, content_type=ctype, body=body)
 
 
-@router.get("/assets/{asset_id}/cover")
+@router.get("/assets/{asset_id}/cover", dependencies=[Depends(require(Action.ASSET_READ))])
 async def proxy_cover(asset_id: int, db: Session = Depends(get_db)):
     """封面图代理：服务端带 Referer/UA 拉取后回传，避免前端直连被签名/防盗链卡住。
 
@@ -684,7 +686,7 @@ async def proxy_cover(asset_id: int, db: Session = Depends(get_db)):
     )
 
 
-@router.get("/assets/{asset_id}/article", response_model=schemas.AssetArticle)
+@router.get("/assets/{asset_id}/article", response_model=schemas.AssetArticle, dependencies=[Depends(require(Action.ASSET_READ))])
 def get_article(asset_id: int, db: Session = Depends(get_db)):
     """文章正文：公众号等文本内容的阅读视图数据源。"""
     from bs4 import BeautifulSoup
@@ -717,12 +719,15 @@ def get_article(asset_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/articles/{asset_id}/images/{index}")
-async def get_article_image(asset_id: int, index: int, sig: str = "", db: Session = Depends(get_db)):
+@router.get("/articles/{asset_id}/images/{index}", dependencies=[Depends(require(Action.ASSET_READ))])
+async def get_article_image(
+    asset_id: int, index: int, sig: str = "", exp: int = 0, db: Session = Depends(get_db)
+):
     """Serve one article image through the SSRF-safe egress boundary."""
     from bs4 import BeautifulSoup
 
     from app.core.egress import EgressBlocked, EgressContentTypeBlocked, fetch_image
+    from app.core.media_signature import verify_article_image_signature
     from app.modules.article_import import rewrite_article_images, sanitize_article_html
 
     asset = _live_asset_or_404(db, asset_id)
@@ -739,7 +744,9 @@ async def get_article_image(asset_id: int, index: int, sig: str = "", db: Sessio
     sources = rewrite_article_images(soup, asset_id=None)
     if 0 <= index < len(sources):
         source = sources[index]
-    if not source or not security.valid_article_image_signature(asset_id, index, sig):
+    if not source or not verify_article_image_signature(
+        asset_id, index, signature=sig, expires_at=exp
+    ):
         raise HTTPException(status_code=404, detail="图片不存在")
     if source.startswith("/"):
         raise HTTPException(status_code=404, detail="图片不存在")
@@ -765,7 +772,7 @@ async def get_article_image(asset_id: int, index: int, sig: str = "", db: Sessio
     )
 
 
-@router.get("/assets/{asset_id}/comments", response_model=schemas.AssetCommentPage)
+@router.get("/assets/{asset_id}/comments", response_model=schemas.AssetCommentPage, dependencies=[Depends(require(Action.ASSET_READ))])
 def list_comments(
     asset_id: int,
     db: Session = Depends(get_db),
@@ -795,7 +802,7 @@ def list_comments(
     }
 
 
-@router.post("/assets/{asset_id}/transcribe", response_model=schemas.JobRefOut)
+@router.post("/assets/{asset_id}/transcribe", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_transcribe(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
     from app.services.workflow_engine import WorkflowInputError, register_workflow
@@ -811,7 +818,7 @@ def enqueue_transcribe(asset_id: int, db: Session = Depends(get_db)):
     return {"job_id": result.queued_jobs[0] if result.queued_jobs else None, "run_id": result.run.id}
 
 
-@router.post("/assets/{asset_id}/analyze", response_model=schemas.JobRefOut)
+@router.post("/assets/{asset_id}/analyze", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_analyze(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
     asset.analyze_status = "pending"
@@ -831,7 +838,7 @@ def enqueue_analyze(asset_id: int, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/assets/{asset_id}/download", response_model=schemas.JobRefOut)
+@router.post("/assets/{asset_id}/download", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_download(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
     content = db.get(ContentItem, asset.content_id)
@@ -856,7 +863,7 @@ def enqueue_download(asset_id: int, db: Session = Depends(get_db)):
     return {"job_id": job.id}
 
 
-@router.post("/assets/{asset_id}/refresh-metrics", response_model=schemas.JobRefOut)
+@router.post("/assets/{asset_id}/refresh-metrics", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_refresh_metrics(asset_id: int, db: Session = Depends(get_db)):
     """按需刷新该素材的互动指标（worker 拉平台详情后写入新快照）。"""
     asset = _live_asset_or_404(db, asset_id)
@@ -867,7 +874,7 @@ def enqueue_refresh_metrics(asset_id: int, db: Session = Depends(get_db)):
     return {"job_id": job.id}
 
 
-@router.post("/assets/refresh-metrics/bulk", response_model=schemas.BulkRefreshOut)
+@router.post("/assets/refresh-metrics/bulk", response_model=schemas.BulkRefreshOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_bulk_refresh_metrics(body: BulkRefreshMetricsRequest, db: Session = Depends(get_db)):
     """Queue one refresh per content whose latest play value is unknown or absent.
 
@@ -925,7 +932,7 @@ def enqueue_bulk_refresh_metrics(body: BulkRefreshMetricsRequest, db: Session = 
     return {"matched": len(content_ids), "job_ids": job_ids}
 
 
-@router.get("/assets/{asset_id}/understanding", response_model=schemas.UnderstandingOut)
+@router.get("/assets/{asset_id}/understanding", response_model=schemas.UnderstandingOut, dependencies=[Depends(require(Action.ASSET_READ))])
 def get_understanding(asset_id: int, db: Session = Depends(get_db)):
     """高级档视频理解结果；尚未生成时返回 status=pending（含素材当前状态）。"""
     asset = _live_asset_or_404(db, asset_id)
@@ -1012,7 +1019,7 @@ def _claim_view(db: Session, asset_id: int) -> dict | None:
     }
 
 
-@router.post("/assets/{asset_id}/breakdown", response_model=schemas.BreakdownDispatchOut)
+@router.post("/assets/{asset_id}/breakdown", response_model=schemas.BreakdownDispatchOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_breakdown(
     asset_id: int, body: BreakdownRequest | None = None, db: Session = Depends(get_db)
 ):
@@ -1035,6 +1042,7 @@ def enqueue_breakdown(
 @router.get(
     "/assets/{asset_id}/breakdown",
     response_model=schemas.BreakdownPending | schemas.BreakdownReport,
+    dependencies=[Depends(require(Action.ASSET_READ))],
 )
 def get_breakdown(asset_id: int, db: Session = Depends(get_db)):
     """读取爆款拆解报告；素材不存在 404，尚未生成返回 ``{"status":"pending"}``。"""
@@ -1066,7 +1074,7 @@ def _known_categories(db: Session) -> set[str]:
     return set(get_taxonomy(db).keys())
 
 
-@router.post("/assets/{asset_id}/process", response_model=schemas.JobRefOut)
+@router.post("/assets/{asset_id}/process", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(get_db)):
     """手动分档加工：basic → 转录；advanced → 视频理解（可 force_category / use_cover 覆盖）。"""
     asset = _live_asset_or_404(db, asset_id)
@@ -1124,7 +1132,7 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
     }
 
 
-@router.post("/assets/{asset_id}/reclassify", response_model=schemas.JobRefOut)
+@router.post("/assets/{asset_id}/reclassify", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_reclassify(
     asset_id: int, body: ReclassifyRequest | None = None, db: Session = Depends(get_db)
 ):
@@ -1163,7 +1171,7 @@ def enqueue_reclassify(
     }
 
 
-@router.post("/assets/export", response_model=schemas.ExportOut | list[schemas.ExportDoc], response_model_exclude_none=True)
+@router.post("/assets/export", response_model=schemas.ExportOut | list[schemas.ExportDoc], response_model_exclude_none=True, dependencies=[Depends(require(Action.ASSET_READ))])
 def export_assets(body: ExportRequest, db: Session = Depends(get_db)):
     # 拆解导出走独立分支：它的内容形态与下面的「转录+摘要」完全不同（一份是作品
     # 档案，一份是分析报告），硬塞进同一个 docs 列表只会让两边都变糊。
@@ -1276,7 +1284,7 @@ def _export_breakdown_docs(body: ExportRequest, db: Session) -> JSONResponse:
 
 
 # ---------- 归档博主头像（本地缓存，来自抖小云 .actors） ----------
-@router.get("/archive/avatar/{name}")
+@router.get("/archive/avatar/{name}", dependencies=[Depends(require(Action.MEDIA_READ))])
 def archive_avatar(name: str):
     """服务索引阶段从 .actors 复制出的博主头像；name 已做安全化，限制在本目录内。"""
     from app.config import settings

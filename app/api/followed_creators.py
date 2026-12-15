@@ -35,10 +35,10 @@ from app.models import ContentSource, CreatorProfile, PlatformAccount, Subscript
 from app.modules import get_adapter
 from app.services.foundation import follower_count_of, upsert_creator
 from app.application.commands.sync import SyncCommandError, enqueue_sync
+from app.core.authz import Action, require
 
 router = APIRouter(
     prefix="/api/followed-creators", tags=["followed-creators"],
-    dependencies=[Depends(security.require_admin)],
 )
 
 # 支持「关注列表」的平台（其余平台关注列表暂未抽离）
@@ -155,7 +155,7 @@ def list_followed_creators_projection(
     return [_out(r, profiles.get((r.platform, r.remote_id))) for r in rows]
 
 
-@router.get("", response_model=list[schemas.FollowedCreatorOut])
+@router.get("", response_model=list[schemas.FollowedCreatorOut], dependencies=[Depends(require(Action.FOLLOWED_CREATOR_READ))])
 def list_followed_creators(
     platform: str | None = None,
     account_id: int | None = None,
@@ -212,7 +212,7 @@ async def _enrich_stats(db: Session, adapter, account, credential, items: list[d
     db.commit()
 
 
-@router.post("/refresh", response_model=schemas.FollowedRefreshOut)
+@router.post("/refresh", response_model=schemas.FollowedRefreshOut, dependencies=[Depends(require(Action.FOLLOWED_CREATOR_MANAGE))])
 async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
     """刷新关注列表：默认走 6h 缓存（不频繁拉取）；风控冷却期内只读缓存。
 
@@ -383,7 +383,7 @@ def _get_creator_sub(fc_id: int, db: Session, *, allow_archived: bool = False) -
     return sub
 
 
-@router.put("/{fc_id}", response_model=schemas.FollowedCreatorOut)
+@router.put("/{fc_id}", response_model=schemas.FollowedCreatorOut, dependencies=[Depends(require(Action.FOLLOWED_CREATOR_MANAGE))])
 def update_followed_creator(fc_id: int, body: ToggleIn, db: Session = Depends(get_db)):
     """改同步开关。直接写 subscription —— 前端两个入口读写的是同一行，不可能漂移。"""
     from app.domain.subscription_switches import set_sync_intent
@@ -407,7 +407,7 @@ def update_followed_creator(fc_id: int, body: ToggleIn, db: Session = Depends(ge
     return _out(sub, profiles.get((sub.platform, sub.remote_id)))
 
 
-@router.post("/{fc_id}/sync", status_code=202, response_model=schemas.JobRefOut)
+@router.post("/{fc_id}/sync", status_code=202, response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.FOLLOWED_CREATOR_MANAGE))])
 async def sync_now(fc_id: int, db: Session = Depends(get_db)):
     """立即同步该博主：先确保同步开启，再提交一个同步任务。"""
     from app.domain.subscription_switches import set_sync_intent
@@ -425,7 +425,7 @@ async def sync_now(fc_id: int, db: Session = Depends(get_db)):
     return {"job_id": job.id, "status": "queued"}
 
 
-@router.delete("/{fc_id}", response_model=schemas.UnfollowOut)
+@router.delete("/{fc_id}", response_model=schemas.UnfollowOut, dependencies=[Depends(require(Action.FOLLOWED_CREATOR_MANAGE))])
 def unfollow(fc_id: int, db: Session = Depends(get_db)):
     """归档：软删该 creator 订阅，并停用其来源关系（已入库素材一律保留）。
 
@@ -450,7 +450,7 @@ def unfollow(fc_id: int, db: Session = Depends(get_db)):
     return {"ok": True, "deactivated_sources": len(sources), "kept_contents": len(sources)}
 
 
-@router.post("/{fc_id}/restore", response_model=schemas.FollowedCreatorOut)
+@router.post("/{fc_id}/restore", response_model=schemas.FollowedCreatorOut, dependencies=[Depends(require(Action.FOLLOWED_CREATOR_MANAGE))])
 def restore(fc_id: int, db: Session = Depends(get_db)):
     """从归档复原：清掉 ``deleted_at``，恢复跟踪关系并重新启用来源关系。
 

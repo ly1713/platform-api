@@ -19,14 +19,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core import security
 from app.core.crypto import decrypt_credential
 from app.db import get_db
 from app.models import PlatformAccount, Subscription
 from app.modules import get_adapter
 from app import schemas
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api", tags=["sync-switches"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api", tags=["sync-switches"])
 
 
 class SwitchIn(BaseModel):
@@ -53,7 +53,7 @@ def _platform_switch_keys(platform: str) -> list[str]:
     return [key for key in ("favorite", "watch_later") if key in supported] + ["creator"]
 
 
-@router.get("/sync-switches/capabilities", response_model=dict[str, list[str]])
+@router.get("/sync-switches/capabilities", response_model=dict[str, list[str]], dependencies=[Depends(require(Action.ACCOUNT_READ))])
 def switch_capabilities():
     """Return the account-level switch keys that exist for each platform."""
     from app.modules import REGISTRY
@@ -112,7 +112,7 @@ def _switch_view(db: Session, account: PlatformAccount, source_type: str) -> dic
     return None
 
 
-@router.get("/accounts/{account_id}/sync-switches", response_model=SwitchListOut)
+@router.get("/accounts/{account_id}/sync-switches", response_model=SwitchListOut, dependencies=[Depends(require(Action.ACCOUNT_READ))])
 def list_switches(account_id: int, db: Session = Depends(get_db)):
     """列出账号的同步开关。收藏/稍后再看默认关闭，关注列表默认开启。"""
     account = db.get(PlatformAccount, account_id)
@@ -146,7 +146,7 @@ def list_switches(account_id: int, db: Session = Depends(get_db)):
     return {"account_id": account.id, "platform": account.platform, "switches": switches}
 
 
-@router.put("/accounts/{account_id}/sync-switches/{key}", response_model=SwitchUpdateOut)
+@router.put("/accounts/{account_id}/sync-switches/{key}", response_model=SwitchUpdateOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def update_switch(account_id: int, key: str, body: SwitchIn, db: Session = Depends(get_db)):
     """打开/关闭一类同步开关。打开收藏/稍后再看时按需创建订阅（幂等）。"""
     account = db.get(PlatformAccount, account_id)

@@ -21,11 +21,12 @@ from app.core.egress import (
 )
 from app.db import get_db
 from app.models import CreatorProfile
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api/media", tags=["media"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api/media", tags=["media"])
 
 
-@router.get("/avatars/{profile_id}")
+@router.get("/avatars/{profile_id}", dependencies=[Depends(require(Action.MEDIA_READ))])
 async def get_avatar(profile_id: int, db: Session = Depends(get_db)):
     profile = db.get(CreatorProfile, profile_id)
     if profile is None or not profile.avatar:

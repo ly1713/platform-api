@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import time
 import uuid
 from dataclasses import dataclass
@@ -17,6 +18,47 @@ from app.core.crypto import decrypt_credential, redact_text
 from app.db import SessionLocal
 from app.models import AiModel, AiProvider, ModelAssignment, ModelCallAttempt
 from app.modules import model_protocols
+
+
+def normalize_base_url(url: str) -> str:
+    """规范化供应商地址：去空白与末尾斜杠，用于判断「是不是同一个地址」。"""
+    return (url or "").strip().rstrip("/")
+
+
+def key_fingerprint(api_key: str) -> str:
+    """密钥指纹：只用于绑定比较，不用于任何传输或展示。"""
+    return hashlib.sha256((api_key or "").encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class ProviderBinding:
+    """一把访问密钥与它被保存时绑定的供应商地址。
+
+    安全不变量：**一把已存密钥只允许发往它保存时的 base_url（规范化后精确相等）**。
+    换地址就等于换密钥——调用方必须同时提交新的 api_key，不能「保留密钥只换地址」。
+    """
+
+    provider_id: int | None
+    base_url: str
+    key_fingerprint: str
+
+    @classmethod
+    def build(cls, provider_id: int | None, base_url: str, api_key: str) -> "ProviderBinding":
+        return cls(
+            provider_id=provider_id,
+            base_url=normalize_base_url(base_url),
+            key_fingerprint=key_fingerprint(api_key),
+        )
+
+    @classmethod
+    def for_provider(cls, provider, api_key: str) -> "ProviderBinding":
+        return cls.build(getattr(provider, "id", None), getattr(provider, "base_url", ""), api_key)
+
+    def allows_base_url(self, base_url: str) -> bool:
+        return bool(self.base_url) and self.base_url == normalize_base_url(base_url)
+
+    def matches_key(self, api_key: str) -> bool:
+        return bool(api_key) and self.key_fingerprint == key_fingerprint(api_key)
 
 
 WORK_TYPES = (

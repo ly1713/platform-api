@@ -8,7 +8,6 @@ from sqlalchemy.orm import Session
 
 from app import schemas
 from app.config import settings
-from app.core import security
 from app.core.crypto import decrypt_credential, encrypt_credential, mask
 from app.db import get_db
 from app.models import (
@@ -22,8 +21,9 @@ from app.modules import REGISTRY, get_adapter
 from app.modules.base import PlatformAdapter
 from app.modules.browser_qr import BrowserQrUnavailable
 from app.services import qr_sessions
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api", tags=["accounts"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api", tags=["accounts"])
 
 logger = logging.getLogger("platform.accounts.qr")
 
@@ -178,7 +178,7 @@ def _save_credential(db: Session, account: PlatformAccount, plain: dict) -> None
 
 
 # ---------- 平台元信息 ----------
-@router.get("/platforms", response_model=list[schemas.PlatformInfo])
+@router.get("/platforms", response_model=list[schemas.PlatformInfo], dependencies=[Depends(require(Action.PLATFORM_READ))])
 def list_platforms():
     from app.domain.capabilities import as_public_manifest
 
@@ -203,7 +203,7 @@ def list_platforms():
 
 
 # ---------- 扫码登录（必须先于 /accounts/{id} 声明） ----------
-@router.post("/accounts/qr-login", response_model=schemas.QrLoginSession)
+@router.post("/accounts/qr-login", response_model=schemas.QrLoginSession, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def qr_login_create(body: schemas.QrLoginCreate):
     adapter = _adapter_or_400(body.platform)
     if not adapter.supports_qr:
@@ -227,7 +227,7 @@ async def qr_login_create(body: schemas.QrLoginCreate):
     )
 
 
-@router.get("/accounts/qr-login/{session_id}", response_model=schemas.QrLoginStatus)
+@router.get("/accounts/qr-login/{session_id}", response_model=schemas.QrLoginStatus, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def qr_login_poll(session_id: str, db: Session = Depends(get_db)):
     # 已结束的会话：如实回放终态（成功/风控/确认超时…），而不是一律说"会话不存在"。
     # 前端每 3s 一次、失败时还可能并发，迟到的轮询撞上"已删除"很常见；回错原因会把
@@ -371,7 +371,7 @@ async def qr_login_poll(session_id: str, db: Session = Depends(get_db)):
 
 
 # ---------- 账号 CRUD ----------
-@router.get("/accounts", response_model=list[schemas.AccountOut])
+@router.get("/accounts", response_model=list[schemas.AccountOut], dependencies=[Depends(require(Action.ACCOUNT_READ))])
 def list_accounts(db: Session = Depends(get_db)):
     accounts = db.scalars(
         select(PlatformAccount)
@@ -385,7 +385,7 @@ def list_accounts(db: Session = Depends(get_db)):
     return [_account_out(a, roots.get(a.storage_root_id)) for a in accounts]
 
 
-@router.post("/accounts", response_model=schemas.AccountOut)
+@router.post("/accounts", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def create_account(body: schemas.AccountCreate, db: Session = Depends(get_db)):
     adapter = _adapter_or_400(body.platform)
     try:
@@ -445,7 +445,7 @@ async def create_account(body: schemas.AccountCreate, db: Session = Depends(get_
     return _account_out(account)
 
 
-@router.get("/accounts/{account_id}", response_model=schemas.AccountOut)
+@router.get("/accounts/{account_id}", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_READ))])
 def get_account(account_id: int, db: Session = Depends(get_db)):
     account = db.get(PlatformAccount, account_id)
     if account is None:
@@ -453,7 +453,7 @@ def get_account(account_id: int, db: Session = Depends(get_db)):
     return _account_out(account)
 
 
-@router.put("/accounts/{account_id}/credential", response_model=schemas.AccountOut)
+@router.put("/accounts/{account_id}/credential", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def update_credential(account_id: int, body: schemas.CredentialUpdate, db: Session = Depends(get_db)):
     account = db.get(PlatformAccount, account_id)
     if account is None:
@@ -475,7 +475,7 @@ async def update_credential(account_id: int, body: schemas.CredentialUpdate, db:
     return _account_out(account)
 
 
-@router.put("/accounts/{account_id}/sync-enabled", response_model=schemas.AccountOut)
+@router.put("/accounts/{account_id}/sync-enabled", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 def update_account_sync_enabled(
     account_id: int, body: schemas.AccountSyncToggle, db: Session = Depends(get_db)
 ):
@@ -493,7 +493,7 @@ def update_account_sync_enabled(
     return _account_out(account)
 
 
-@router.put("/accounts/{account_id}/storage", response_model=schemas.AccountOut)
+@router.put("/accounts/{account_id}/storage", response_model=schemas.AccountOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 def update_account_storage(
     account_id: int, body: schemas.AccountStorageUpdate, db: Session = Depends(get_db)
 ):
@@ -521,7 +521,7 @@ def update_account_storage(
     return _account_out(account, root)
 
 
-@router.post("/accounts/{account_id}/check", response_model=schemas.CheckResponse)
+@router.post("/accounts/{account_id}/check", response_model=schemas.CheckResponse, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 async def check_account(account_id: int, db: Session = Depends(get_db)):
     """手动体检：**沉默期也放行**（用户主动要验证账号，不是我们替他发请求）。"""
     account = db.get(PlatformAccount, account_id)
@@ -530,7 +530,7 @@ async def check_account(account_id: int, db: Session = Depends(get_db)):
     return await _run_check(db, account, manual=True)
 
 
-@router.delete("/accounts/{account_id}", response_model=schemas.AccountDeleteOut)
+@router.delete("/accounts/{account_id}", response_model=schemas.AccountDeleteOut, dependencies=[Depends(require(Action.ACCOUNT_MANAGE))])
 def delete_account(account_id: int, db: Session = Depends(get_db)):
     account = db.get(PlatformAccount, account_id)
     if account is None:

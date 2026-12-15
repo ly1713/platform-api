@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app import schemas
 from app.core import crypto
-from app.core.api_auth import require_admin_or_scope
+from app.core.authz import Action, require
 from app.db import get_db
 from app.models import (
     AiModel,
@@ -31,6 +31,7 @@ from app.modules import model_protocols
 from app.services import model_probe
 from app.services.legacy_llm_migration import legacy_migration_status
 from app.services.model_access_service import (
+    ProviderBinding,
     RETRIEVAL_WORK_TYPES,
     WORK_TYPES,
     auto_assign_work_types,
@@ -49,7 +50,7 @@ router = APIRouter(prefix="/api/model-access", tags=["model-access"])
 @router.get("/legacy", response_model=schemas.LegacyMigrationOut)
 def legacy_migration_overview(
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("read", "operate", "admin")),
+    actor=Depends(require(Action.PROVIDER_READ)),
 ):
     """旧版 llm_* 认领状态；只返回状态，不暴露密钥或密文。"""
     return legacy_migration_status(db)
@@ -300,9 +301,6 @@ def _enqueue_probe(db: Session, model_id: int, spec: dict, *, model: AiModel | N
     return job
 
 
-def _sensitive(scope: str):
-    return require_admin_or_scope("admin") if scope == "admin" else require_admin_or_scope("operate", "admin")
-
 
 def _provider_api_key(provider: AiProvider) -> str:
     """Decrypt once at the provider boundary; never return this value in a response."""
@@ -320,7 +318,7 @@ async def _fetch_model_names(provider: AiProvider, api_key: str, *, timeout: flo
 # ---------------- 供应商 ----------------
 @router.get("/providers", response_model=list[schemas.ProviderOut])
 def list_providers(
-    db: Session = Depends(get_db), actor=Depends(require_admin_or_scope("read", "operate", "admin"))
+    db: Session = Depends(get_db), actor=Depends(require(Action.PROVIDER_READ))
 ):
     started = time.time()
     rows = db.scalars(select(AiProvider).order_by(AiProvider.id)).all()
@@ -333,7 +331,7 @@ def list_providers(
 def create_provider(
     body: ProviderIn,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("admin")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     started = time.time()
     protocol, base_url = _validate_provider_fields(body.protocol, body.base_url)
@@ -363,36 +361,53 @@ def patch_provider(
     provider_id: int,
     body: ProviderPatch,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("admin")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     started = time.time()
     row = db.get(AiProvider, provider_id)
     if row is None:
         raise HTTPException(status_code=404, detail="供应商不存在")
-    changed_connection = False
-    if body.name is not None:
-        row.name = body.name.strip()
+    old_key = ""
+    if row.api_key_encrypted:
+        try:
+            old_key = str(crypto.decrypt_credential(row.api_key_encrypted).get("api_key") or "")
+        except Exception:  # noqa: BLE001 无法解密也应按连接变更处理
+            old_key = ""
+    new_key = (body.api_key or "").strip()
+    new_protocol = row.protocol
+    new_base_url = row.base_url
     if body.protocol is not None:
         protocol, _ = _validate_provider_fields(body.protocol, row.base_url)
         if protocol != row.protocol:
-            row.protocol = protocol
-            changed_connection = True
+            new_protocol = protocol
     if body.base_url is not None:
-        _, base_url = _validate_provider_fields(row.protocol, body.base_url)
+        _, base_url = _validate_provider_fields(new_protocol, body.base_url)
         if base_url != row.base_url:
-            row.base_url = base_url
-            changed_connection = True
-    if body.api_key is not None and body.api_key.strip():
-        new_key = body.api_key.strip()
-        old_key = ""
-        if row.api_key_encrypted:
-            try:
-                old_key = str(crypto.decrypt_credential(row.api_key_encrypted).get("api_key") or "")
-            except Exception:  # noqa: BLE001 无法解密也应按连接变更处理
-                old_key = ""
-        if new_key != old_key:
-            row.api_key_encrypted = crypto.encrypt_credential({"api_key": new_key})
-            changed_connection = True
+            new_base_url = base_url
+    address_changed = new_protocol != row.protocol or new_base_url != row.base_url
+    if address_changed:
+        # 已存密钥与保存时的地址绑定：换地址必须同时换密钥，否则旧密钥会被
+        # 发往新地址（攻击者改 base_url 即可窃取密钥）。
+        if not new_key:
+            raise HTTPException(
+                status_code=422,
+                detail="修改供应商地址或协议时必须重新填写访问密钥（已保存的密钥只允许发往原地址）",
+            )
+        if old_key and ProviderBinding.for_provider(row, old_key).matches_key(new_key):
+            raise HTTPException(
+                status_code=422,
+                detail="更换供应商地址或协议时必须使用新的访问密钥",
+            )
+    changed_connection = address_changed
+    if body.name is not None:
+        row.name = body.name.strip()
+    if new_protocol != row.protocol:
+        row.protocol = new_protocol
+    if new_base_url != row.base_url:
+        row.base_url = new_base_url
+    if new_key and new_key != old_key:
+        row.api_key_encrypted = crypto.encrypt_credential({"api_key": new_key})
+        changed_connection = True
     if body.enabled is not None:
         row.enabled = body.enabled
     if changed_connection:
@@ -412,7 +427,7 @@ def patch_provider(
 def delete_provider(
     provider_id: int,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("admin")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     started = time.time()
     row = db.get(AiProvider, provider_id)
@@ -430,7 +445,7 @@ def delete_provider(
 async def test_provider(
     provider_id: int,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     started = time.time()
     row = db.get(AiProvider, provider_id)
@@ -459,7 +474,7 @@ async def test_provider(
 async def discover_models(
     provider_id: int,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     started = time.time()
     row = db.get(AiProvider, provider_id)
@@ -481,7 +496,7 @@ async def discover_models(
 async def refresh_balance(
     provider_id: int,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     """手动刷新供应商余额（星算等 OpenAI 兼容网关）。
 
@@ -535,7 +550,7 @@ async def refresh_balance(
 async def refresh_latency(
     provider_id: int,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     """手动测一次供应商连通延迟（就是「拉模型清单」那一跳的耗时）。
 
@@ -567,7 +582,7 @@ async def refresh_latency(
 async def preview_models(
     body: PreviewModelsBody,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     """按「地址 + 密钥 + 协议」临时拉一次模型清单——**不落库、不建供应商**。
 
@@ -576,17 +591,29 @@ async def preview_models(
     （编辑场景：用户不改密钥就重新拉一次）。
     """
     started = time.time()
+    protocol, base_url = _validate_provider_fields(body.protocol, body.base_url)
     key = body.api_key.strip()
     if not key and body.provider_id is not None:
         existing = db.get(AiProvider, body.provider_id)
         if existing is not None:
             try:
-                key = str(crypto.decrypt_credential(existing.api_key_encrypted or "").get("api_key") or "")
+                stored_key = str(
+                    crypto.decrypt_credential(existing.api_key_encrypted or "").get("api_key") or ""
+                )
             except Exception:  # noqa: BLE001 旧密文不可读时按「没填密钥」处理
-                key = ""
+                stored_key = ""
+            if stored_key:
+                # 已存密钥只允许发往它保存时的地址：编辑场景可以沿用密钥，
+                # 但不能借这个端点把密钥发到调用方指定的其它 base_url。
+                binding = ProviderBinding.for_provider(existing, stored_key)
+                if not binding.allows_base_url(base_url):
+                    raise HTTPException(
+                        status_code=422,
+                        detail="使用已保存的访问密钥时不能更换 Base URL；如需更换地址，请重新填写访问密钥",
+                    )
+                key = stored_key
     if not key:
         raise HTTPException(status_code=422, detail="请先填写访问密钥")
-    protocol, base_url = _validate_provider_fields(body.protocol, body.base_url)
     probe_row = AiProvider(
         name=body.name.strip() or "preview",
         preset_key=body.preset_key.strip() or "custom",
@@ -608,24 +635,28 @@ async def preview_models(
 
 
 @router.post("/providers/import-models", response_model=schemas.ProviderImportOut)
-def provider_import_models(
+async def provider_import_models(
     body: ProviderImportBody,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     """一步式导入：认领/更新供应商，然后按勾选**覆盖**它的模型清单。
 
     与 ``/models/import`` 同一套覆盖语义（勾选之外的模型下线删除，仍被工作
     分配引用的改为停用）。区别只在于供应商可以在这里顺带创建/更新密钥。
+
+    地址/协议变更必须同时提交**新的**访问密钥并先验证通过：已存密钥与保存时
+    的地址绑定，不允许「保留密钥只换地址」。
     """
     started = time.time()
     protocol, base_url = _validate_provider_fields(body.protocol, body.base_url)
+    new_key = body.api_key.strip()
 
     provider = db.get(AiProvider, body.provider_id) if body.provider_id else None
     if provider is None:
         provider = db.scalar(select(AiProvider).where(AiProvider.base_url == base_url))
     if provider is None:
-        if not body.api_key.strip():
+        if not new_key:
             raise HTTPException(status_code=422, detail="访问密钥不能为空")
         provider = AiProvider(
             name=(body.name.strip() or base_url),
@@ -633,24 +664,58 @@ def provider_import_models(
             protocol=protocol,
             base_url=base_url,
             credential_source="api_key",
-            api_key_encrypted=crypto.encrypt_credential({"api_key": body.api_key.strip()}),
+            api_key_encrypted=crypto.encrypt_credential({"api_key": new_key}),
             config_revision=1,
             enabled=True,
         )
         db.add(provider)
         db.flush()
     else:
-        changed = False
+        old_key = ""
+        if provider.api_key_encrypted:
+            try:
+                old_key = str(
+                    crypto.decrypt_credential(provider.api_key_encrypted).get("api_key") or ""
+                )
+            except Exception:  # noqa: BLE001 旧密文不可读时应按「必须换新密钥」处理
+                old_key = ""
+        address_changed = protocol != provider.protocol or base_url != provider.base_url
+        if address_changed:
+            if not new_key:
+                raise HTTPException(
+                    status_code=422,
+                    detail="修改供应商地址或协议时必须同时填写新的访问密钥",
+                )
+            if old_key and ProviderBinding.for_provider(provider, old_key).matches_key(new_key):
+                raise HTTPException(
+                    status_code=422,
+                    detail="更换供应商地址或协议时必须使用新的访问密钥",
+                )
+            probe_row = AiProvider(
+                name=body.name.strip() or "preview",
+                preset_key=body.preset_key.strip() or "custom",
+                protocol=protocol,
+                base_url=base_url,
+                credential_source="api_key",
+                api_key_encrypted="",
+                config_revision=1,
+                enabled=True,
+            )
+            try:
+                await _fetch_model_names(probe_row, new_key, timeout=30)
+            except Exception as exc:  # noqa: BLE001 验证失败必须拒绝落库
+                _api_log(db, actor, "model_access.provider_import_models", "error", started)
+                safe = crypto.redact_text(str(exc), extra_secrets=(new_key, old_key))
+                raise HTTPException(status_code=502, detail=f"新地址或密钥验证失败: {safe}") from exc
+        changed = address_changed
         if body.name.strip() and body.name.strip() != provider.name:
             provider.name = body.name.strip()
         if protocol != provider.protocol:
             provider.protocol = protocol
-            changed = True
         if base_url != provider.base_url:
             provider.base_url = base_url
-            changed = True
-        if body.api_key.strip():
-            provider.api_key_encrypted = crypto.encrypt_credential({"api_key": body.api_key.strip()})
+        if new_key and new_key != old_key:
+            provider.api_key_encrypted = crypto.encrypt_credential({"api_key": new_key})
             changed = True
         if changed:
             provider.config_revision = int(provider.config_revision or 1) + 1
@@ -780,7 +845,7 @@ async def _xingsuan_login_flow(body: schemas.XingsuanLoginIn) -> tuple[schemas.X
 async def xingsuan_login(
     body: schemas.XingsuanLoginIn,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     """用星算账号密码登录，随后自动导入该账号的模型并开始能力检测。"""
     started = time.time()
@@ -867,7 +932,7 @@ async def xingsuan_login(
 @router.post("/xingsuan/assign", response_model=schemas.XingsuanAssignOut)
 def xingsuan_assign(
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.PROVIDER_MANAGE)),
 ):
     """把检测通过的空槽位自动补上，并回报检测进度。
 
@@ -899,7 +964,7 @@ def list_models(
     provider_id: int | None = None,
     work_type: str | None = None,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("read", "operate", "admin")),
+    actor=Depends(require(Action.PROVIDER_READ)),
 ):
     started = time.time()
     stmt = select(AiModel).order_by(AiModel.id)
@@ -923,7 +988,7 @@ class ProbeReconcileBody(BaseModel):
 def reconcile_probes(
     body: ProbeReconcileBody | None = None,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_PROBE)),
 ):
     """Recover probes stuck in ``testing`` after the client's poll gave up.
 
@@ -945,8 +1010,7 @@ def reconcile_probes(
                 JobQueue.status.in_(("queued", "running")),
             )
         ).all()
-        if row.status == "queued"
-        or not (
+        if not (
             (row.heartbeat_at or row.locked_at or row.updated_at or row.created_at) >= cutoff
         )
     ]
@@ -972,7 +1036,7 @@ def reconcile_probes(
 def import_models(
     body: ModelImportBody,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_MANAGE)),
 ):
     started = time.time()
     provider = db.get(AiProvider, body.provider_id)
@@ -1066,7 +1130,7 @@ def patch_model(
     model_id: int,
     body: ModelPatch,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_MANAGE)),
 ):
     started = time.time()
     row = db.get(AiModel, model_id)
@@ -1101,7 +1165,7 @@ def patch_model(
 def delete_model(
     model_id: int,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("admin")),
+    actor=Depends(require(Action.MODEL_MANAGE)),
 ):
     started = time.time()
     row = db.get(AiModel, model_id)
@@ -1126,7 +1190,7 @@ async def probe(
     model_id: int,
     body: ProbeSpec | None = None,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_PROBE)),
 ):
     started = time.time()
     spec = body or ProbeSpec()
@@ -1144,7 +1208,7 @@ async def manual_capability(
     model_id: int,
     body: ManualCapabilityBody,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_MANAGE)),
 ):
     started = time.time()
     try:
@@ -1177,7 +1241,7 @@ _RETRIEVAL_NOTES = {
 @router.get("/assignments", response_model=schemas.AssignmentListOut)
 def list_assignments(
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("read", "operate", "admin")),
+    actor=Depends(require(Action.PROVIDER_READ)),
 ):
     started = time.time()
     optional = optional_work_types()
@@ -1229,7 +1293,7 @@ def update_assignment(
     work_type: str,
     body: AssignmentBody,
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_ASSIGN)),
 ):
     started = time.time()
     if work_type not in WORK_TYPES:
@@ -1271,7 +1335,7 @@ def update_assignment(
 @router.post("/assignments/recommend", response_model=schemas.OkOut)
 def recommend_assignments(
     db: Session = Depends(get_db),
-    actor=Depends(_sensitive("operate")),
+    actor=Depends(require(Action.MODEL_ASSIGN)),
 ):
     started = time.time()
     models = db.scalars(select(AiModel).where(AiModel.enabled.is_(True)).order_by(AiModel.id)).all()
@@ -1319,7 +1383,7 @@ def list_calls(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("read", "operate", "admin")),
+    actor=Depends(require(Action.PROVIDER_READ)),
 ):
     started = time.time()
     stmt = select(ModelCallAttempt).order_by(ModelCallAttempt.id.desc())
@@ -1354,7 +1418,7 @@ def list_calls(
 def get_call_group(
     attempt_group_id: str,
     db: Session = Depends(get_db),
-    actor=Depends(require_admin_or_scope("read", "operate", "admin")),
+    actor=Depends(require(Action.PROVIDER_READ)),
 ):
     started = time.time()
     rows = db.scalars(

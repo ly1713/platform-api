@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     update_github_token: str = ""
     host: str = "0.0.0.0"
     port: int = 9100
+    # 受信反向代理地址（逗号分隔 IP/CIDR，如 "127.0.0.1,172.16.0.0/12"）。
+    # 只有对端地址落在这些网段内时，登录限流才采信 X-Forwarded-For / X-Real-IP；
+    # 留空 = 永远使用 TCP 对端地址（客户端伪造转发头无效）。
+    trusted_proxies: str = ""
     # 是否由后端托管前端构建产物（app/static）。
     # 开发默认 False：后端只提供 /api，前端走 Vite dev server(:5173)，
     #   避免"存在 app/static 就静默托管旧正式包"导致开发和正式包互相污染。

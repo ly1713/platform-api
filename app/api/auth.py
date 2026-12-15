@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app import schemas
 from app.core import security
 from app.db import get_db
+from app.core.authz import Action, require
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -46,9 +47,10 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    client_ip = request.client.host if request.client else "unknown"
-    allowed, retry_after = security.consume_login_attempt(db, client_ip)
-    if not allowed:
+    client_ip = security.client_ip_from_request(request)
+    # 只预检 IP 桶（不计预算）：被这个 IP 自己打满后，正确密码也要等窗口过去。
+    ip_allowed, retry_after = security.login_ip_allowed(db, client_ip)
+    if not ip_allowed:
         raise HTTPException(
             status_code=429,
             detail="登录尝试过于频繁，请稍后再试",
@@ -57,12 +59,23 @@ def login(
     stored = security.get_admin_hash(db)
     if stored is None:
         raise HTTPException(status_code=400, detail="尚未初始化，请先设置管理员密码")
-    if not security.verify_password(body.password, stored):
-        raise HTTPException(status_code=401, detail="密码错误")
-    security.clear_login_budget(db, client_ip)
-    token = security.issue_token(db)
-    _set_session_cookie(response, token)
-    return schemas.TokenResponse(token=token)
+    if security.verify_password(body.password, stored):
+        # 成功不清单次预算，反而清空 IP 桶与全局桶：合法登录不受分布式失败拖累。
+        security.clear_login_budget(db, client_ip)
+        token = security.issue_token(db)
+        _set_session_cookie(response, token)
+        return schemas.TokenResponse(token=token)
+    # 密码错误：全局失败预算满了就限速（分布式猜测到此为止），但正确密码仍能
+    # 走上面的成功分支把全局桶清空，攻击者无法把管理员锁在门外。
+    global_allowed, global_retry = security.login_global_allowed(db)
+    if not global_allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="登录尝试过于频繁，请稍后再试",
+            headers={"Retry-After": str(global_retry)},
+        )
+    security.record_login_failure(db, client_ip)
+    raise HTTPException(status_code=401, detail="密码错误")
 
 
 @router.post("/logout", response_model=schemas.OkOut)
@@ -74,7 +87,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.post("/change-password", response_model=schemas.OkOut)
+@router.post("/change-password", response_model=schemas.OkOut, dependencies=[Depends(require(Action.AUTH_CHANGE_PASSWORD))])
 def change_password(
     body: schemas.ChangePasswordRequest,
     response: Response,

@@ -37,7 +37,8 @@ from sqlalchemy.orm import Session
 from app import schemas
 from app.core import agent_manifest as catalog
 from app.core.mcp_remote import build_allowed_hosts
-from app.core import api_auth, breakdown_contract as contract
+from app.core import breakdown_contract as contract
+from app.core.authz import Action, require
 from app.core.breakdown_settings import get_breakdown_settings
 from app.core.understand_settings import get_understand_settings
 from app.db import get_db
@@ -48,11 +49,8 @@ from app.services.storage_lifecycle import get_live_asset
 
 router = APIRouter(prefix="/api/agent", tags=["agent"])
 
-# scope 划分：``read`` 能取料（先看再决定接不接），认领/回传/放弃需要 ``breakdown``。
-# 「看看料」和「交作业」能分别授权，只读 Key 不会因为有 read 就能改报告。
-BREAKDOWN_SCOPE = catalog.BREAKDOWN_SCOPE
-READ_SCOPES = ("read", "operate", "admin")
-WRITE_SCOPES = (BREAKDOWN_SCOPE, "operate", "admin")
+# scope 划分见 ``app.core.authz``：取料是 AGENT_READ（read/operate/admin），
+# 认领/回传/放弃是 AGENT_BREAKDOWN（需 breakdown scope 或管理员）。
 
 # 单次料包的转录上限护栏。外部可以调小（省上下文），但不能调大：
 # 无限放大等于把整条素材塞进 agent 上下文，出来的报告质量反而更差（设计 §6）。
@@ -73,7 +71,7 @@ def _log(db: Session, key_id: int | None, tool: str, params: str, status: str, t
 
 
 def _key_id(key) -> int | None:
-    """管理员通道没有 ApiKey 行；``require_admin_or_scope`` 会返回 ``"admin"``。"""
+    """管理员通道没有 ApiKey 行；``require`` 会返回 ``"admin"``。"""
     return key.id if isinstance(key, ApiKey) else None
 
 
@@ -182,7 +180,7 @@ def list_pending(
     request: Request,
     limit: int = Query(default=10, ge=1, le=100),
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*READ_SCOPES)),
+    key=Depends(require(Action.AGENT_READ)),
 ):
     """列出等着外部处理的素材（未认领 / 租约已过期且未用尽次数）。
 
@@ -233,7 +231,7 @@ def get_packet(
     max_chars: int | None = Query(default=None, description="转录字符上限（不得超过 60000）"),
     comment_limit: int = Query(default=breakdown_packet.DEFAULT_COMMENT_LIMIT, ge=0, le=100),
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*READ_SCOPES)),
+    key=Depends(require(Action.AGENT_READ)),
 ):
     """取料包（不认领，不建租约）。适合先看料再决定要不要接。"""
     t0 = time.time()
@@ -261,7 +259,7 @@ def claim(
     agent_name: str = Query(default="", description="执行方名字，用于报告留痕与 UI 展示"),
     max_chars: int | None = Query(default=None),
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*WRITE_SCOPES)),
+    key=Depends(require(Action.AGENT_BREAKDOWN)),
 ):
     """认领一条素材：返回租约 + 完整料包（一次调用拿全，避免二次往返丢上下文）。"""
     t0 = time.time()
@@ -305,7 +303,7 @@ def submit_report(
     body: ReportIn,
     request: Request,
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*WRITE_SCOPES)),
+    key=Depends(require(Action.AGENT_BREAKDOWN)),
 ):
     """回传报告：必须带认领时拿到的 ``lease_token``。"""
     t0 = time.time()
@@ -352,7 +350,7 @@ def release(
     body: ReleaseIn,
     request: Request,
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*WRITE_SCOPES)),
+    key=Depends(require(Action.AGENT_BREAKDOWN)),
 ):
     """主动放弃认领：素材回到待处理队列，次数保留。"""
     t0 = time.time()
@@ -374,7 +372,7 @@ def release(
 @router.get("/contract", response_class=PlainTextResponse)
 def get_contract(
     request: Request,
-    key=Depends(api_auth.require_admin_or_scope(*READ_SCOPES)),
+    key=Depends(require(Action.AGENT_READ)),
 ):
     """渲染好的输出契约（文本）。MCP ``breakdown://contract`` 直接转发它。
 
@@ -389,7 +387,7 @@ def get_contract(
 def get_hook_criteria(
     request: Request,
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*READ_SCOPES)),
+    key=Depends(require(Action.AGENT_READ)),
 ):
     """当前生效的判据表（用户在设置页改过就以平台为准）。"""
     settings_map = get_breakdown_settings(db)
@@ -415,7 +413,7 @@ def get_hook_criteria(
 def manifest(
     request: Request,
     db: Session = Depends(get_db),
-    key=Depends(api_auth.require_admin_or_scope(*READ_SCOPES)),
+    key=Depends(require(Action.AGENT_READ)),
 ):
     """工具 / 资源 / scope 清单。
 

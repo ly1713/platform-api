@@ -3,21 +3,21 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.core import security
 from app.db import get_db
 from app.models import ContentItem
 from app.modules.article_import import ArticleImportError
 from app.services.import_service import import_wechat_article
 from app import schemas
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api/imports", tags=["imports"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api/imports", tags=["imports"])
 
 
 class ArticleImportIn(BaseModel):
     url: str
 
 
-@router.post("/wechat-article", response_model=schemas.ArticleImportOut)
+@router.post("/wechat-article", response_model=schemas.ArticleImportOut, dependencies=[Depends(require(Action.IMPORT_MANAGE))])
 async def import_article(body: ArticleImportIn, db: Session = Depends(get_db)):
     """导入单篇微信公众号文章。重复导入同一篇返回既有素材。"""
     try:

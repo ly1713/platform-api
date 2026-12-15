@@ -22,8 +22,9 @@ from app.core.process_settings import (
 from app.core.scheduler import scheduler
 from app.db import get_db
 from app.models import StorageRoot, SystemSetting
+from app.core.authz import Action, require
 
-router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(security.require_admin)])
+router = APIRouter(prefix="/api/system", tags=["system"])
 
 # 公开只读：版本信息不敏感，用于"我装的是哪版 / DB 是否同步"，无需登录。
 public_router = APIRouter(prefix="/api/system", tags=["system"])
@@ -67,7 +68,7 @@ def get_capabilities():
     return {"capabilities": [c.as_dict() for c in runtime_capabilities()]}
 
 
-@router.get("/update/check", response_model=schemas.UpdateCheckOut)
+@router.get("/update/check", response_model=schemas.UpdateCheckOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 async def check_update():
     """检查是否有新版本（只读查询 GitHub Releases）。"""
     from app.core import version_upgrade
@@ -76,7 +77,7 @@ async def check_update():
     return await version_upgrade.check_latest(current=current, repo=settings.update_repo)
 
 
-@router.get("/update/status", response_model=schemas.UpdateStatusOut)
+@router.get("/update/status", response_model=schemas.UpdateStatusOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def update_status():
     """一键升级是否可用（是否配置了 updater 边车）。"""
     from app.core.version import load_build_info
@@ -100,7 +101,7 @@ class UpgradeIn(BaseModel):
         return value
 
 
-@router.get("/upgrade/status", response_model=schemas.UpgradeStatusOut)
+@router.get("/upgrade/status", response_model=schemas.UpgradeStatusOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 async def upgrade_status():
     """代理 updater 的升级进度（前端轮询用）。
 
@@ -122,7 +123,7 @@ async def upgrade_status():
         return {"enabled": True, "busy": True, "job": None, "restarting": True}
 
 
-@router.post("/upgrade", response_model=schemas.OkOut)
+@router.post("/upgrade", response_model=schemas.OkOut, dependencies=[Depends(require(Action.UPGRADE_RUN))])
 async def trigger_upgrade(body: UpgradeIn):
     """触发一键升级（调 updater 边车）。
 
@@ -159,7 +160,7 @@ class StorageRootIn(BaseModel):
     is_default: bool = False
 
 
-@router.get("/storage-roots", response_model=list[schemas.StorageRootOut])
+@router.get("/storage-roots", response_model=list[schemas.StorageRootOut], dependencies=[Depends(require(Action.SYSTEM_READ))])
 def list_storage_roots(db: Session = Depends(get_db)):
     roots = db.scalars(select(StorageRoot).order_by(StorageRoot.id)).all()
     out = []
@@ -171,7 +172,7 @@ def list_storage_roots(db: Session = Depends(get_db)):
     return out
 
 
-@router.post("/storage-roots", response_model=schemas.StorageRootCreatedOut)
+@router.post("/storage-roots", response_model=schemas.StorageRootCreatedOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def create_storage_root(body: StorageRootIn, db: Session = Depends(get_db)):
     try:
         path = storage.validate_root_path(body.path)
@@ -193,7 +194,7 @@ def create_storage_root(body: StorageRootIn, db: Session = Depends(get_db)):
     return {"id": root.id, "available": ok, "detail": detail}
 
 
-@router.delete("/storage-roots/{root_id}", status_code=200, response_model=schemas.OkOut)
+@router.delete("/storage-roots/{root_id}", status_code=200, response_model=schemas.OkOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def delete_storage_root(root_id: int, db: Session = Depends(get_db)):
     from app.services.storage_lifecycle import StorageRootInUse, delete_root
 
@@ -206,7 +207,7 @@ def delete_storage_root(root_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.get("/storage-roots/orphans", response_model=schemas.OrphanReportOut)
+@router.get("/storage-roots/orphans", response_model=schemas.OrphanReportOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def storage_orphans(root_id: int | None = None, db: Session = Depends(get_db)):
     """只读孤儿文件报告；管理员据此决定是否人工清理。"""
     from app.services.storage_lifecycle import scan_orphan_files
@@ -215,7 +216,7 @@ def storage_orphans(root_id: int | None = None, db: Session = Depends(get_db)):
 
 
 # ---------- 目录浏览（存储根可视化选择；只读） ----------
-@router.get("/fs/roots", response_model=schemas.FsRootsOut)
+@router.get("/fs/roots", response_model=schemas.FsRootsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def list_fs_roots():
     """允许浏览的根清单（白名单）。前端「选择目录」用它做根快捷入口。
 
@@ -224,7 +225,7 @@ def list_fs_roots():
     return {"roots": fs_browse.allowed_roots()}
 
 
-@router.get("/fs/list", response_model=schemas.FsListOut)
+@router.get("/fs/list", response_model=schemas.FsListOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def list_fs_dir(path: str = ""):
     """列出某目录下的子目录（仅目录，不含文件）。越界/不存在返回 400。
 
@@ -244,7 +245,7 @@ _PUBLIC_SETTINGS = ()
 _REJECTED_SECRET_SETTINGS = {"llm_api_key", "llm_base_url", "llm_model"}
 
 
-@router.get("/settings")
+@router.get("/settings", dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_settings(db: Session = Depends(get_db)):
     from app.core import crypto
 
@@ -254,7 +255,7 @@ def get_settings(db: Session = Depends(get_db)):
     return out
 
 
-@router.put("/settings")
+@router.put("/settings", dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_settings(body: dict, db: Session = Depends(get_db)):
     rejected = _REJECTED_SECRET_SETTINGS & set(body)
     if rejected:
@@ -281,7 +282,7 @@ def update_settings(body: dict, db: Session = Depends(get_db)):
 
 
 # ---------- AI 任务运行时段 ----------
-@router.get("/ai-schedule", response_model=schemas.AiScheduleOut)
+@router.get("/ai-schedule", response_model=schemas.AiScheduleOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_ai_schedule_api(db: Session = Depends(get_db)):
     """AI 任务可运行的时段、当前是否开放以及下一次开放时间。"""
     from app.core.ai_schedule import ai_schedule_status, get_ai_schedule
@@ -289,7 +290,7 @@ def get_ai_schedule_api(db: Session = Depends(get_db)):
     return ai_schedule_status(get_ai_schedule(db))
 
 
-@router.put("/ai-schedule", response_model=schemas.AiScheduleUpdateOut)
+@router.put("/ai-schedule", response_model=schemas.AiScheduleUpdateOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_ai_schedule_api(body: dict, db: Session = Depends(get_db)):
     """保存 AI 时段。先完整校验再写入，非法配置返回 422。"""
     from app.core.ai_schedule import (
@@ -355,14 +356,14 @@ _COMMENT_SPECS = {
 }
 
 
-@router.get("/comment-settings", response_model=schemas.CommentSettingsOut)
+@router.get("/comment-settings", response_model=schemas.CommentSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_comment_settings_api(db: Session = Depends(get_db)):
     from app.core.comment_settings import get_comment_settings
 
     return get_comment_settings(db)
 
 
-@router.put("/comment-settings", response_model=schemas.OkOut)
+@router.put("/comment-settings", response_model=schemas.OkOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_comment_settings_api(body: dict, db: Session = Depends(get_db)):
     """写入评论抓取配置。先全量校验再落库：任一越界值返回 422，不做部分写入。"""
     from app.core.comment_settings import COMMENT_KEYS
@@ -388,14 +389,14 @@ def update_comment_settings_api(body: dict, db: Session = Depends(get_db)):
 
 
 # ---------- 视频理解执行器（谁来做这一步） ----------
-@router.get("/understand-settings", response_model=schemas.UnderstandSettingsOut)
+@router.get("/understand-settings", response_model=schemas.UnderstandSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_understand_settings_api(db: Session = Depends(get_db)):
     from app.core.understand_settings import get_understand_settings
 
     return get_understand_settings(db)
 
 
-@router.put("/understand-settings", response_model=schemas.UnderstandSettingsUpdateOut)
+@router.put("/understand-settings", response_model=schemas.UnderstandSettingsUpdateOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_understand_settings_api(body: dict, db: Session = Depends(get_db)):
     """写入视频理解执行器配置。先全量校验再落库：非法值 422，不做部分写入。
 
@@ -448,14 +449,14 @@ def update_understand_settings_api(body: dict, db: Session = Depends(get_db)):
 
 
 # ---------- 爆款拆解配置（提示词 + 爆款判定阈值） ----------
-@router.get("/breakdown-settings", response_model=schemas.BreakdownSettingsOut)
+@router.get("/breakdown-settings", response_model=schemas.BreakdownSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_breakdown_settings_api(db: Session = Depends(get_db)):
     from app.core.breakdown_settings import get_breakdown_settings
 
     return get_breakdown_settings(db)
 
 
-@router.put("/breakdown-settings", response_model=schemas.BreakdownSettingsUpdateOut)
+@router.put("/breakdown-settings", response_model=schemas.BreakdownSettingsUpdateOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_breakdown_settings_api(body: dict, db: Session = Depends(get_db)):
     """写入爆款拆解配置（含自动拆解阀门）。先全量校验再落库：非法值返回 422，不做部分写入。"""
     import math
@@ -543,14 +544,14 @@ def update_breakdown_settings_api(body: dict, db: Session = Depends(get_db)):
 
 
 # ---------- 同步频率 / 批量配置（照抄抖小云：随机时间 + 每次数量范围） ----------
-@router.get("/sync-settings", response_model=schemas.SyncSettingsOut)
+@router.get("/sync-settings", response_model=schemas.SyncSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_sync_settings_api(db: Session = Depends(get_db)):
     from app.core.sync_settings import get_sync_settings
 
     return get_sync_settings(db)
 
 
-@router.put("/sync-settings", response_model=schemas.SyncSettingsUpdateOut)
+@router.put("/sync-settings", response_model=schemas.SyncSettingsUpdateOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_sync_settings_api(body: dict, db: Session = Depends(get_db)):
     """写入同步频率配置。先全量收敛到合法区间再落库（min>max 自动交换、越界钳制）。"""
     from app.core.sync_settings import (
@@ -657,7 +658,7 @@ _PROCESS_STRUCT_STORE = {
 }
 
 
-@router.get("/process-settings", response_model=schemas.ProcessSettingsOut)
+@router.get("/process-settings", response_model=schemas.ProcessSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_process_settings_api(db: Session = Depends(get_db)):
     """返回门控参数 + 类型目录 + 类型提示词 + 通用维度（设置页展示用）。"""
     from app.core.process_settings import (
@@ -674,7 +675,7 @@ def get_process_settings_api(db: Session = Depends(get_db)):
     return out
 
 
-@router.put("/process-settings", response_model=schemas.OkOut)
+@router.put("/process-settings", response_model=schemas.OkOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
 def update_process_settings_api(body: dict, db: Session = Depends(get_db)):
     """写入分档加工配置。先全量校验再落库：任一非法值返回 422，不做部分写入。"""
     from app.core.process_settings import PROCESS_KEYS
@@ -704,7 +705,7 @@ def update_process_settings_api(body: dict, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.get("/diagnostics", response_model=schemas.DiagnosticsOut)
+@router.get("/diagnostics", response_model=schemas.DiagnosticsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def diagnostics(db: Session = Depends(get_db)):
     checks: list[dict] = []
 
