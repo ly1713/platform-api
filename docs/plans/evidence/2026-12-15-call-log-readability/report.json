@@ -1,0 +1,441 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "调用日志渲染出行",
+      "ok": true,
+      "detail": 19
+    },
+    {
+      "name": "折叠态每行 ≤ 90px",
+      "ok": true,
+      "detail": 62
+    },
+    {
+      "name": "结果列全是中文结果（成功/失败/被拒绝），不是 ok/error/denied",
+      "ok": true,
+      "detail": [
+        "失败",
+        "成功",
+        "被拒绝"
+      ]
+    },
+    {
+      "name": "「谁在调」不是裸数字 Key 编号",
+      "ok": true,
+      "detail": [
+        "已删除的 Key #1",
+        "已删除的 Key #2",
+        "已删除的 Key #3",
+        "管理员网页会话",
+        "验收助手 163435"
+      ]
+    },
+    {
+      "name": "主行参数没有 None 或 key=value 原始串",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "耗时是人话（毫秒 / 秒 / 不到 1 毫秒）",
+      "ok": true,
+      "detail": [
+        "1 毫秒",
+        "13 毫秒",
+        "2 毫秒",
+        "24 毫秒",
+        "26 毫秒",
+        "275 毫秒",
+        "28 毫秒",
+        "3 毫秒",
+        "32 毫秒",
+        "4 毫秒",
+        "44 毫秒",
+        "5 毫秒",
+        "9 毫秒"
+      ]
+    },
+    {
+      "name": "带名字的 Key 在日志里显示名字",
+      "ok": true,
+      "detail": 5
+    },
+    {
+      "name": "能看到「查看账号列表」这种中文动作名",
+      "ok": true,
+      "detail": [
+        "回传拆解报告",
+        "搜索素材库",
+        "查看素材详情",
+        "查看账号列表"
+      ]
+    },
+    {
+      "name": "参数翻成人话：平台：抖音 · 关键词：露营 · 排序：最新入库",
+      "ok": true,
+      "detail": [
+        "",
+        "平台：抖音 · 关键词：露营 · 排序：最新入库",
+        "排序：最新入库",
+        "素材 #96",
+        "素材 #999999999"
+      ]
+    },
+    {
+      "name": "素材编号显示成「素材 #999999999」",
+      "ok": true,
+      "detail": [
+        "",
+        "平台：抖音 · 关键词：露营 · 排序：最新入库",
+        "排序：最新入库",
+        "素材 #96",
+        "素材 #999999999"
+      ]
+    },
+    {
+      "name": "失败记录显示「失败」",
+      "ok": true,
+      "detail": [
+        "被拒绝",
+        "成功",
+        "失败",
+        "成功",
+        "成功"
+      ]
+    },
+    {
+      "name": "被拒绝记录显示「被拒绝」",
+      "ok": true,
+      "detail": [
+        "被拒绝",
+        "成功",
+        "失败",
+        "成功",
+        "成功"
+      ]
+    },
+    {
+      "name": "管理员网页会话显示成「管理员网页会话」",
+      "ok": true,
+      "detail": [
+        "已删除的 Key #1",
+        "已删除的 Key #2",
+        "已删除的 Key #3",
+        "管理员网页会话",
+        "验收助手 163435"
+      ]
+    },
+    {
+      "name": "管理员会话的参数翻成「条数：20」",
+      "ok": true,
+      "detail": [
+        "条数：20"
+      ]
+    },
+    {
+      "name": "点行能展开详情",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "展开行 ≤ 280px 且不超过视口三分之一",
+      "ok": true,
+      "detail": 79
+    },
+    {
+      "name": "展开区没有横向溢出",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "展开区列出工具标识 / 原始参数 / 调用方 / 记录编号",
+      "ok": true,
+      "detail": [
+        "原始参数",
+        "工具标识",
+        "耗时",
+        "记录编号",
+        "调用方"
+      ]
+    },
+    {
+      "name": "原始参数原样保留（含 cat=None），排错的人还能查",
+      "ok": true,
+      "detail": "platform=douyin kw=露营 cat=None sort=latest"
+    },
+    {
+      "name": "工具标识仍是原始英文（search_assets）",
+      "ok": true,
+      "detail": "search_assets"
+    },
+    {
+      "name": "动作说明取自后端清单",
+      "ok": true,
+      "detail": "搜索素材库内容及其加工状态"
+    },
+    {
+      "name": "调用方写全名字 + 编号 + 前缀",
+      "ok": true,
+      "detail": "验收助手 163435（前缀 sk-qamjHa_…，编号 #9）"
+    },
+    {
+      "name": "再点收起，详情行消失",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "失败记录展开有一句解释",
+      "ok": true,
+      "detail": "失败：这次调用没有完成。日志只记录成败与耗时，不含错误原文；需要排查时请对照同一时间的服务端日志。"
+    },
+    {
+      "name": "被拒绝记录展开有一句解释",
+      "ok": true,
+      "detail": "被拒绝：通常是因为 Key 没有对应权限、素材已被别的智能体认领，或认领 / 次数对不上。日志只记录结果，不记拒绝原因。"
+    },
+    {
+      "name": "按结果=失败筛选：只剩失败记录",
+      "ok": true,
+      "detail": [
+        3,
+        19
+      ]
+    },
+    {
+      "name": "筛选后计数写成「共 N 条（全部 M 条）」",
+      "ok": true,
+      "detail": [
+        "共 19 条",
+        "共 3 条（全部 19 条）"
+      ]
+    },
+    {
+      "name": "筛选为空时给出空态说明和「清除筛选」",
+      "ok": true,
+      "detail": "没有符合筛选条件的记录\n\n换一个结果或 Key 试试，也可以清除筛选看全部。\n\n清除筛选"
+    },
+    {
+      "name": "点「清除筛选」恢复全部记录",
+      "ok": true,
+      "detail": [
+        19,
+        19,
+        "共 19 条"
+      ]
+    },
+    {
+      "name": "按 Key 筛选：只剩这把 Key 的记录",
+      "ok": true,
+      "detail": [
+        5,
+        5,
+        [
+          "验收助手 163435"
+        ]
+      ]
+    },
+    {
+      "name": "点下拉框的清除按钮也能恢复",
+      "ok": true,
+      "detail": [
+        19,
+        19
+      ]
+    },
+    {
+      "name": "390px 下整页没有横向溢出",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "tableScrolls": true,
+        "leadVisible": true
+      }
+    },
+    {
+      "name": "390px 下表格在自己的容器里横向滚动",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "tableScrolls": true,
+        "leadVisible": true
+      }
+    },
+    {
+      "name": "390px 下展开详情不横向溢出",
+      "ok": true,
+      "detail": {
+        "docOverflowX": 0,
+        "detailOverflowX": 0,
+        "height": 101
+      }
+    }
+  ],
+  "skipped": [],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "target": {
+    "seeded": {
+      "key_id": 9,
+      "key_name": "验收助手 163435",
+      "asset_id": 96,
+      "denied_seeded": true
+    },
+    "collapsed": [
+      {
+        "who": "管理员网页会话",
+        "action": "查看待拆解素材",
+        "params": "条数：20",
+        "status": "成功",
+        "duration": "4 毫秒",
+        "height": 62
+      },
+      {
+        "who": "验收助手 163435",
+        "action": "回传拆解报告",
+        "params": "素材 #96",
+        "status": "被拒绝",
+        "duration": "4 毫秒",
+        "height": 62
+      },
+      {
+        "who": "验收助手 163435",
+        "action": "搜索素材库",
+        "params": "排序：最新入库",
+        "status": "成功",
+        "duration": "5 毫秒",
+        "height": 62
+      },
+      {
+        "who": "验收助手 163435",
+        "action": "查看素材详情",
+        "params": "素材 #999999999",
+        "status": "失败",
+        "duration": "2 毫秒",
+        "height": 62
+      },
+      {
+        "who": "验收助手 163435",
+        "action": "搜索素材库",
+        "params": "平台：抖音 · 关键词：露营 · 排序：最新入库",
+        "status": "成功",
+        "duration": "5 毫秒",
+        "height": 62
+      },
+      {
+        "who": "验收助手 163435",
+        "action": "查看账号列表",
+        "params": "",
+        "status": "成功",
+        "duration": "3 毫秒",
+        "height": 52
+      },
+      {
+        "who": "已删除的 Key #3",
+        "action": "查看模型列表",
+        "params": "",
+        "status": "成功",
+        "duration": "4 毫秒",
+        "height": 52
+      },
+      {
+        "who": "已删除的 Key #3",
+        "action": "查看模型列表",
+        "params": "",
+        "status": "成功",
+        "duration": "2 毫秒",
+        "height": 52
+      },
+      {
+        "who": "已删除的 Key #3",
+        "action": "导入模型",
+        "params": "",
+        "status": "成功",
+        "duration": "24 毫秒",
+        "height": 52
+      },
+      {
+        "who": "已删除的 Key #3",
+        "action": "查看模型供应商",
+        "params": "",
+        "status": "成功",
+        "duration": "1 毫秒",
+        "height": 52
+      },
+      {
+        "who": "已删除的 Key #3",
+        "action": "查看模型列表",
+        "params": "",
+        "status": "成功",
+        "duration": "1 毫秒",
+        "height": 52
+      },
+      {
+        "who": "已删除的 Key #3",
+        "action": "添加模型供应商",
+        "params": "",
+        "status": "成功",
+        "duration": "28 毫秒",
+        "height": 52
+      }
+    ],
+    "expanded": {
+      "text": "搜索素材库内容及其加工状态 工具标识 search_assets 原始参数 platform=douyin kw=露营 cat=None sort=latest 调用方 验收助手 163435（前缀 sk-qamjHa_…，编号 #9） 耗时 5 毫秒 记录编号 #45",
+      "facts": [
+        {
+          "k": "工具标识",
+          "v": "search_assets"
+        },
+        {
+          "k": "原始参数",
+          "v": "platform=douyin kw=露营 cat=None sort=latest"
+        },
+        {
+          "k": "调用方",
+          "v": "验收助手 163435（前缀 sk-qamjHa_…，编号 #9）"
+        },
+        {
+          "k": "耗时",
+          "v": "5 毫秒"
+        },
+        {
+          "k": "记录编号",
+          "v": "#45"
+        }
+      ],
+      "summary": "搜索素材库内容及其加工状态",
+      "note": "",
+      "height": 79,
+      "docOverflowX": 0,
+      "detailOverflowX": 0
+    },
+    "note_失败": "失败：这次调用没有完成。日志只记录成败与耗时，不含错误原文；需要排查时请对照同一时间的服务端日志。",
+    "note_被拒绝": "被拒绝：通常是因为 Key 没有对应权限、素材已被别的智能体认领，或认领 / 次数对不上。日志只记录结果，不记拒绝原因。",
+    "filter_failed": {
+      "rows": 3,
+      "badge": "共 3 条（全部 19 条）",
+      "statuses": [
+        "失败"
+      ]
+    },
+    "empty_filtered": "没有符合筛选条件的记录\n\n换一个结果或 Key 试试，也可以清除筛选看全部。\n\n清除筛选",
+    "filter_key": {
+      "key": "验收助手 163435",
+      "rows": 5,
+      "who": [
+        "验收助手 163435"
+      ]
+    },
+    "narrow": {
+      "docOverflowX": 0,
+      "tableScrolls": true,
+      "leadVisible": true
+    },
+    "narrow_detail": {
+      "docOverflowX": 0,
+      "detailOverflowX": 0,
+      "height": 101
+    },
+    "seeded_key_revoked": true
+  }
+}
