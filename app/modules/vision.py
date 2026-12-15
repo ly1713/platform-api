@@ -230,6 +230,8 @@ async def understand(
         "mime": mime_type,
         "transport": "gemini_inline" if name == "gemini" else "openai_video_url",
         "timeout": timeout,
+        # 视频理解历来用低温求稳定；温度是否真的发给上游由模型能力决定。
+        "temperature": 0.2,
     }
     result = await call_model(
         request=request,

@@ -136,6 +136,9 @@ class ManualCapabilityBody(BaseModel):
 class AssignmentBody(BaseModel):
     primary_model_id: int | None = None
     fallback_model_id: int | None = None
+    # 显式「留空」意图（FE11）：true = 明确选择留空，false = 明确指定模型。
+    # 旧客户端不传时保持兼容：两槽皆空即视为留空。
+    left_empty: bool | None = None
 
 
 def _api_log(db: Session, actor, tool: str, status: str, started: float) -> None:
@@ -1324,6 +1327,11 @@ def update_assignment(
         raise HTTPException(status_code=422, detail="未知工作类型")
     if body.primary_model_id is not None and body.primary_model_id == body.fallback_model_id:
         raise HTTPException(status_code=422, detail="主模型和备用模型不能相同")
+    has_model = body.primary_model_id is not None or body.fallback_model_id is not None
+    if body.left_empty is True and has_model:
+        raise HTTPException(status_code=422, detail="left_empty=true 时不能同时指定模型")
+    if body.left_empty is False and not has_model:
+        raise HTTPException(status_code=422, detail="left_empty=false 时必须至少指定一个模型")
     models: dict[int, AiModel] = {}
     for model_id in (body.primary_model_id, body.fallback_model_id):
         if model_id is None:
@@ -1349,7 +1357,7 @@ def update_assignment(
     # 就不再是留空。没有这一次写入，自动推荐与星算自动配置会在下次后台任务里
     # 把用户刚清掉的模型又填回来。
     assignment.left_empty = (
-        body.primary_model_id is None and body.fallback_model_id is None
+        bool(body.left_empty) if body.left_empty is not None else not has_model
     )
     db.commit()
     _api_log(db, actor, "model_access.update_assignment", "ok", started)

@@ -221,6 +221,19 @@ def _coerce_conf(value: object) -> float:
     return max(0.0, min(1.0, num))
 
 
+def _optional_conf(value: object) -> float | None:
+    """可空置信度：缺失/非法返回 ``None``，不伪造成 0（MOD8）。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if num != num or num in (float("inf"), float("-inf")):
+        return None
+    return max(0.0, min(1.0, num))
+
+
 # --------------------------------------------------------------------------- 路径 / 压缩
 
 
@@ -622,7 +635,7 @@ async def _understand_video(
                 "end": chunk.end,
                 "summary": parsed.get("summary") if isinstance(parsed.get("summary"), str) else "",
                 "dimensions": parsed.get("dimensions") if isinstance(parsed.get("dimensions"), dict) else {},
-                "confidence": _coerce_conf(parsed.get("confidence")),
+                "confidence": _optional_conf(parsed.get("confidence")),
             }
         )
         usages.append(result.get("usage") or {})
@@ -699,7 +712,15 @@ async def _rollup(
         {
             "summary": " ".join(summaries)[:300],
             "dimensions": dims,
-            "confidence": min((p.get("confidence") or 0) for p in parts) if parts else 0,
+            "confidence": (
+                min(
+                    p["confidence"]
+                    for p in parts
+                    if isinstance(p.get("confidence"), (int, float))
+                )
+                if any(isinstance(p.get("confidence"), (int, float)) for p in parts)
+                else None
+            ),
         },
         {},
     )
@@ -938,7 +959,7 @@ async def run_understand(
         dims = {str(k): v for k, v in dims.items()}
         # 提示词要求模型给出 confidence。之前解析完就丢掉了，导致拆解无法判断
         # 「这段画面描述是看清了还是猜的」，只能一律当事实引用。
-        understanding_confidence = _coerce_conf(parsed.get("confidence"))
+        understanding_confidence = _optional_conf(parsed.get("confidence"))
 
         existing = db.scalar(select(VideoUnderstanding).where(VideoUnderstanding.asset_id == asset_id))
         if existing is None:
@@ -954,17 +975,26 @@ async def run_understand(
         existing.moments = moments or None
         existing.chunk_count = len(chunk_plan) or 1
         existing.chunk_plan = [_chunk_dict(c) for c in chunk_plan] or None
-        if funnel.get("enabled"):
-            existing.routing = {**existing.routing, "prefilter": funnel}
         existing.dimensions = dims
         existing.summary = summary
         existing.timeline = timeline
         existing.model = parsed.get("_model") or ""
         existing.prompt_version = f"{_PROMPT_VERSION}:{category}"
         existing.usage = usage
-        existing.routing = {
-            key: value for key, value in routed.items() if isinstance(value, dict)
+        # 先保留旧路由并合并本次 routed，再补漏斗统计——不能反过来用 routed
+        # 整体覆盖，否则 prefilter 的统计会在落库前被冲掉（MOD9）。
+        existing_routing = existing.routing if isinstance(existing.routing, dict) else {}
+        merged_routing = {
+            key: value
+            for key, value in existing_routing.items()
+            if isinstance(value, dict)
         }
+        merged_routing.update(
+            {key: value for key, value in routed.items() if isinstance(value, dict)}
+        )
+        if funnel.get("enabled"):
+            merged_routing["prefilter"] = funnel
+        existing.routing = merged_routing
         existing.status = "done"
         existing.error = ""
 

@@ -509,6 +509,21 @@ def capabilities_of(model: AiModel, provider: AiProvider | None = None) -> dict:
             )
         else:
             same_probe = True
+        if source == "manual_override":
+            # 手工覆盖是用户的明确判断，只受「生效协议变了」影响：连接配置
+            # （config_revision）或探针升级、重新检测都不该把手工结论打回 stale（MOD4）。
+            # 协议变了不销毁设置，只是本次按不可用返回；原记录仍留在库里，
+            # 协议改回去后自动恢复。
+            if same_protocol:
+                out[name] = item
+            else:
+                stale = dict(item)
+                stale["value"] = False
+                stale["source"] = "stale"
+                stale["protocol_changed"] = True
+                stale["detail"] = "模型协议已变更，需重新检测"
+                out[name] = stale
+            continue
         if source not in trusted_sources or not (same_revision and same_protocol and same_probe):
             # 过期的实测结论：能力表有依据就用它顶上，别把「探针自己判错了」显示成
             # 「这个模型不能用」。人工标记不受版本影响，走不到这里。
@@ -546,6 +561,41 @@ def capabilities_of(model: AiModel, provider: AiProvider | None = None) -> dict:
         if fallback is not None:
             out[name] = fallback
     return out
+
+
+def effective_capabilities(model: AiModel, provider: AiProvider | None = None) -> dict:
+    """运行时唯一的能力解析入口（MOD4）。
+
+    在 ``capabilities_of`` 的基础上补齐请求序列化真正需要的 ``temperature``：
+    优先用模型行里显式记录的维度，其次查能力表（内置表 / 已缓存目录，不联网）。
+    """
+    caps = capabilities_of(model, provider)
+    if "temperature" in caps:
+        return caps
+    raw = model.capabilities if isinstance(model.capabilities, dict) else {}
+    item = raw.get("temperature")
+    if isinstance(item, dict) and isinstance(item.get("value"), bool):
+        caps["temperature"] = dict(item)
+        return caps
+    from app.services import model_catalog
+
+    supported = model_catalog.temperature_of_sync(getattr(model, "model_key", ""))
+    if supported is not None:
+        caps["temperature"] = {
+            "value": bool(supported),
+            "source": "catalog",
+            "detail": "能力表结论："
+            + ("支持自定义 temperature" if supported else "不接受自定义 temperature，请求将剔除该参数"),
+        }
+    return caps
+
+
+def temperature_support(model: AiModel, provider: AiProvider | None = None) -> bool | None:
+    """返回 ``True``/``False``/``None``（未知，照原样发送）。"""
+    item = effective_capabilities(model, provider).get("temperature")
+    if isinstance(item, dict) and isinstance(item.get("value"), bool):
+        return bool(item["value"])
+    return None
 
 
 def _model_usable(
@@ -1019,34 +1069,53 @@ class ModelAccessService:
             api_key = str(decrypt_credential(provider.api_key_encrypted).get("api_key") or "")
         # 生效协议：模型级覆盖优先，未设置则继承供应商。
         effective_protocol = model_protocols.resolve_protocol(model, provider)
+        # 唯一入口：所有调用方（理解/拆解/分类/视觉/探测）都先把请求归一成
+        # ModelRequest，再按能力解析结果序列化；timeout 等平台键只在本层消费。
+        req = model_protocols.ModelRequest.coerce(request)
+        caps = effective_capabilities(model, provider)
+        temp_cap = caps.get("temperature") if isinstance(caps, dict) else None
+        supports_temperature = (
+            bool(temp_cap.get("value"))
+            if isinstance(temp_cap, dict) and isinstance(temp_cap.get("value"), bool)
+            else None
+        )
         if video_request:
+            transport = req.transport or model_protocols.normalize_transport(
+                effective_protocol, None
+            )
             built = model_protocols.video_request(
                 provider,
                 model.model_key,
-                request["video_b64"],
-                request["messages"][-1]["content"],
-                transport=request.get("transport")
-                or model_protocols.normalize_transport(effective_protocol, None),
+                req.video_b64,
+                req.messages[-1].get("content", "") if req.messages else "",
+                transport=transport,
                 api_key=api_key,
-                mime=request.get("mime") or "video/mp4",
+                mime=req.mime,
                 protocol=effective_protocol,
+                request=req,
+                supports_temperature=supports_temperature,
             )
         else:
+            transport = ""
             built = model_protocols.chat_request(
-                provider, model.model_key, request, api_key=api_key, protocol=effective_protocol
+                provider,
+                model.model_key,
+                req,
+                api_key=api_key,
+                protocol=effective_protocol,
+                supports_temperature=supports_temperature,
             )
-        raw = await model_protocols.send_request(built, timeout=float(request.get("timeout", 90)))
+        raw = await model_protocols.send_request(built, timeout=req.timeout)
         response_protocol = (
             "gemini"
-            if video_request and (request.get("transport") or "") == "gemini_inline"
+            if video_request and transport == "gemini_inline"
             else effective_protocol
         )
-        parsed_response = model_protocols.parse_chat_response(response_protocol, raw)
-        candidate = parse_result(parsed_response["text"])
+        parsed_response = model_protocols.parse_model_response(response_protocol, raw)
+        candidate = parse_result(parsed_response.text)
         if validate_result is not None:
             validate_result(candidate)
-        usage = parsed_response.get("usage") if isinstance(parsed_response.get("usage"), dict) else {}
-        return candidate, usage
+        return candidate, parsed_response.usage
 
     def _start_attempt(
         self,

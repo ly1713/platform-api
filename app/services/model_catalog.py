@@ -379,6 +379,32 @@ async def lookup_many(model_keys: Iterable[str]) -> dict[str, CatalogEntry | Non
     return {key: await lookup(key, index=index) for key in model_keys}
 
 
+def temperature_of_sync(model_key: str) -> bool | None:
+    """同步查「该型号是否接受自定义 temperature」：内置表或已加载缓存，绝不联网。
+
+    运行时请求构造（``ModelAccessService._invoke``）在同步函数里决定是否带
+    temperature，不能 await 拉远端目录。内置表覆盖本实例在用的型号；远端目录
+    已有缓存就顺手用上，没有则返回 ``None``（照原样发送）。
+    """
+    key = (model_key or "").strip()
+    if not key:
+        return None
+    row = BUILTIN_ROWS.get(key)
+    if row is not None:
+        value = row.get("temperature")
+        return value if isinstance(value, bool) else None
+    table = _cache.get("index")
+    if not isinstance(table, dict):
+        return None
+    records = table.get(_norm(key))
+    if not records:
+        return None
+    entry = _entry_from_records(records)
+    if entry is None or not isinstance(entry.temperature, bool):
+        return None
+    return entry.temperature
+
+
 def describe(entry: CatalogEntry | None) -> str:
     """给页面/日志用的一句话依据说明。"""
     if entry is None:

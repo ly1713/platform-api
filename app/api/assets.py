@@ -957,7 +957,7 @@ def get_understanding(asset_id: int, db: Session = Depends(get_db)):
         "category_confidence": row.category_confidence,
         "category_reason": row.category_reason,
         "low_confidence": row.low_confidence,
-        "understanding_confidence": row.understanding_confidence or 0,
+        "understanding_confidence": row.understanding_confidence,
         "evidence_class": row.evidence_class or "words",
         "signals": row.signals,
         "moments": row.moments or [],
@@ -974,19 +974,34 @@ def get_understanding(asset_id: int, db: Session = Depends(get_db)):
 
 
 def _breakdown_payload(db: Session, row: ViralBreakdown) -> dict:
-    """把 ViralBreakdown 行序列化为 API 响应（含报告全部字段与认领状态）。"""
+    """把 ViralBreakdown 行序列化为 API 响应（含报告全部字段与认领状态）。
+
+    历史/外部数据里的 sections 可能是旧形状或坏类型（MOD7）：读出时先经
+    ``normalize_sections`` 归一，坏数据保留在 ``raw`` 扩展位而不是让端点 500。
+    """
+    from app.core.breakdown_contract import normalize_sections
+
+    raw_sections = row.sections if isinstance(row.sections, dict) else {}
+    sections = normalize_sections(raw_sections)
+    if "hook_matches" in raw_sections:
+        sections["hook_matches"] = (
+            raw_sections["hook_matches"] if isinstance(raw_sections["hook_matches"], list) else []
+        )
+    if not isinstance(row.sections, dict) and row.sections not in (None, "", {}):
+        # 整块 sections 是坏类型（字符串/数组/数字）时也别丢原文。
+        sections["raw"] = row.sections
     return {
         "asset_id": row.asset_id,
         "status": row.status,
         "score": row.score,
         "verdict": row.verdict,
-        "sections": row.sections or {},
-        "comment_insights": row.comment_insights or {},
-        "data_context": row.data_context or {},
+        "sections": sections,
+        "comment_insights": row.comment_insights if isinstance(row.comment_insights, dict) else {},
+        "data_context": row.data_context if isinstance(row.data_context, dict) else {},
         "understanding_available": row.understanding_available,
         "model": row.model,
         "prompt_version": row.prompt_version,
-        "usage": row.usage or {},
+        "usage": row.usage if isinstance(row.usage, dict) else {},
         "error": row.error or "",
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "produced_by": row.produced_by or "",
@@ -1191,6 +1206,13 @@ def export_assets(body: ExportRequest, db: Session = Depends(get_db)):
         content = db.get(ContentItem, asset.content_id)
         transcript = db.scalar(select(Transcript).where(Transcript.asset_id == asset_id))
         analysis = db.scalar(select(AnalysisResult).where(AnalysisResult.asset_id == asset_id))
+        raw_tags = analysis.tags if analysis else []
+        if isinstance(raw_tags, list):
+            tags = [str(tag) for tag in raw_tags if tag not in (None, "")]
+        elif isinstance(raw_tags, str) and raw_tags.strip():
+            tags = [raw_tags.strip()]
+        else:
+            tags = []
         docs.append(
             {
                 "title": content.title if content else "",
@@ -1199,7 +1221,7 @@ def export_assets(body: ExportRequest, db: Session = Depends(get_db)):
                 "url": content.url if content else "",
                 "transcript": transcript.full_text if transcript else "",
                 "summary": analysis.summary if analysis else "",
-                "tags": analysis.tags if analysis else [],
+                "tags": tags,
             }
         )
     if body.format == "json":

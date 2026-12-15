@@ -25,9 +25,18 @@ from app.core.understand_contract import (
     UNDERSTAND_CONTRACT_VERSION,
     normalize_result,
 )
+from app.core.evidence_class import evidence_class_of
+from app.core.process_settings import get_process_settings
 from app.core.understand_settings import get_understand_settings
 from app.domain.workflow import StepState
-from app.models import MediaAsset, PipelineRun, PipelineStep, UnderstandingClaim, VideoUnderstanding
+from app.models import (
+    ContentItem,
+    MediaAsset,
+    PipelineRun,
+    PipelineStep,
+    UnderstandingClaim,
+    VideoUnderstanding,
+)
 from app.services import claim_lease
 from app.services.claim_lease import (
     ClaimConflict,
@@ -176,6 +185,18 @@ def verify_lease(
     return claim_lease.verify(_UnderstandStore(db), asset_id, lease_token, now=now)
 
 
+def _optional_confidence(value: object) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    if num != num or num in (float("inf"), float("-inf")):
+        return None
+    return max(0.0, min(1.0, num))
+
+
 def report_understanding(
     db: Session,
     asset_id: int,
@@ -183,6 +204,10 @@ def report_understanding(
     payload: object,
     *,
     agent_name: str = "",
+    reported_category: str = "",
+    confidence: float | None = None,
+    usage: dict | None = None,
+    model: str = "",
     now: datetime | None = None,
     rejected: list[str] | None = None,
 ) -> VideoUnderstanding:
@@ -194,6 +219,9 @@ def report_understanding(
 
     ``rejected`` 由调用方提供时，逐条收集被丢弃的条目：外部只有这一份反馈可以自纠，
     只回一句「格式不对」等于让它盲改。
+
+    外部回传同样补齐类别、证据等级、置信度、用量、模型等字段（MOD8）：
+    缺少置信度时存 ``None``（未知），不伪造 0。
     """
     claim = verify_lease(db, asset_id, lease_token, now=now)
     # 归一化在契约层：内部链路与外部回传必须走同一套校验，否则同一份非法输入会出现
@@ -207,11 +235,51 @@ def report_understanding(
     row.summary = normalized["summary"]
     row.dimensions = normalized["dimensions"]
     row.timeline = normalized["timeline"]
+
+    asset = db.get(MediaAsset, asset_id)
+    content = db.get(ContentItem, asset.content_id) if asset is not None else None
+    category = (reported_category or "").strip()
+    if not category:
+        category = (content.auto_category if content is not None else "") or row.category or "other"
+    category = category[:32] or "other"
+    row.category = category
+    row.evidence_class = evidence_class_of(category)
+
+    raw_confidence: object = confidence
+    if raw_confidence is None and isinstance(payload, dict):
+        raw_confidence = payload.get("confidence")
+    conf = _optional_confidence(raw_confidence)
+    row.understanding_confidence = conf
+    if conf is None:
+        row.low_confidence = False
+    else:
+        try:
+            threshold = float(get_process_settings(db).get("low_confidence_threshold", 0.6))
+        except (TypeError, ValueError):
+            threshold = 0.6
+        row.low_confidence = bool(conf < threshold)
+    row.usage = dict(usage) if isinstance(usage, dict) else {}
     row.status = "done"
     row.error = ""
-    row.produced_by = (agent_name or claim.agent_name or "external")[:64]
+    producer = agent_name or claim.agent_name or "external"
+    row.produced_by = producer[:64]
     row.contract_version = UNDERSTAND_CONTRACT_VERSION
-    row.model = (agent_name or claim.agent_name or "external")[:200]
+    row.model = (model or producer)[:200]
+
+    # 未知字段保留在 routing.external.extra 扩展位，便于后续字段演进不丢数据。
+    external_meta: dict = {
+        "reported_category": category,
+        "confidence": conf,
+        "usage": row.usage,
+    }
+    if isinstance(payload, dict):
+        known = {"summary", "dimensions", "timeline", "confidence", "category"}
+        extra = {key: value for key, value in payload.items() if key not in known}
+        if extra:
+            external_meta["extra"] = extra
+    routing = dict(row.routing or {}) if isinstance(row.routing, dict) else {}
+    routing["external"] = external_meta
+    row.routing = routing
 
     # 步骤推进：让阻塞在「等理解」上的下游（拆解）继续。
     step = _external_step(db, asset_id)
@@ -227,7 +295,6 @@ def report_understanding(
             _settle(db, run)
             _refresh_run_status(db, run)
 
-    asset = db.get(MediaAsset, asset_id)
     if asset is not None:
         asset.understand_status = "done"
         asset.process_tier = "advanced"

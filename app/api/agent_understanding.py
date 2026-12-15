@@ -86,6 +86,9 @@ class ReportIn(BaseModel):
     reported_category: str = ""
     model: str = ""
     usage: dict = {}
+    # 外部对「画面描述有多可信」的自评（0-1）；不提供时入库为 NULL（未知），
+    # 不伪造成 0 让拆解误判（MOD8）。
+    confidence: float | None = None
 
 
 class ReleaseIn(BaseModel):
@@ -336,6 +339,9 @@ def submit_report(
     t0 = time.time()
     _live_asset_or_404(db, asset_id)
     rejected: list[str] = []
+    reported = (body.reported_category or "").strip()
+    if reported and reported not in get_taxonomy(db):
+        reported = ""
     try:
         row = claim_svc.report_understanding(
             db,
@@ -343,6 +349,10 @@ def submit_report(
             body.lease_token,
             body.result,
             agent_name=body.model or getattr(key, "name", "") or "",
+            reported_category=reported,
+            confidence=body.confidence,
+            usage=body.usage,
+            model=body.model,
             rejected=rejected,
         )
     except claim_lease.ClaimConflict as exc:
@@ -356,9 +366,11 @@ def submit_report(
             detail={"message": "结果未通过契约校验", "errors": [str(exc), *rejected]},
         ) from exc
 
-    category = _apply_reported_category(db, asset_id, body.reported_category)
+    category = _apply_reported_category(db, asset_id, reported)
     if category:
         db.commit()
+    elif row.category and row.category != "other":
+        category = row.category
 
     _log(db, _key_id(key), "agent.submit_understanding_report", f"asset={asset_id}", "ok", t0)
     return {

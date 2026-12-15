@@ -63,6 +63,24 @@ def _join(value: Any, sep: str = "；") -> str:
     return str(value)
 
 
+def _as_dict(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _as_list(value: Any) -> list:
+    if isinstance(value, list):
+        return value
+    if value in (None, "", {}):
+        return []
+    return [value]
+
+
+def _raw_text(value: Any) -> str:
+    if isinstance(value, dict) and set(value) == {"raw"}:
+        return str(value.get("raw"))
+    return str(value)
+
+
 def render_breakdown_markdown(
     *,
     title: str,
@@ -84,15 +102,23 @@ def render_breakdown_markdown(
 
     设计取舍：**数据在前、结论在后**。读者先看「这条到底多少人看、互动多好」，
     再看「所以为什么火」——反过来会让结论失去参照。
+
+    历史/外部坏数据里任何一段都可能是字符串、列表或数字（MOD7）：每段先做
+    类型守卫，坏数据按原文展示而不是抛 AttributeError 让导出接口 500。
     """
-    source = source or {}
-    sections = breakdown.get("sections") or {}
-    insights = breakdown.get("comment_insights") or {}
+    source = _as_dict(source)
+    breakdown = _as_dict(breakdown)
+    sections_raw = breakdown.get("sections")
+    sections = _as_dict(sections_raw)
+    insights_raw = breakdown.get("comment_insights")
+    insights = _as_dict(insights_raw)
     # ``data_context`` 是后端确定性算的（倍数/分位/互动率），比裸指标更有解释力；
     # 它缺席时才退回 ``metrics``，避免老报告导不出数字。
-    data = breakdown.get("data_context") or metrics or {}
+    data_context = breakdown.get("data_context")
+    data = _as_dict(data_context) or _as_dict(metrics)
 
-    lines: list[str] = [f"# {title or '（无标题）'}", ""]
+    title_text = title if isinstance(title, str) else str(title or "")
+    lines: list[str] = [f"# {title_text or '（无标题）'}", ""]
 
     meta = [
         f"- 平台：{source.get('platform') or '未知'}",
@@ -107,7 +133,12 @@ def render_breakdown_markdown(
     lines += meta + [""]
 
     # ---- 结论 ----
-    lines += ["## 一句话结论", "", breakdown.get("verdict") or "（无结论）", ""]
+    verdict = breakdown.get("verdict")
+    if verdict in (None, ""):
+        verdict = "（无结论）"
+    elif not isinstance(verdict, str):
+        verdict = str(verdict)
+    lines += ["## 一句话结论", "", verdict, ""]
     if breakdown.get("score") is not None:
         lines += [f"**爆款潜力评分：{_num(breakdown.get('score'))} / 100**", ""]
 
@@ -131,12 +162,19 @@ def render_breakdown_markdown(
             lines.append(f"| {label} | {value} |")
         lines.append("")
 
+    # sections 本身是坏类型时也保留原文，而不是整块静默消失。
+    if sections_raw not in (None, "", {}) and not isinstance(sections_raw, dict):
+        lines += ["## 结构化板块（原始内容）", "", str(sections_raw), ""]
+    elif sections.get("raw") not in (None, "", {}):
+        lines += ["## 结构化板块（原始内容）", "", str(sections.get("raw")), ""]
+
     # ---- 爆点判据 ----
-    matches = sections.get("hook_matches") or []
+    matches = _as_list(sections.get("hook_matches"))
     if matches:
         lines += ["## 爆点判据命中", ""]
         for m in matches:
             if not isinstance(m, dict):
+                lines.append(f"- {_raw_text(m)}")
                 continue
             criterion = m.get("criterion") or "（未标注）"
             segment = f"（{m['segment']}）" if m.get("segment") else ""
@@ -144,66 +182,99 @@ def render_breakdown_markdown(
         lines.append("")
 
     # ---- 钩子 ----
-    hook = sections.get("hook") or {}
-    if hook:
+    hook_raw = sections.get("hook")
+    if hook_raw:
         lines += ["## 开头钩子", ""]
-        if hook.get("first_line"):
-            lines.append(f"- 首句台词：{hook['first_line']}")
-        if hook.get("first_frame"):
-            lines.append(f"- 首帧画面：{hook['first_frame']}")
-        if hook.get("hook_type"):
-            lines.append(f"- 钩子类型：{hook['hook_type']}")
-        if hook.get("why"):
-            lines.append(f"- 为什么抓人：{hook['why']}")
+        if isinstance(hook_raw, dict):
+            if hook_raw.get("first_line"):
+                lines.append(f"- 首句台词：{hook_raw['first_line']}")
+            if hook_raw.get("first_frame"):
+                lines.append(f"- 首帧画面：{hook_raw['first_frame']}")
+            if hook_raw.get("hook_type"):
+                lines.append(f"- 钩子类型：{hook_raw['hook_type']}")
+            if hook_raw.get("why"):
+                lines.append(f"- 为什么抓人：{hook_raw['why']}")
+            if set(hook_raw) == {"raw"} or "raw" in hook_raw and not any(
+                hook_raw.get(k) for k in ("first_line", "first_frame", "hook_type", "why")
+            ):
+                lines.append(f"- {_raw_text(hook_raw)}")
+        else:
+            lines.append(f"- {_raw_text(hook_raw)}")
         lines.append("")
 
     # ---- 结构 ----
-    structure = sections.get("structure") or []
-    if structure:
+    structure_raw = sections.get("structure")
+    if structure_raw:
         lines += ["## 内容结构", "", "| 段落 | 角色 | 概要 |", "| --- | --- | --- |"]
-        for seg in structure:
+        for seg in _as_list(structure_raw):
             if not isinstance(seg, dict):
+                lines.append(f"| — | — | {_raw_text(seg)} |")
                 continue
-            lines.append(
-                f"| {seg.get('segment') or '—'} | {seg.get('role') or '—'} | {seg.get('summary') or '—'} |"
-            )
+            if seg.get("segment") or seg.get("role") or seg.get("summary"):
+                lines.append(
+                    f"| {seg.get('segment') or '—'} | {seg.get('role') or '—'} | {seg.get('summary') or '—'} |"
+                )
+            elif "raw" in seg:
+                lines.append(f"| — | — | {_raw_text(seg)} |")
+            else:
+                lines.append(f"| — | — | {seg} |")
         lines.append("")
 
     # ---- 节奏 ----
-    pacing = sections.get("pacing") or {}
-    if pacing:
+    pacing_raw = sections.get("pacing")
+    if pacing_raw:
         lines += ["## 节奏", ""]
-        if pacing.get("emotion_curve"):
-            lines.append(f"- 情绪曲线：{pacing['emotion_curve']}")
-        if pacing.get("pattern_interrupts"):
-            lines.append(f"- 画面变化：{_join(pacing['pattern_interrupts'])}")
-        if pacing.get("re_engagement_points"):
-            lines.append(f"- 二次拉回：{_join(pacing['re_engagement_points'], '、')} 秒")
+        if isinstance(pacing_raw, dict):
+            if pacing_raw.get("emotion_curve"):
+                lines.append(f"- 情绪曲线：{pacing_raw['emotion_curve']}")
+            if pacing_raw.get("pattern_interrupts"):
+                lines.append(f"- 画面变化：{_join(pacing_raw['pattern_interrupts'])}")
+            if pacing_raw.get("re_engagement_points"):
+                lines.append(f"- 二次拉回：{_join(pacing_raw['re_engagement_points'], '、')} 秒")
+            if "raw" in pacing_raw and not any(
+                pacing_raw.get(k) for k in ("emotion_curve", "pattern_interrupts", "re_engagement_points")
+            ):
+                lines.append(f"- {_raw_text(pacing_raw)}")
+        else:
+            lines.append(f"- {_raw_text(pacing_raw)}")
         lines.append("")
 
     # ---- 文案 ----
-    script = sections.get("script") or {}
-    if script:
+    script_raw = sections.get("script")
+    if script_raw:
         lines += ["## 文案", ""]
-        if script.get("money_lines"):
-            lines.append(f"- 金句：{_join(script['money_lines'])}")
-        if script.get("reusable_phrases"):
-            lines.append(f"- 可复用句式：{_join(script['reusable_phrases'])}")
+        if isinstance(script_raw, dict):
+            if script_raw.get("money_lines"):
+                lines.append(f"- 金句：{_join(script_raw['money_lines'])}")
+            if script_raw.get("reusable_phrases"):
+                lines.append(f"- 可复用句式：{_join(script_raw['reusable_phrases'])}")
+            if "raw" in script_raw and not any(
+                script_raw.get(k) for k in ("money_lines", "reusable_phrases")
+            ):
+                lines.append(f"- {_raw_text(script_raw)}")
+        else:
+            lines.append(f"- {_raw_text(script_raw)}")
         lines.append("")
 
     # ---- 心理触发 ----
-    triggers = sections.get("psych_triggers") or []
+    triggers = sections.get("psych_triggers")
     if triggers:
-        lines += ["## 心理触发点", "", _join(triggers, "、"), ""]
+        trigger_text = _join(triggers, "、") if isinstance(triggers, list) else _raw_text(triggers)
+        lines += ["## 心理触发点", "", trigger_text, ""]
 
     # ---- CTA ----
-    cta = sections.get("cta") or {}
-    if cta:
+    cta_raw = sections.get("cta")
+    if cta_raw:
         lines += ["## 行动引导（CTA）", ""]
-        if cta.get("type"):
-            lines.append(f"- 类型：{cta['type']}")
-        if cta.get("placement"):
-            lines.append(f"- 位置：{cta['placement']}")
+        if isinstance(cta_raw, dict):
+            if cta_raw.get("type"):
+                lines.append(f"- 类型：{cta_raw['type']}")
+            if cta_raw.get("placement"):
+                lines.append(f"- 位置：{cta_raw['placement']}")
+            if "raw" in cta_raw and not any(cta_raw.get(k) for k in ("type", "placement")):
+                lines.append(f"- {_raw_text(cta_raw)}")
+        else:
+            lines.append(f"- {_raw_text(cta_raw)}")
         lines.append("")
 
     # ---- 评论洞察 ----
@@ -216,30 +287,36 @@ def render_breakdown_markdown(
         if insights.get("questions"):
             lines.append(f"- 可回复的问题：{_join(insights['questions'])}")
         lines.append("")
+    elif insights_raw not in (None, "", {}):
+        lines += ["## 评论洞察", "", _raw_text(insights_raw), ""]
 
     # ---- 复刻 ----
-    blueprint = sections.get("blueprint") or []
+    blueprint = sections.get("blueprint")
     if blueprint:
+        items = blueprint if isinstance(blueprint, list) else [blueprint]
         lines += ["## 复刻步骤", ""]
-        lines += [f"{i}. {step}" for i, step in enumerate(blueprint, start=1)]
+        lines += [f"{i}. {_raw_text(step)}" for i, step in enumerate(items, start=1)]
         lines.append("")
-    tips = sections.get("replication_tips") or []
+    tips = sections.get("replication_tips")
     if tips:
+        items = tips if isinstance(tips, list) else [tips]
         lines += ["## 复刻提醒", ""]
-        lines += [f"- {tip}" for tip in tips]
+        lines += [f"- {_raw_text(tip)}" for tip in items]
         lines.append("")
 
     # ---- 评论原文（结论的依据） ----
     if comments:
-        total_note = f"（共 {comment_total} 条，以下为热门 {len(comments)} 条）" if comment_total else ""
-        lines += [f"## 热门评论{total_note}", ""]
-        for c in comments:
-            if not isinstance(c, dict):
-                continue
-            lines.append(
-                f"- **{c.get('nickname') or '匿名'}**（{_num(c.get('like_count'))} 赞）："
-                f"{c.get('content') or ''}"
-            )
-        lines.append("")
+        comment_list = comments if isinstance(comments, list) else []
+        if comment_list:
+            total_note = f"（共 {comment_total} 条，以下为热门 {len(comment_list)} 条）" if comment_total else ""
+            lines += [f"## 热门评论{total_note}", ""]
+            for c in comment_list:
+                if not isinstance(c, dict):
+                    continue
+                lines.append(
+                    f"- **{c.get('nickname') or '匿名'}**（{_num(c.get('like_count'))} 赞）："
+                    f"{c.get('content') or ''}"
+                )
+            lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

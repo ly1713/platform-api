@@ -387,6 +387,7 @@ export interface AssetWorkflowStep {
 export interface AssignmentBody {
   "primary_model_id"?: number | null
   "fallback_model_id"?: number | null
+  "left_empty"?: boolean | null
 }
 
 /** AssignmentListOut */
@@ -1823,7 +1824,7 @@ export interface UnderstandingOut {
   "category_confidence"?: number
   "category_reason"?: string
   "low_confidence"?: boolean
-  "understanding_confidence"?: number
+  "understanding_confidence"?: number | null
   "evidence_class"?: string
   "signals"?: Record<string, unknown> | null
   "moments"?: unknown[]
@@ -1979,6 +1980,7 @@ export interface app__api__agent_understanding__ReportIn {
   "reported_category"?: string
   "model"?: string
   "usage"?: Record<string, unknown>
+  "confidence"?: number | null
 }
 
 export interface ApiPaths {

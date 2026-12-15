@@ -162,7 +162,8 @@ def test_packet_metrics_include_sample_size(session):
 def test_packet_understanding_carries_uncertainty(session):
     _, a = _seed(session)
     und = packet_svc.build_packet(session, a.id)["understanding"]
-    assert und["confidence"] == 0.0  # 夹具未设置信度 -> 0，外部应据此谨慎
+    # 夹具没有置信度：未知应保持 None，不能伪造成 0（MOD8）。
+    assert und["confidence"] is None
     assert und["category_reason"] == "白板讲解"
     assert und["evidence_class"] == "words"
 

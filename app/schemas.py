@@ -880,7 +880,7 @@ class UnderstandingOut(BaseModel):
     category_confidence: float = 0
     category_reason: str = ""
     low_confidence: bool = False
-    understanding_confidence: float = 0
+    understanding_confidence: float | None = None
     # 这条素材的爆点靠哪路证据（words/reaction/visual）——前端据此决定
     # 展示「台词定位」还是「画面/反应时间轴」。
     evidence_class: str = "words"

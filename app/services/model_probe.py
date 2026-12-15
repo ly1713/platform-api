@@ -174,16 +174,23 @@ async def _sequence_video(work_dir: str | Path, token: str, *, seconds: int = 3)
     return out.read_bytes()
 
 
-def _parse_json_text(text: str) -> object:
+def _parse_json_text(text: str) -> dict:
+    """解析探测响应里的 JSON 对象；不是对象就抛协议异常，不让调用方崩在 .get 上。"""
     raw = (text or "").strip()
     try:
-        return json.loads(raw)
+        parsed = json.loads(raw)
     except json.JSONDecodeError:
         start = raw.find("{")
         end = raw.rfind("}")
-        if start >= 0 and end > start:
-            return json.loads(raw[start : end + 1])
-        raise
+        if start < 0 or end <= start:
+            raise model_protocols.SchemaMismatchError("探测响应不是合法 JSON") from None
+        try:
+            parsed = json.loads(raw[start : end + 1])
+        except json.JSONDecodeError:
+            raise model_protocols.SchemaMismatchError("探测响应不是合法 JSON") from None
+    if not isinstance(parsed, dict):
+        raise model_protocols.SchemaMismatchError("探测响应不是 JSON 对象")
+    return parsed
 
 
 def _failure_detail(exc: BaseException, api_key: str, *, limit: int = 512) -> str:
@@ -246,6 +253,7 @@ async def _video_chat(
     timeout: float,
     protocol: str | None = None,
 ) -> dict:
+    supports_temperature = await _temperature_supported(model)
     built = model_protocols.video_request(
         provider,
         model,
@@ -254,6 +262,8 @@ async def _video_chat(
         transport=transport,
         api_key=api_key,
         protocol=protocol,
+        temperature=0.2,
+        supports_temperature=supports_temperature,
     )
     data = await model_protocols.send_request(built, timeout=timeout)
     # video transport 与对话协议可能不同；响应按 transport 对应协议解析。
@@ -691,8 +701,13 @@ async def probe_model(
                     timeout=300,
                     protocol=effective_protocol,
                 )
-                parsed = _parse_json_text(result["text"]) or {}
-                colors = [_normalize_color(c) for c in (parsed.get("colors") or [])]
+                parsed = _parse_json_text(result["text"])
+                raw_colors = parsed.get("colors")
+                colors = (
+                    [_normalize_color(c) for c in raw_colors]
+                    if isinstance(raw_colors, list)
+                    else []
+                )
                 expected = [name for name, _rgb in _VIDEO_SEQUENCE]
                 # 只认前缀匹配：多报比少报好，但顺序必须对。
                 order_ok = colors[: len(expected)] == expected

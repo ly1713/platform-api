@@ -723,7 +723,10 @@ class VideoUnderstanding(Base):
     low_confidence: Mapped[bool] = mapped_column(Boolean, default=False)  # 置信度低于阈值，供人工复核（设计 §4）
     # 模型对「这份画面描述有多可信」的自评（0-1）。之前算出来就被丢弃，拆解因此
     # 无法区分「确实看清了」和「只是猜的」，只能一律当事实引用。
-    understanding_confidence: Mapped[float] = mapped_column(Float, default=0)
+    # 外部回传没有提供置信度时存 NULL（未知），不要伪造 0 让拆解误以为「极低置信」。
+    understanding_confidence: Mapped[float | None] = mapped_column(
+        Float, nullable=True, default=None
+    )
     # 这条素材的爆点靠哪路证据（words/reaction/visual）。品类路由据此切换
     # 提示词侧重与信号权重——「没有台词的跳舞视频」和「带货口播」不能用一套判据。
     evidence_class: Mapped[str] = mapped_column(String(16), default="words")

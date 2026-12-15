@@ -158,10 +158,13 @@ def test_sections_keep_none_for_missing_fields():
     assert len(sections) == 8  # 8 个定性板块，不含 hook_matches
 
 
-def test_sections_do_not_coerce_types():
-    """类型错误原样保留，不静默改成空值——掩盖格式问题比报错更糟。"""
-    sections = contract.normalize_sections({"structure": "应该是数组但给了字符串"})
-    assert sections["structure"] == "应该是数组但给了字符串"
+def test_sections_do_not_drop_bad_types_and_keep_raw():
+    """类型错误归一成已知形状但原文保留在 raw 里，不静默丢失也不让下游崩。"""
+    sections = contract.normalize_sections(
+        {"structure": "应该是数组但给了字符串", "hook": "也给了字符串"}
+    )
+    assert sections["structure"] == [{"raw": "应该是数组但给了字符串"}]
+    assert sections["hook"] == {"raw": "也给了字符串"}
 
 
 # ============================================================

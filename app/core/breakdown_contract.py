@@ -337,21 +337,55 @@ def normalize_score(value: object) -> float:
     return max(0.0, min(100.0, num))
 
 
-def normalize_sections(parsed: dict) -> dict:
-    """定性板块：除 verdict/score/comment_insights 之外的各段原样保留。
+def _normalize_object_section(value: object) -> dict | None:
+    """对象段归一成 dict；模型给错类型时不丢原文，收进 ``raw`` 扩展位。"""
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return value
+    return {"raw": value}
 
-    这里刻意不做类型强转——各板块结构由提示词约束，强行规整会把「模型给错类型」
-    悄悄改成空值，掩盖真实的格式问题。缺项保留 ``None``，报告页据此显示「未提供」。
+
+def _normalize_structure(value: object) -> list | None:
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return [{"raw": value}]
+    out: list = []
+    for item in value:
+        if isinstance(item, dict):
+            out.append(item)
+        elif item is not None:
+            out.append({"raw": item})
+    return out
+
+
+def _normalize_string_list(value: object) -> list | None:
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return list(value)
+    return [value]
+
+
+def normalize_sections(parsed: dict) -> dict:
+    """定性板块：归一为已知形状，同时保留模型给错类型时的原文。
+
+    报告页/导出都按「对象段是 dict、列表段是 list」消费；模型或历史数据给出
+    字符串/数字时，直接原样透传会让下游 ``.get`` 抛 AttributeError（MOD7）。
+    过严丢弃又会丢失用户可见的内容，所以统一收进 ``raw`` / 单元素列表保留。
+    缺项保留 ``None``，报告页据此显示「未提供」。
     """
+    source = parsed if isinstance(parsed, dict) else {}
     return {
-        "hook": parsed.get("hook"),
-        "structure": parsed.get("structure"),
-        "pacing": parsed.get("pacing"),
-        "script": parsed.get("script"),
-        "psych_triggers": parsed.get("psych_triggers"),
-        "cta": parsed.get("cta"),
-        "blueprint": parsed.get("blueprint"),
-        "replication_tips": parsed.get("replication_tips"),
+        "hook": _normalize_object_section(source.get("hook")),
+        "structure": _normalize_structure(source.get("structure")),
+        "pacing": _normalize_object_section(source.get("pacing")),
+        "script": _normalize_object_section(source.get("script")),
+        "psych_triggers": _normalize_string_list(source.get("psych_triggers")),
+        "cta": _normalize_object_section(source.get("cta")),
+        "blueprint": _normalize_string_list(source.get("blueprint")),
+        "replication_tips": _normalize_string_list(source.get("replication_tips")),
     }
 
 

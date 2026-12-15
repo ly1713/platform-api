@@ -235,7 +235,11 @@ def _understanding(db: Session, asset_id: int) -> dict | None:
         "timeline": row.timeline or [],
         "category": row.category or "",
         # 让拆解区分「看清了」和「猜的」，低置信时报告应体现不确定性而不是照单全收。
-        "confidence": float(row.understanding_confidence or 0),
+        "confidence": (
+            float(row.understanding_confidence)
+            if isinstance(row.understanding_confidence, (int, float))
+            else None
+        ),
         "low_confidence": bool(row.low_confidence),
         # 证据类别：拆解要据此决定「从话里找爆点还是从画面/反应里找」。
         "evidence_class": row.evidence_class or "",
