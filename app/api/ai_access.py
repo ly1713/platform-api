@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core import agent_manifest, api_auth, security
+from app.core import agent_manifest, api_auth, call_log_catalog, security
 from app.db import get_db
 from app.models import ApiCallLog, ApiKey
 
@@ -87,15 +87,31 @@ def call_logs(
     logs = db.scalars(
         select(ApiCallLog).order_by(ApiCallLog.id.desc()).limit(limit).offset(offset)
     ).all()
-    return [
-        {
-            "id": x.id,
-            "key_id": x.key_id,
-            "tool": x.tool,
-            "params_summary": x.params_summary,
-            "status": x.status,
-            "duration_ms": x.duration_ms,
-            "created_at": x.created_at.isoformat(),
-        }
-        for x in logs
-    ]
+    # Key 名字一次批量查出来（日志多时逐条 get 就是 N+1）。
+    # 查不到 = Key 行已不在（库重置 / 日志来自旧库），前端据此显示「已删除的 Key」。
+    key_ids = {x.key_id for x in logs if x.key_id is not None}
+    keys = (
+        {k.id: k for k in db.scalars(select(ApiKey).where(ApiKey.id.in_(key_ids))).all()}
+        if key_ids
+        else {}
+    )
+    out = []
+    for x in logs:
+        key = keys.get(x.key_id) if x.key_id is not None else None
+        action = call_log_catalog.describe(x.tool)
+        out.append(
+            {
+                "id": x.id,
+                "key_id": x.key_id,
+                "key_name": key.name if key else None,
+                "key_prefix": key.prefix if key else None,
+                "tool": x.tool,
+                "action": action["label"],
+                "action_summary": action["summary"],
+                "params_summary": x.params_summary,
+                "status": x.status,
+                "duration_ms": x.duration_ms,
+                "created_at": x.created_at.isoformat(),
+            }
+        )
+    return out

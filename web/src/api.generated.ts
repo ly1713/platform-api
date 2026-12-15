@@ -144,7 +144,11 @@ export interface AlertBulkOut {
 export interface ApiCallLogOut {
   "id": number
   "key_id"?: number | null
+  "key_name"?: string | null
+  "key_prefix"?: string | null
   "tool": string
+  "action"?: string
+  "action_summary"?: string
   "params_summary"?: string
   "status": string
   "duration_ms"?: number

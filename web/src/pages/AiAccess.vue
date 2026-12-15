@@ -280,39 +280,81 @@
       </section>
     </template>
 
-    <!-- 调用日志 -->
+    <!-- 调用日志：先让人看懂（谁 / 做了什么 / 结果 / 耗时），原始细节收进展开行 -->
     <template v-else>
-      <div class="bar">
+      <div class="ui-bar log-filters">
         <button class="ui-btn" :disabled="loadingLogs" @click="loadLogs">刷新</button>
+        <el-select v-model="logStatus" clearable placeholder="全部结果" style="width: 130px">
+          <el-option label="成功" value="ok" />
+          <el-option label="失败" value="error" />
+          <el-option label="被拒绝" value="denied" />
+        </el-select>
+        <el-select v-model="logKey" clearable placeholder="全部 Key" style="width: 190px">
+          <el-option v-for="opt in logKeyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+        </el-select>
         <span class="grow" />
-        <span class="ui-badge">共 {{ logs.length }} 条</span>
+        <span class="ui-badge log-total">
+          共 {{ filteredLogs.length }} 条<template v-if="filteredLogs.length !== logs.length">（全部 {{ logs.length }} 条）</template>
+        </span>
       </div>
+      <p class="log-lead">
+        智能体每调用一次平台能力就会记一条：谁在调、做了什么、成功没有、花了多久。点一行可看工具标识和原始参数。
+      </p>
       <section class="ui-panel" v-loading="loadingLogs">
         <div v-if="!loadingLogs && !logs.length" class="ui-empty">
           <div class="big">还没有调用记录</div>
-          <p>外部智能体通过 API Key 调用之后，这里会留下审计日志。</p>
+          <p>外部智能体通过 API Key 调用之后，这里会留下记录：谁、做了什么、结果怎样。</p>
+        </div>
+        <div v-else-if="!loadingLogs && !filteredLogs.length" class="ui-empty">
+          <div class="big">没有符合筛选条件的记录</div>
+          <p>换一个结果或 Key 试试，也可以清除筛选看全部。</p>
+          <button class="ui-btn sm" @click="clearLogFilters">清除筛选</button>
         </div>
         <div v-else class="ui-table-scroll">
-        <table class="ui-table">
+        <table class="ui-table log-table">
           <thead>
             <tr>
-              <th style="width: 180px">时间</th>
-              <th style="width: 80px; text-align: right">Key</th>
-              <th style="width: 170px">工具</th>
-              <th>参数</th>
-              <th style="width: 80px">状态</th>
-              <th style="width: 100px; text-align: right">耗时(ms)</th>
+              <th style="width: 165px">时间</th>
+              <th style="width: 150px">谁在调</th>
+              <th>做了什么</th>
+              <th style="width: 86px">结果</th>
+              <th style="width: 100px; text-align: right">耗时</th>
+              <th style="width: 78px; text-align: right">操作</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, i) in logs" :key="i">
-              <td class="num">{{ fmt(row.created_at) }}</td>
-              <td class="num">{{ row.key_id }}</td>
-              <td class="strong">{{ row.tool }}</td>
-              <td class="ellip">{{ row.params_summary || '—' }}</td>
-              <td><span class="ui-badge" :class="row.status === 'ok' ? 'ok' : 'bad'">{{ row.status }}</span></td>
-              <td class="num">{{ row.duration_ms }}</td>
-            </tr>
+            <template v-for="row in filteredLogs" :key="row.id">
+              <tr class="clickable" @click="toggleLog(row.id)">
+                <td class="mono log-time">{{ fmt(row.created_at) }}</td>
+                <td class="strong who">{{ keyLabel(row) }}</td>
+                <td>
+                  <div class="strong">{{ actionLabel(row) }}</div>
+                  <div v-if="paramsText(row)" class="dim">{{ paramsText(row) }}</div>
+                </td>
+                <td><span class="ui-badge" :class="statusClass(row.status)">{{ statusLabel(row.status) }}</span></td>
+                <td class="num log-time">{{ formatDuration(row.duration_ms) }}</td>
+                <td style="text-align: right">
+                  <button class="ui-btn sm ghost" @click.stop="toggleLog(row.id)">{{ expandedLogs.has(row.id) ? '收起' : '详情' }}</button>
+                </td>
+              </tr>
+              <tr v-if="expandedLogs.has(row.id)" class="detail-row">
+                <td colspan="6">
+                  <!-- 展开区只回答「这条到底是什么调用」。原始字段全列在这里，
+                       不再挤在表格行里让普通人对着英文和 None 发呆。 -->
+                  <div class="log-detail">
+                    <p v-if="row.action_summary" class="log-summary">{{ row.action_summary }}</p>
+                    <p v-if="statusNote(row.status)" class="log-note" :class="statusClass(row.status)">{{ statusNote(row.status) }}</p>
+                    <dl class="log-facts">
+                      <div><dt>工具标识</dt><dd class="mono">{{ row.tool }}</dd></div>
+                      <div><dt>原始参数</dt><dd class="mono">{{ row.params_summary || '（无）' }}</dd></div>
+                      <div><dt>调用方</dt><dd>{{ logCallerDetail(row) }}</dd></div>
+                      <div><dt>耗时</dt><dd class="mono">{{ row.duration_ms ?? 0 }} 毫秒</dd></div>
+                      <div><dt>记录编号</dt><dd class="mono">#{{ row.id }}</dd></div>
+                    </dl>
+                  </div>
+                </td>
+              </tr>
+            </template>
           </tbody>
         </table>
         </div>
@@ -381,6 +423,15 @@ import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { apiCall } from '../api'
 import type { KeyCreate, ApiKeyOut, ApiCallLogOut, AgentManifestOut } from '../api.generated'
+import {
+  actionLabel,
+  formatDuration,
+  humanizeParams,
+  keyLabel,
+  statusClass,
+  statusLabel,
+  statusNote,
+} from '../utils/callLog'
 import { formatDateTime } from '../utils/time'
 
 const tab = ref('keys')
@@ -570,6 +621,57 @@ async function loadLogs() {
   }
 }
 
+/** 调用日志的筛选与展开状态。筛选在已取回的日志里做，不重新打接口。 */
+const logStatus = ref('')
+const logKey = ref('')
+const expandedLogs = reactive(new Set<number>())
+
+/** Key 下拉选项从当前日志里归纳：日志里出现过的 Key 才值得筛。 */
+const logKeyOptions = computed(() => {
+  const seen = new Map<string, string>()
+  for (const row of logs.value) {
+    const value = row.key_id == null ? 'web' : String(row.key_id)
+    if (!seen.has(value)) seen.set(value, keyLabel(row))
+  }
+  return [...seen.entries()].map(([value, label]) => ({ value, label }))
+})
+
+const filteredLogs = computed(() =>
+  logs.value.filter((row) => {
+    if (logStatus.value && row.status !== logStatus.value) return false
+    if (logKey.value) {
+      const value = row.key_id == null ? 'web' : String(row.key_id)
+      if (value !== logKey.value) return false
+    }
+    return true
+  }),
+)
+
+function clearLogFilters() {
+  logStatus.value = ''
+  logKey.value = ''
+}
+
+function toggleLog(id: number) {
+  if (expandedLogs.has(id)) expandedLogs.delete(id)
+  else expandedLogs.add(id)
+}
+
+/** 表格里那行灰字：把原始参数串翻成中文短语（空串表示没参数，不占位）。 */
+function paramsText(row: ApiCallLogOut) {
+  return humanizeParams(row.params_summary)
+}
+
+/** 展开区里把「谁在调」说全：名字 + 编号 + 前缀；Key 被删或网页会话也如实说明。 */
+function logCallerDetail(row: ApiCallLogOut) {
+  if (row.key_name) {
+    const bits = [row.key_prefix ? `前缀 ${row.key_prefix}…` : '', `编号 #${row.key_id}`].filter(Boolean)
+    return `${row.key_name}（${bits.join('，')}）`
+  }
+  if (row.key_id != null) return `已删除的 Key #${row.key_id}（这个 Key 已不在系统里）`
+  return '管理员网页会话（没有使用 API Key）'
+}
+
 async function create() {
   if (!form.name.trim()) return ElMessage.warning('请填名称')
   if (!form.scopes.length) return ElMessage.warning('至少选一个权限')
@@ -743,7 +845,49 @@ onMounted(() => {
   .bar { row-gap: 8px; }
   .bar .grow { display: none; }
 }
-.ellip { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+
+/* 调用日志：表格行只放人话，英文标识和原始参数收进展开行 */
+.log-filters :deep(.el-select) { max-width: 100%; }
+.log-filters .grow { margin-left: auto; }
+.log-total { white-space: nowrap; }
+.log-lead {
+  margin: 0 0 var(--sp-3); color: var(--muted);
+  font-size: var(--fs-sm); line-height: 1.65; max-width: 78ch;
+}
+.ui-table-scroll > .log-table { min-width: 720px; }
+.mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.dim { color: var(--muted); margin-top: 2px; font-size: var(--fs-xs); line-height: 1.5; }
+.log-time { white-space: nowrap; }
+.who { overflow-wrap: anywhere; }
+.detail-row td { background: var(--surface-2); }
+.log-detail { display: grid; gap: var(--sp-3); padding: 2px 0 4px; font-size: var(--fs-sm); color: var(--muted); }
+.log-summary { margin: 0; color: var(--ink-2); line-height: 1.65; max-width: 78ch; }
+.log-note {
+  margin: 0; padding: 8px 10px; max-width: 78ch;
+  border: 1px solid var(--line-soft); line-height: 1.65; color: var(--ink-2);
+}
+.log-note.bad {
+  border-color: color-mix(in oklab, var(--danger) 32%, var(--line-soft));
+  background: var(--danger-soft);
+}
+.log-note.warn {
+  border-color: color-mix(in oklab, var(--warn) 40%, var(--line-soft));
+  background: var(--warn-soft);
+}
+.log-facts {
+  display: flex; flex-wrap: wrap; gap: 4px var(--sp-5);
+  margin: 0; padding: 0; font-size: var(--fs-sm);
+}
+.log-facts > div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.log-facts dt { color: var(--muted); font-size: var(--fs-xs); flex: none; }
+.log-facts dd { margin: 0; color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
+.log-facts dd.mono { font-size: var(--fs-xs); }
+.ui-empty .ui-btn { margin-top: var(--sp-3); }
+@media (max-width: 620px) {
+  .log-filters .grow { display: none; }
+  .log-filters :deep(.el-select) { width: 100% !important; }
+  .log-total { width: 100%; }
+}
 
 /* MCP 配置代码块 */
 .steps { margin: 0 0 4px; padding-left: 20px; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.9; }

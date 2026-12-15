@@ -1346,7 +1346,15 @@ class ApiKeyCreatedOut(BaseModel):
 class ApiCallLogOut(BaseModel):
     id: int
     key_id: int | None = None
+    # Key 名字 / 前缀由后端关联 api_key 表给出。只回 key_id 的话，普通人只看到
+    # 一个数字，分不清是哪个 Key 在调；Key 被删后也还能认出「这是已删除的 Key」。
+    key_name: str | None = None
+    key_prefix: str | None = None
     tool: str
+    # 人话版动作名与一句说明（目录见 app/core/call_log_catalog.py）。
+    # tool 原样保留：要排错的人仍可按标识搜日志。
+    action: str = ""
+    action_summary: str = ""
     params_summary: str = ""
     status: str
     duration_ms: int = 0
