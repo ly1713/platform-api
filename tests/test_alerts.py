@@ -10,8 +10,8 @@ from app.models import Alert, EventOutbox, JobQueue
 from app.services import alerts
 
 
-def _job(session, *, status="error", job_type="download"):
-    row = JobQueue(job_type=job_type, payload={"asset_id": 1}, status=status, error="boom")
+def _job(session, *, status="error", job_type="download", asset_id=1):
+    row = JobQueue(job_type=job_type, payload={"asset_id": asset_id}, status=status, error="boom")
     session.add(row)
     session.commit()
     return row
@@ -108,8 +108,10 @@ def test_worker_failure_creates_alert_and_success_resolves_it(_engine, monkeypat
 
 def test_acknowledge_many_only_touches_matching_group(session):
     """组级确认只能动这一组，不能顺手把别的类型也确认了。"""
-    t1 = _job(session, job_type="transcribe")
-    t2 = _job(session, job_type="understand_video")
+    # 告警按业务实体归并：不同素材才会是两条独立告警，同一素材的同类型
+    # 失败本来就应该合并成一条（见 test_failure_alert_dedupes_same_job）。
+    t1 = _job(session, job_type="transcribe", asset_id=1)
+    t2 = _job(session, job_type="understand_video", asset_id=2)
     a = alerts.raise_job_stale(session, t1)
     b = alerts.raise_job_stale(session, t2)
     session.commit()
@@ -171,3 +173,37 @@ def test_resolved_group_is_not_counted_active(client, session):
     assert client.get("/api/pipeline/alerts").json()["active"] == 1
     client.post("/api/pipeline/alerts/resolve-group")
     assert client.get("/api/pipeline/alerts").json()["active"] == 0
+
+
+def test_failures_of_same_asset_merge_across_job_types(session):
+    """同一素材不同阶段失败共享业务键：只保留一条告警，成功一次整组消解。"""
+    download = _job(session, job_type="download", asset_id=7)
+    transcribe = _job(session, job_type="transcribe", asset_id=7)
+    first = alerts.raise_job_failure(session, download, message="下载失败")
+    session.commit()
+    second = alerts.raise_job_failure(session, transcribe, message="转录失败")
+    session.commit()
+    assert second.id == first.id
+    assert second.occurrences == 2
+    assert second.entity_type == "asset" and second.entity_id == "7"
+    assert second.job_type == "transcribe"
+
+    assert alerts.resolve_job_alerts(session, download.id) == 1
+    session.commit()
+    session.refresh(second)
+    assert second.status == "resolved"
+    assert alerts.active_count(session) == 0
+
+
+def test_resolved_business_alert_reopens_on_new_failure(session):
+    job = _job(session, asset_id=9)
+    row = alerts.raise_job_failure(session, job, message="失败")
+    session.commit()
+    alerts.resolve(session, row.id)
+    again = alerts.raise_job_failure(session, job, message="又失败")
+    session.commit()
+    assert again.id == row.id
+    assert again.status == "active"
+    assert again.resolved_at is None
+    assert again.acknowledged_at is None
+    assert again.occurrences == 2

@@ -114,14 +114,15 @@ def test_bili_headers_include_ua_and_referer():
     assert "Cookie" not in media_download._bili_headers("")
 
 
-def test_safe_name_truncates_and_strips_illegal():
-    name = media_download._safe_name("a/b:c*d?e\"f<g>h|i" + "长" * 200)
+def test_safe_name_strips_illegal_and_falls_back():
+    """``_safe_name`` 只负责清洗，不做截断（长度预算统一由 media_naming 管）。"""
+    name = media_download._safe_name("a/b:c*d?e\"f<g>h|i")
     assert "/" not in name and ":" not in name and '"' not in name
-    assert len(name.encode("utf-8")) <= 100
+    assert name == "a_b_c_d_e_f_g_h_i"
     assert media_download._safe_name("") == "video"
     assert media_download._safe_name("  ") == "video"
     # 不截断多字节字符中间
-    assert "�" not in media_download._safe_name("中" * 100)
+    assert "\ufffd" not in media_download._safe_name("中" * 100)
 
 
 @pytest.mark.asyncio
@@ -187,3 +188,71 @@ async def test_fetch_serial_ok_when_complete(tmp_path):
     target = tmp_path / "ok.bin"
     await media_download._fetch_serial(_Client(), "https://x/y", target, {})
     assert target.read_bytes() == payload
+
+
+@pytest.mark.asyncio
+async def test_download_dash_success_replaces_target_and_cleans_temps(tmp_path, monkeypatch):
+    from app.core.proc import ToolResult
+
+    async def fake_fetch(client, urls, target, headers, **kwargs):
+        Path(target).write_bytes(b"stream")
+        return media_download.DownloadResult(ok=True, video_file=Path(target).name)
+
+    async def fake_run_tool(cmd, **kwargs):
+        Path(cmd[-1]).write_bytes(b"merged-mp4")
+        return ToolResult(returncode=0)
+
+    monkeypatch.setattr(media_download, "_fetch_to_file", fake_fetch)
+    monkeypatch.setattr("app.core.proc.run_tool", fake_run_tool)
+
+    res = await media_download.download_dash(
+        ["https://v/x"], ["https://a/x"], tmp_path, "视频_123", cookie="SESSDATA=1"
+    )
+    assert res.ok
+    target = tmp_path / "视频_123.mp4"
+    assert target.read_bytes() == b"merged-mp4"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [target.name]
+
+
+@pytest.mark.asyncio
+async def test_download_dash_merge_timeout_cleans_all_temp_files(tmp_path, monkeypatch):
+    from app.core.proc import ToolResult
+
+    async def fake_fetch(client, urls, target, headers, **kwargs):
+        Path(target).write_bytes(b"stream")
+        return media_download.DownloadResult(ok=True, video_file=Path(target).name)
+
+    async def fake_run_tool(cmd, **kwargs):
+        return ToolResult(returncode=-9, timed_out=True)
+
+    monkeypatch.setattr(media_download, "_fetch_to_file", fake_fetch)
+    monkeypatch.setattr("app.core.proc.run_tool", fake_run_tool)
+
+    res = await media_download.download_dash(
+        ["https://v/x"], ["https://a/x"], tmp_path, "n", cookie="SESSDATA=1"
+    )
+    assert not res.ok
+    assert "超时" in res.message
+    # 隐藏临时分片（.m4s/.merged.mp4）和正式 target 都不能残留。
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.asyncio
+async def test_fetch_to_file_removes_partial_target_on_cancelled(tmp_path, monkeypatch):
+    import asyncio
+
+    target = tmp_path / "part.mp4"
+
+    async def fake_probe(client, url, headers, is_stream):
+        return 0
+
+    async def fake_serial(client, url, target_path, headers):
+        Path(target_path).write_bytes(b"partial")
+        raise asyncio.CancelledError("任务被取消")
+
+    monkeypatch.setattr(media_download, "_probe_size", fake_probe)
+    monkeypatch.setattr(media_download, "_fetch_serial", fake_serial)
+
+    with pytest.raises(asyncio.CancelledError):
+        await media_download._fetch_to_file(None, ["https://x"], target, {})
+    assert not target.exists()

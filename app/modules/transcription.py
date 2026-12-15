@@ -9,7 +9,6 @@ workers/handlers.py 的 handle_transcribe 调用）。模型按需懒加载并�
 
 import asyncio
 import logging
-import subprocess
 import threading
 from pathlib import Path
 
@@ -78,7 +77,13 @@ def _load_model(model_name: str, device: str):
         return _model
 
 
-def _decode_audio(media_path: str) -> "np.ndarray":
+#: 读取 s16le 原始音频的块大小（偶数，保证 s16 样本对齐）。
+_PCM_BLOCK_BYTES = 8 * 1024 * 1024
+#: ffmpeg 解码超时（秒）。110 分钟音频解码只需几十秒，给足余量但不无限挂起。
+_DECODE_TIMEOUT_SECONDS = 900
+
+
+async def _decode_audio(media_path: str) -> "np.ndarray":
     """用 ffmpeg 把音轨解成 16kHz 单声道 float32 数组，直接喂给 faster-whisper。
 
     为什么要自己解：faster-whisper 1.2.1 的 ``decode_audio`` 调
@@ -91,68 +96,82 @@ def _decode_audio(media_path: str) -> "np.ndarray":
     16kHz 单声道是 Whisper 的原生采样率；用 s16le 读出再除以 32768 得到
     float32，与库内部 ``decode_audio`` 的转换方式一致。
 
-    必须**流式**读 ffmpeg 的 stdout，不能 ``capture_output=True`` 一次性收完：
-    110 分钟音频的 s16le 原始字节约 211MB，一次性收下再 ``astype(np.float32)``
-    是又一份 422MB，峰值 633MB/任务。两个并发槽跑长视频时仅解码就吃掉 1.3GB，
-    这是 NAS 上 8GB 机器被打爆的直接推手。改为按块读入并就地转 float32，
-    峰值降到「一块 + 一份结果」。
+    实现：ffmpeg 经 ``proc.run_tool`` 异步运行、带超时和取消（杀进程组），
+    输出直接重定向到临时文件而不是管道一次性读进内存；随后在线程里按 8MB
+    块把 s16le 转成 float32。旧实现同步 ``subprocess.Popen`` 读管道，会冻结
+    worker 的整个事件循环（其它车道全部停摆），也没有超时。
+    """
+    from app.core import proc
+    from app.core.workspace import JobWorkspace
+
+    with JobWorkspace(prefix="transcribe-") as ws:
+        raw_path = ws.file("audio.s16le")
+        err_path = ws.file("ffmpeg.err")
+        res = await proc.run_tool(
+            [
+                "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+                "-i", media_path,
+                "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le",
+                "-",
+            ],
+            timeout=_DECODE_TIMEOUT_SECONDS,
+            stdout_path=raw_path,
+            stderr_path=err_path,
+        )
+        if res.timed_out:
+            raise RuntimeError(f"解码音频失败: ffmpeg 超时（{_DECODE_TIMEOUT_SECONDS} 秒）")
+        if res.returncode != 0:
+            try:
+                stderr = err_path.read_text("utf-8", errors="replace")
+            except OSError:
+                stderr = ""
+            tail = (stderr or "ffmpeg failed").strip().splitlines()[-2:]
+            raise RuntimeError("解码音频失败: " + " | ".join(tail))
+        size = raw_path.stat().st_size if raw_path.exists() else 0
+        if size < 2:
+            raise RuntimeError("解码音频失败: ffmpeg 没有输出音频数据（该文件可能没有音轨）")
+        return await asyncio.to_thread(_read_pcm_float32, raw_path)
+
+
+def _read_pcm_float32(raw_path: Path):
+    """把 s16le 原始文件按块转换成 [-1, 1) 的 float32 数组。
+
+    分块读：110 分钟音频的原始字节约 211MB，一次性读入再 astype 会同时驻留
+    「bytes + float32」两份（633MB/任务），按 8MB 块读峰值只多一块。
     """
     import numpy as np
 
-    block_bytes = 8 * 1024 * 1024  # 8MB s16le ≈ 4M 采样 ≈ 4.4 分钟音频
-    proc = subprocess.Popen(
-        [
-            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
-            "-i", media_path,
-            "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-acodec", "pcm_s16le",
-            "-",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
     chunks: list["np.ndarray"] = []
-    try:
+    block_bytes = _PCM_BLOCK_BYTES - (_PCM_BLOCK_BYTES % 2)
+    with open(raw_path, "rb") as fh:
         while True:
-            block = proc.stdout.read(block_bytes)
+            block = fh.read(block_bytes)
             if not block:
                 break
             # 块边界可能落在 s16 样本中间，多出来的奇数字节留到下一块再拼。
             if len(block) % 2:
-                nxt = proc.stdout.read(1)
+                nxt = fh.read(1)
                 if nxt:
                     block += nxt
                 else:
                     block = block[:-1]
             if block:
                 chunks.append(np.frombuffer(block, dtype=np.int16).astype(np.float32))
-    finally:
-        # ffmpeg 正常结束时这里拿到空串；失败时才需要读 stderr 拼错误信息。
-        stderr = proc.stderr.read() if proc.stderr else b""
-        proc.stdout.close()
-        if proc.stderr:
-            proc.stderr.close()
-        proc.wait()
-
-    if proc.returncode != 0:
-        tail = (stderr or b"ffmpeg failed").decode("utf-8", "replace").strip().splitlines()[-2:]
-        raise RuntimeError("解码音频失败: " + " | ".join(tail))
     if not chunks:
         raise RuntimeError("解码音频失败: ffmpeg 没有输出音频数据（该文件可能没有音轨）")
     # 拼接后**原地**归一：`audio = audio / 32768.0` 会再复制一整份。
-    # 110 分钟音频此处是 422MB，多一次除法就多 422MB，是两个槽被打爆的最后一根稻草。
     audio = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
     del chunks
     np.divide(audio, 32768.0, out=audio)
     return audio
 
 
-def _transcribe_sync(media_path: str, options: dict) -> dict:
-    if not Path(media_path).exists():
-        raise FileNotFoundError(f"待转录文件不存在: {media_path}")
+def _transcribe_audio_sync(audio, options: dict) -> dict:
+    """在线程池里加载模型并转录（纯 CPU，不能占用事件循环）。"""
     model_name = options.get("model") or settings.whisper_model
     device = options.get("device") or settings.whisper_device
     model = _load_model(model_name, device)
-    return _run_model(model, model_name, _decode_audio(media_path), options)
+    return _run_model(model, model_name, audio, options)
 
 
 def _run_model(model, model_name: str, audio, options: dict) -> dict:
@@ -251,5 +270,8 @@ def _run_window(model, model_name: str, audio, options: dict, *, offset: float) 
 
 
 async def transcribe(media_path: str, options: dict | None = None) -> dict:
-    """异步入口：把阻塞的转录丢到线程池，避免卡住 worker 事件循环。"""
-    return await asyncio.to_thread(_transcribe_sync, media_path, options or {})
+    """异步入口：ffmpeg 解码走 proc.run_tool（可超时/取消），模型推理丢线程池。"""
+    if not Path(media_path).exists():
+        raise FileNotFoundError(f"待转录文件不存在: {media_path}")
+    audio = await _decode_audio(media_path)
+    return await asyncio.to_thread(_transcribe_audio_sync, audio, options or {})

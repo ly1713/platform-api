@@ -153,3 +153,81 @@ async def test_douyin_without_direct_url_falls_back_to_ytdlp(session, monkeypatc
     await handlers.handle_download(session, {"asset_id": asset.id})
     assert called.get("ytdlp") is True
     assert "direct" not in called
+
+
+@pytest.mark.asyncio
+async def test_redownload_failure_preserves_existing_video_file(session, monkeypatch):
+    """重新下载失败不能把原本可播放的 video_file/audio_file 清空。"""
+    from app.modules.media_download import DownloadResult
+    from app.workers import handlers
+
+    _acc, _c, asset = _setup(session)
+    asset.video_file = "old.mp4"
+    asset.audio_file = "old.m4a"
+    session.commit()
+
+    async def fake_download(url, out_dir, audio_only=False, cookie=""):
+        return DownloadResult(ok=False, message="网络断了")
+
+    monkeypatch.setattr(handlers.media_download, "download", fake_download)
+    outcome = await handlers.handle_download(session, {"asset_id": asset.id})
+    session.refresh(asset)
+    assert outcome.ok is False
+    assert asset.video_file == "old.mp4"
+    assert asset.audio_file == "old.m4a"
+    assert asset.download_status == "error"
+
+
+def test_commit_asset_outputs_whitelists_fields(session):
+    from app.services.asset_state import commit_asset_outputs
+
+    _acc, _c, asset = _setup(session)
+    asset.video_file = "old.mp4"
+    session.commit()
+    changed = commit_asset_outputs(
+        session,
+        asset.id,
+        {"video_file": "new.mp4", "audio_file": None, "unknown": "ignored"},
+    )
+    session.refresh(asset)
+    assert changed is True
+    assert asset.video_file == "new.mp4"
+    assert asset.audio_file in (None, "")
+    # 值没变不算改动，不重复写库。
+    assert commit_asset_outputs(session, asset.id, {"video_file": "new.mp4"}) is False
+
+
+def test_finalize_job_failure_does_not_commit_outputs(session):
+    from app.core import queue
+    from app.models import JobQueue
+    from app.domain.jobs import JobFinalOutcome
+
+    _acc, _c, asset = _setup(session)
+    asset.video_file = "keep.mp4"
+    asset.download_status = "downloading"
+    session.commit()
+    job = JobQueue(
+        job_type="download",
+        payload={"asset_id": asset.id},
+        dedup_key=queue.dedup_key("download", {"asset_id": asset.id}),
+        status="running",
+        attempts=1,
+        max_attempts=1,
+    )
+    session.add(job)
+    session.commit()
+
+    queue.finalize_job(
+        session,
+        job,
+        JobFinalOutcome.FAILED,
+        error="boom",
+        retry=False,
+        outputs={"video_file": "should_not_land.mp4"},
+    )
+
+    session.refresh(asset)
+    session.refresh(job)
+    assert job.status == "error"
+    assert asset.video_file == "keep.mp4"
+    assert asset.download_status == "error"

@@ -12,6 +12,7 @@ from app.models import (
     MediaAsset,
     PipelineRun,
     PipelineStep,
+    SystemSetting,
     Transcript,
     VideoUnderstanding,
 )
@@ -38,6 +39,12 @@ def _asset(db, *, status="done"):
     db.add(asset)
     db.commit()
     return content, asset
+
+
+def _use_internal_breakdown(db):
+    """让拆解走平台内部模型（默认执行器是外部，步骤会停在 external）。"""
+    db.add(SystemSetting(key="breakdown_executor", value="internal"))
+    db.commit()
 
 
 def _steps(db, asset_id):
@@ -126,6 +133,7 @@ def test_understand_success_releases_breakdown(session):
 
     _content, asset = _asset(session)
     seed_usable_models(session)
+    _use_internal_breakdown(session)
     session.add(Transcript(asset_id=asset.id, full_text="转录", language="zh", model="base"))
     session.commit()
     workflow_engine.register_workflow(session, asset.id, ["breakdown"], commit=True)
@@ -139,6 +147,29 @@ def test_understand_success_releases_breakdown(session):
     _run, steps = _steps(session, asset.id)
     assert steps["breakdown"].status == "queued"
     assert steps["breakdown"].job_id is not None
+
+
+def test_external_breakdown_parks_step_without_a_job(session):
+    """默认外部执行器：理解完成后拆解停在 external 等回传，不建内部 job。"""
+    from app.services import workflow_engine
+    from app.models import ViralBreakdown
+
+    _content, asset = _asset(session)
+    seed_usable_models(session)
+    session.add(Transcript(asset_id=asset.id, full_text="转录", language="zh", model="base"))
+    session.commit()
+    workflow_engine.register_workflow(session, asset.id, ["breakdown"], commit=True)
+    understand_job = session.scalar(select(JobQueue).where(JobQueue.job_type == "understand_video"))
+    assert understand_job is not None
+    workflow_engine.complete_step(session, job=understand_job, failed=False)
+    session.commit()
+
+    _run, steps = _steps(session, asset.id)
+    assert steps["breakdown"].status == "external"
+    assert steps["breakdown"].job_id is None
+    assert session.query(JobQueue).filter_by(job_type="breakdown").count() == 0
+    row = session.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset.id))
+    assert row is not None and row.status == "pending"
 
 
 def test_force_rerun_keeps_prerequisites(session):
@@ -177,6 +208,7 @@ def test_existing_results_are_reused_for_prerequisites(session):
     # 拆解依赖 text_analysis 槽位：没配模型时它会被标成 skipped（留空即不运行），
     # 那样测的就不是「复用已有结果」了。
     seed_usable_models(session)
+    _use_internal_breakdown(session)
     session.add(Transcript(asset_id=asset.id, full_text="已有转录", language="zh", model="base"))
     session.add(
         VideoUnderstanding(
@@ -202,6 +234,7 @@ def test_existing_target_is_not_rebilled_without_force(session):
 
     _content, asset = _asset(session)
     seed_usable_models(session)
+    _use_internal_breakdown(session)
     session.add(Transcript(asset_id=asset.id, full_text="已有转录", language="zh", model="base"))
     session.add(
         VideoUnderstanding(

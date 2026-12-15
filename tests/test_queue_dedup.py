@@ -4,12 +4,14 @@ from app.core import queue
 from app.models import JobQueue
 
 
-def test_dedup_key_is_canonical_and_payload_sensitive():
+def test_dedup_key_is_canonical_and_identity_based():
+    """同一业务主键即同一任务：字段顺序与 force 都不改变身份。"""
     a = queue.dedup_key("sync", {"subscription_id": 1, "force": False})
     b = queue.dedup_key("sync", {"force": False, "subscription_id": 1})
     c = queue.dedup_key("sync", {"subscription_id": 1, "force": True})
-    assert a == b
-    assert a != c
+    other = queue.dedup_key("sync", {"subscription_id": 2, "force": False})
+    assert a == b == c
+    assert a != other
 
 
 def test_terminal_jobs_do_not_block_same_payload(session):

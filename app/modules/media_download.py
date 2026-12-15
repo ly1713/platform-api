@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from app.modules.media_naming import sanitize_component
 
 
 @dataclass
@@ -20,6 +22,8 @@ class DownloadResult:
     title: str = ""
     duration: int = 0
     message: str = ""
+    # 多P/多产物下载的逐项结果（PartResult），由 handler 汇总上报。
+    parts: list = field(default_factory=list)
 
 
 # yt-dlp 安全基线选项：关掉一切危险开关
@@ -305,32 +309,42 @@ async def _fetch_to_file(
     if not urls:
         return DownloadResult(ok=False, message="没有可用的下载地址")
     last = ""
-    for idx, url in enumerate(urls):
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            size = await _probe_size(client, url, headers, is_stream)
-            if size and size >= parallel_above:
-                await _fetch_parallel(client, url, target, headers, size, concurrency)
-            else:
-                await _fetch_serial(client, url, target, headers)
-            if target.exists() and target.stat().st_size > 0:
-                return DownloadResult(ok=True, video_file=target.name, message="下载完成")
-            last = "未写入任何数据"
-        except Exception as exc:  # noqa: BLE001 单条地址失败换下一个备份
-            last = f"{type(exc).__name__}: {exc}"
-            if idx == len(urls) - 1:
-                break
+    try:
+        for idx, url in enumerate(urls):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                size = await _probe_size(client, url, headers, is_stream)
+                if size and size >= parallel_above:
+                    await _fetch_parallel(client, url, target, headers, size, concurrency)
+                else:
+                    await _fetch_serial(client, url, target, headers)
+                if target.exists() and target.stat().st_size > 0:
+                    return DownloadResult(ok=True, video_file=target.name, message="下载完成")
+                last = "未写入任何数据"
+            except Exception as exc:  # noqa: BLE001 单条地址失败换下一个备份
+                last = f"{type(exc).__name__}: {exc}"
+                if idx == len(urls) - 1:
+                    break
+    except BaseException:
+        # 取消/超时退出：不能留下写了一半的 target，否则下次续跑会把残缺文件
+        # 当成「已下载完成」直接跳过。
+        target.unlink(missing_ok=True)
+        raise
     target.unlink(missing_ok=True)
     return DownloadResult(ok=False, message=f"全部 {len(urls)} 个地址均失败：{last}")
 
 
 async def _probe_size(client, url: str, headers: dict, is_stream: bool) -> int:
-    """探测文件大小；不支持 Range/未返回长度时返回 0（走串行）。"""
+    """探测文件大小；不支持 Range/未返回长度时返回 0（走串行）。
+
+    用 ``client.stream`` 发 Range 探测并**不读响应体**：若 CDN 忽略 Range 返回 200，
+    旧写法 ``client.get`` 会把整个视频读进内存才丢弃；stream 在退出时直接断开连接。
+    """
     if is_stream:
-        r = await client.get(url, headers={**headers, "Range": "bytes=0-0"})
-        if r.status_code != 206:
-            return 0
-        cr = r.headers.get("content-range") or ""
+        async with client.stream("GET", url, headers={**headers, "Range": "bytes=0-0"}) as r:
+            if r.status_code != 206:
+                return 0
+            cr = r.headers.get("content-range") or ""
         if "/" in cr:
             try:
                 return int(cr.rsplit("/", 1)[1])
@@ -399,15 +413,36 @@ async def _fetch_parallel(
     async def _one(idx: int) -> None:
         start = idx * chunk
         end = size - 1 if idx == concurrency - 1 else start + chunk - 1
-        r = await client.get(url, headers={**headers, "Range": f"bytes={start}-{end}"})
-        if r.status_code != 206:
-            raise RuntimeError(f"分片 {idx} HTTP {r.status_code}")
-        body = r.content
-        if len(body) != end - start + 1:
-            raise RuntimeError(f"分片 {idx} 字节数不符：期望 {end - start + 1} 实收 {len(body)}")
-        with open(target, "r+b") as fh:
-            fh.seek(start)
-            fh.write(body)
+        expected = end - start + 1
+        # 流式写盘到各自偏移：旧写法先 ``r.content`` 把整片读进内存，4K 大文件
+        # 两个分片同时进内存会直接吃掉几百 MB。现在按块落盘，内存恒定。
+        async with client.stream(
+            "GET", url, headers={**headers, "Range": f"bytes={start}-{end}"}
+        ) as r:
+            if r.status_code != 206:
+                raise RuntimeError(f"分片 {idx} HTTP {r.status_code}")
+            received = 0
+            stall = asyncio.get_running_loop().time() + _STREAM_STALL_SECONDS
+            with open(target, "r+b") as fh:
+                fh.seek(start)
+                it = r.aiter_bytes(256 * 1024).__aiter__()
+                while True:
+                    timeout = max(0.1, stall - asyncio.get_running_loop().time())
+                    try:
+                        data = await asyncio.wait_for(it.__anext__(), timeout=timeout)
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.TimeoutError as exc:
+                        raise RuntimeError(
+                            f"分片 {idx} 读取超时（{_STREAM_STALL_SECONDS:.0f}秒无数据）"
+                        ) from exc
+                    fh.write(data)
+                    received += len(data)
+                    stall = asyncio.get_running_loop().time() + _STREAM_STALL_SECONDS
+            if received != expected:
+                raise RuntimeError(
+                    f"分片 {idx} 字节数不符：期望 {expected} 实收 {received}"
+                )
 
     await asyncio.gather(*[_one(i) for i in range(concurrency)])
 
@@ -420,18 +455,28 @@ async def _merge_dash(
         if video != target:
             video.replace(target)
         return DownloadResult(ok=True, video_file=target.name, message="下载完成（无音轨）")
+    from app.core import proc as proc_mod
+
     cmd = [
         ffmpeg_path, "-y",
         "-i", str(video), "-i", str(audio),
         "-c", "copy", "-strict", "unofficial",
         "-f", "mp4", str(target),
     ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    _, stderr = await proc.communicate()
-    if proc.returncode != 0:
-        return DownloadResult(ok=False, message=f"ffmpeg 合并失败: {stderr.decode(errors='ignore')[-300:]}")
+    # 统一经 proc.run_tool：带超时 + 取消即杀进程组。旧写法 communicate() 无超时，
+    # ffmpeg 卡在某段损坏流上会永远挂着，worker 槽位被一条任务堵死。
+    try:
+        res = await proc_mod.run_tool(cmd, timeout=600)
+    except BaseException:
+        # 取消/异常：target 是调用方给的临时合并文件，交给它 finally 清；
+        # 这里不再自行处理，直接向上传播。
+        raise
+    if not res.ok:
+        if res.timed_out:
+            return DownloadResult(ok=False, message="ffmpeg 合并超时（600 秒）")
+        return DownloadResult(
+            ok=False, message=f"ffmpeg 合并失败: {res.tail(300)}"
+        )
     return DownloadResult(ok=True, video_file=target.name, message="下载完成")
 
 
@@ -463,43 +508,53 @@ async def download_dash(
     safe = _safe_name(name)
     video_tmp = out_dir / f".{safe}.video.m4s"
     audio_tmp = out_dir / f".{safe}.audio.m4s"
+    # 先写隐藏临时文件，确认完整后再原子替换 target：失败/取消/崩溃都不会把
+    # 半截 .mp4 留在正式文件名上（会被续跑逻辑误当成已完成）。
+    merged_tmp = out_dir / f".{safe}.merged.mp4"
+    single_tmp = out_dir / f".{safe}.single.part"
     target = out_dir / f"{safe}.mp4"
 
-    async with httpx.AsyncClient(timeout=300, follow_redirects=True, **client_kwargs("bilibili")) as client:
-        # 已经是混合流（durl/flv）或不需要合并：直接落 target
-        if not audio_urls or not merge:
-            res = await _fetch_to_file(client, video_urls, target, headers)
-            return res
-        vres = await _fetch_to_file(client, video_urls, video_tmp, headers)
-        if not vres.ok:
-            return DownloadResult(ok=False, message=f"视频流下载失败：{vres.message}")
-        ares = await _fetch_to_file(client, audio_urls, audio_tmp, headers)
-        if not ares.ok:
-            video_tmp.unlink(missing_ok=True)
-            return DownloadResult(ok=False, message=f"音频流下载失败：{ares.message}")
+    try:
+        async with httpx.AsyncClient(
+            timeout=300, follow_redirects=True, **client_kwargs("bilibili")
+        ) as client:
+            # 已经是混合流（durl/flv）或不需要合并：直接落 target
+            if not audio_urls or not merge:
+                res = await _fetch_to_file(client, video_urls, single_tmp, headers)
+                if res.ok:
+                    single_tmp.replace(target)
+                    return DownloadResult(
+                        ok=True, video_file=target.name, message=res.message
+                    )
+                return res
+            vres = await _fetch_to_file(client, video_urls, video_tmp, headers)
+            if not vres.ok:
+                return DownloadResult(ok=False, message=f"视频流下载失败：{vres.message}")
+            ares = await _fetch_to_file(client, audio_urls, audio_tmp, headers)
+            if not ares.ok:
+                return DownloadResult(ok=False, message=f"音频流下载失败：{ares.message}")
 
-    result = await _merge_dash(video_tmp, audio_tmp, target)
-    video_tmp.unlink(missing_ok=True)
-    audio_tmp.unlink(missing_ok=True)
-    return result
+        result = await _merge_dash(video_tmp, audio_tmp, merged_tmp)
+        if result.ok:
+            merged_tmp.replace(target)
+            return DownloadResult(
+                ok=True, video_file=target.name, message=result.message
+            )
+        return result
+    finally:
+        # 无论成功、失败、取消还是异常，临时分片都清掉：以前失败/取消会在素材目录
+        # 留下几十 MB 的隐藏 .m4s 文件，越积越多没人清。
+        video_tmp.unlink(missing_ok=True)
+        audio_tmp.unlink(missing_ok=True)
+        merged_tmp.unlink(missing_ok=True)
+        single_tmp.unlink(missing_ok=True)
 
 
 def _safe_name(name: str) -> str:
-    """把标题规整成安全文件名（照抄抖小云 SanitizeLinuxFileName 的关键约束）。
+    """把名字规整成安全文件名（唯一实现在 ``media_naming.sanitize_component``）。
 
-    - 去掉路径分隔符与控制字符，替换各平台非法字符；
-    - 按 UTF-8 **字节**截断到 100 字节（Linux 255 字节上限内的安全值），
-      且不截断多字节字符中间；
-    - 去掉空格（抖小云同样 .Replace(" ", "")）。
+    这里**不再截断**：截断属于命名策略，由 ``build_media_filename`` 按字节预算
+    统一分配（标题、分P、内容 ID 谁优先让位由它决定），清理和截断混在一起会把
+    唯一标识（内容 ID / 分P序号）截掉，导致同名互相覆盖。
     """
-    import re
-
-    text = str(name or "").strip()
-    for ch in ["/", "\\", "\0", "\n", "\r", "\v", "\f", ":", "*", "?", '"', "<", ">", "|"]:
-        text = text.replace(ch, "_")
-    text = text.replace(" ", "")
-    raw = text.encode("utf-8")
-    if len(raw) > 100:
-        text = raw[:100].decode("utf-8", errors="ignore")
-    text = re.sub(r"[_]{2,}", "_", text).strip("._")
-    return text or "video"
+    return sanitize_component(name, fallback="video")

@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, object_session
 
 from app.core import queue
@@ -100,10 +101,23 @@ def get_or_create_run(db: Session, asset_id: int, *, kind: str = "content_proces
     run = active_run(db, asset_id, kind=kind)
     if run is not None:
         return run
-    run = PipelineRun(asset_id=asset_id, kind=kind, status=RunState.WAITING.value)
-    db.add(run)
-    db.flush()
-    return run
+    # 并发登记（两个标签页 / 同步与手动点击同时到达）都查到「没有活动 run」时，
+    # 数据库层的 ``uq_pipeline_run_active_asset_kind`` 会拦住第二条插入。这里用
+    # savepoint 把冲突收在本函数内：回滚到保存点，再读一次对方已提交的活动 run。
+    # 没有这一步，冲突会以 500 抛给用户，或者（更早）直接插入两条并行加工链。
+    savepoint = db.begin_nested()
+    try:
+        run = PipelineRun(asset_id=asset_id, kind=kind, status=RunState.WAITING.value)
+        db.add(run)
+        db.flush()
+        savepoint.commit()
+        return run
+    except IntegrityError:
+        savepoint.rollback()
+        run = active_run(db, asset_id, kind=kind)
+        if run is None:
+            raise
+        return run
 
 
 def latest_run(db: Session, asset_id: int, *, kind: str = "content_processing") -> PipelineRun | None:
@@ -253,6 +267,22 @@ def _refresh_waiting_states(db: Session, run: PipelineRun) -> None:
     db.flush()
 
 
+def _superseded_by_active_run(db: Session, run: PipelineRun) -> bool:
+    if run.asset_id is None:
+        return False
+    other = db.scalar(
+        select(PipelineRun.id)
+        .where(
+            PipelineRun.asset_id == run.asset_id,
+            PipelineRun.kind == run.kind,
+            PipelineRun.status.in_(_ACTIVE_RUN_STATES),
+            PipelineRun.id != run.id,
+        )
+        .limit(1)
+    )
+    return other is not None
+
+
 def _refresh_run_status(db: Session, run: PipelineRun) -> None:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     states = {row.status for row in rows}
@@ -273,6 +303,13 @@ def _refresh_run_status(db: Session, run: PipelineRun) -> None:
         run.status = RunState.QUEUED.value
     else:
         run.status = RunState.WAITING.value
+    if run.status in _ACTIVE_RUN_STATES and _superseded_by_active_run(db, run):
+        # 同素材已有更新的活动运行（旧运行被手动重试等场景复活）：旧的不能再变回
+        # 活动状态，否则既违反 uq_pipeline_run_active_asset_kind，也会出现两条并行
+        # 加工链抢同一批步骤。
+        run.status = RunState.CANCELLED.value
+        run.error = run.error or "已被同一素材的新运行取代"
+        run.finished_at = run.finished_at or datetime.utcnow()
     if run.status != RunState.ERROR.value:
         run.error = ""
     db.flush()
@@ -324,6 +361,29 @@ def _project_skipped_to_asset(row: PipelineStep, reason: str) -> None:
     asset.updated_at = datetime.utcnow()
 
 
+def _park_external_step(db: Session, row: PipelineStep) -> None:
+    """把步骤停在 ``external``（等外部 agent 认领/回传）。
+
+    外派不建 job：``queue.claim`` 会把 AI 类 job 整体挡在 AI 时间窗之外，建了也只会
+    在队列里白等到窗口打开才开始「等 agent」。同时把 ``job_id`` 摘掉——残留 job 收尾
+    时会凭 ``job_id`` 找步骤，找不到才不会把 external 覆盖成 done。
+    """
+    row.status = StepState.EXTERNAL.value
+    row.skip_reason = ""
+    row.error = ""
+    row.job_id = None
+    row.finished_at = None
+    if row.step == "understand_video":
+        run = db.get(PipelineRun, row.run_id)
+        if run is not None and run.asset_id is not None:
+            asset = db.get(MediaAsset, run.asset_id)
+            if asset is not None:
+                # 产物状态回到「未产出」：置成 pending 会让前端显示「正在理解」，
+                # 而实际在等人来接。
+                asset.understand_status = ""
+                asset.updated_at = datetime.utcnow()
+
+
 def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:
     """``understand_video`` 入队前的唯一判定点。返回 True 表示这行走完了（跳过/外派）。
 
@@ -341,13 +401,38 @@ def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> 
         _mark_skipped(row, decision.reason)
         return True
     if decision.kind == EXTERNAL:
-        # 外派不建 job：``queue.claim`` 会把 AI 类 job 整体挡在 AI 时间窗之外，建了也
-        # 只会在队列里白等到窗口打开才开始「等 agent」。让步骤自己说「等外部认领」。
-        row.status = StepState.EXTERNAL.value
-        row.skip_reason = ""
-        row.error = ""
-        row.job_id = None
+        _park_external_step(db, row)
         return True
+    return False
+
+
+def _apply_breakdown_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:
+    """``breakdown`` 入队前的外部闸门。返回 True 表示这行走完了（已停在 external）。
+
+    - 用户把拆解执行器切到外部：登记一行 pending 报告，步骤停 ``external`` 等 agent
+      回传，**不进队列**（不进队列就不会有 job 跑完把步骤标成 done）；
+    - 内部执行器或显式兜底（``fallback``）：放行，由平台入队跑模型。
+    """
+    from app.services import breakdown_dispatch
+
+    payload = row.payload or {}
+    if payload.get("fallback") or (row.error or "").startswith(FALLBACK_ERROR_PREFIX):
+        return False
+    if not breakdown_dispatch.is_external(db):
+        return False
+    breakdown_dispatch.ensure_pending(db, run.asset_id, force=bool(payload.get("force", False)))
+    _park_external_step(db, row)
+    return True
+
+
+def _apply_external_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:
+    """声明式外部闸门：``StepDefinition.executor == "external"`` 的步骤都从这里过。"""
+    if require_step(row.step).executor != "external":
+        return False
+    if row.step == "understand_video":
+        return _apply_understand_gate(db, run, row)
+    if row.step == "breakdown":
+        return _apply_breakdown_gate(db, run, row)
     return False
 
 
@@ -394,20 +479,43 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
     for row in rows:
         if row.status != StepState.READY.value:
             continue
-        if row.step == "understand_video" and _apply_understand_gate(db, run, row):
+        if _apply_external_gate(db, run, row):
             changed = True
             continue
         if _apply_model_slot_gate(db, row):
             changed = True
             continue
         spec = require_step(row.step)
+        # 步骤身份写进 payload：任务收尾/重试时按 ``(run_id, step)`` 精确定位步骤行，
+        # 并校验 ``job_id`` 归属。只按 job_id 查在两行共享同一个 job 时会改错行（或
+        # 直接抛 MultipleResultsFound），让新步骤永远停在 queued。
+        job_payload = dict(row.payload or {"asset_id": run.asset_id})
+        job_payload["run_id"] = run.id
+        job_payload["step"] = row.step
         job = queue.enqueue(
             db,
             spec.job_type,
-            dict(row.payload or {"asset_id": run.asset_id}),
+            job_payload,
             priority=PROCESS_PRIORITY,
             commit=False,
         )
+        # 去重命中时返回的可能是别的运行/旧步骤留下的活任务（同一素材同一步骤只有
+        # 一件在途工作）。把所有权收到当前步骤行上：先摘掉其它仍登记着这个 job_id
+        # 的步骤行，保证「一个 job 至多被一行占有」。否则两行共享 job_id，任务收尾
+        # 时只能关掉其中一行，另一行永远停在 queued（审计里的 shared job_id 故障）。
+        previous_owners = db.scalars(
+            select(PipelineStep).where(
+                PipelineStep.job_id == job.id, PipelineStep.id != row.id
+            )
+        ).all()
+        for old_row in previous_owners:
+            old_row.job_id = None
+            if old_row.status in (StepState.QUEUED.value, StepState.READY.value):
+                old_row.finished_at = old_row.finished_at or datetime.utcnow()
+            if old_row.status == StepState.QUEUED.value:
+                # 旧运行里的这一步还没开始跑就被新运行接管：旧运行不会再推进它。
+                old_row.status = StepState.SKIPPED.value
+                old_row.skip_reason = "adopted_by_new_run"
         row.job_id = job.id
         row.status = StepState.QUEUED.value
         row.error = ""
@@ -464,17 +572,21 @@ def _reset_for_force(db: Session, run: PipelineRun, targets: set[str]) -> None:
 
 
 def _reopen_if_skipped(row: PipelineStep) -> None:
-    """用户再次明确请求这一步时，把「平台跳过」的决定撤销。
+    """用户再次明确请求这一步时，把「平台单方面决定不跑」的状态撤销。
 
-    没有这一条，「配好模型之后再点一次视频理解」会返回旧的 skipped 行：用户刚把缺的
-    东西补上，界面却还是那句话，只能删素材重来。只撤销**平台单方面**的跳过；
+    - ``skipped``：之前因缺模型/关闭执行器被平台跳过；用户补齐配置后再点一次，
+      应重新经闸门判定，而不是返回旧的 skipped 行；
+    - ``external``：之前停在等外部 agent；用户再点一次（通常是把执行器切回了
+      内部）也要重新过闸门，否则切回内部后点「开始」毫无反应。
+
     ``error``（跑过且失败）不走这里——那要人工点重试，语义不同。
     """
-    if row.status != StepState.SKIPPED.value:
+    if row.status not in (StepState.SKIPPED.value, StepState.EXTERNAL.value):
         return
     row.status = StepState.WAITING_PREREQUISITE.value
     row.skip_reason = ""
     row.error = ""
+    row.job_id = None
     row.finished_at = None
 
 
@@ -557,9 +669,151 @@ def register_workflow(
     )
 
 
+def _locate_step(
+    db: Session, job: JobQueue, *, require_owner: bool = True
+) -> PipelineStep | None:
+    """定位任务对应的步骤行：优先按 payload 的 ``(run_id, step)``，校验 ``job_id``。
+
+    历史任务（或测试里手工构造的行）payload 没有 ``run_id``/``step``，退回按
+    ``job_id`` 查找，保证旧数据仍能收尾。``require_owner=True`` 时，步骤行的
+    ``job_id`` 必须仍指向本任务：步骤被重新入队/外派摘掉后，旧任务迟到收尾不能
+    误改新任务或已停在 external 的步骤。
+    """
+    payload = job.payload or {}
+    run_id = payload.get("run_id")
+    step = payload.get("step")
+    if run_id is not None and step:
+        try:
+            run_key = int(run_id)
+        except (TypeError, ValueError):
+            run_key = None
+        if run_key is not None:
+            row = db.scalar(
+                select(PipelineStep).where(
+                    PipelineStep.run_id == run_key,
+                    PipelineStep.step == str(step),
+                )
+            )
+            if row is not None and (not require_owner or row.job_id == job.id):
+                return row
+            # payload 指向的步骤行已不再归本任务（被新运行接管 / 被外派摘掉）：
+            # 先尝试按 job_id 找当前真正占有它的步骤行。外派摘掉 job_id 后没有
+            # 任何行占有它，这里返回 None，external 就不会被迟到的 job 收尾覆盖。
+            if row is not None:
+                owner = db.scalar(
+                    select(PipelineStep)
+                    .where(PipelineStep.job_id == job.id)
+                    .order_by(PipelineStep.id.desc())
+                    .limit(1)
+                )
+                return owner
+            return None
+    row = db.scalar(
+        select(PipelineStep)
+        .where(PipelineStep.job_id == job.id)
+        .order_by(PipelineStep.id.desc())
+        .limit(1)
+    )
+    return row
+
+
+def step_for_job(db: Session, job: JobQueue, *, require_owner: bool = True) -> PipelineStep | None:
+    """任务对应的步骤行（公开查询入口，handler 兜底分流时用）。"""
+    return _locate_step(db, job, require_owner=require_owner)
+
+
+def park_external(db: Session, *, job: JobQueue | None = None, asset_id: int | None = None,
+                  step: str | None = None) -> PipelineStep | None:
+    """把某任务的步骤退回 ``external``（handler 在运行时发现执行器已切到外部时用）。
+
+    这是闸门在看到「入队时还在内部、执行时已切外部」时的补救：步骤不能再被这个
+    job 的终态写成 done，所以先摘掉 ``job_id``；随后 job 收尾时 ``_locate_step``
+    校验归属失败，自然不会再改它。
+    """
+    row: PipelineStep | None = None
+    if job is not None:
+        row = _locate_step(db, job, require_owner=False)
+    if row is None and asset_id is not None and step:
+        row = db.scalar(
+            select(PipelineStep)
+            .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
+            .where(
+                PipelineRun.asset_id == asset_id,
+                PipelineStep.step == step,
+                PipelineStep.status.in_(
+                    (
+                        StepState.READY.value,
+                        StepState.QUEUED.value,
+                        StepState.RUNNING.value,
+                        StepState.EXTERNAL.value,
+                    )
+                ),
+            )
+            .order_by(PipelineStep.id.desc())
+            .limit(1)
+        )
+    if row is None:
+        return None
+    if row.status == StepState.EXTERNAL.value and row.job_id is None:
+        return row
+    _park_external_step(db, row)
+    return row
+
+
+def close_parked_external_step(
+    db: Session, asset_id: int, step: str, *, error: str = ""
+) -> PipelineStep | None:
+    """外部回传/外部耗尽时，收尾停在 ``external`` 的那一步。
+
+    外部路径没有队列 job，步骤状态只能由回传/回收流程自己推进：
+    - 成功回传（``error=""``）→ ``done``，随后 settle 下游并刷新 run；
+    - 认领耗尽 → ``error``，保证 UI 看到的是可见失败而不是永远「等待外部」。
+    """
+    row = db.scalar(
+        select(PipelineStep)
+        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
+        .where(
+            PipelineRun.asset_id == asset_id,
+            PipelineStep.step == step,
+            PipelineStep.status == StepState.EXTERNAL.value,
+        )
+        .order_by(PipelineStep.id.desc())
+        .limit(1)
+    )
+    if row is None:
+        return None
+    now = datetime.utcnow()
+    run = db.get(PipelineRun, row.run_id)
+    if error:
+        row.status = StepState.ERROR.value
+        row.error = error[:512]
+        row.finished_at = now
+        if run is not None:
+            _refresh_run_status(db, run)
+            if run.status == RunState.ERROR.value:
+                run.error = error[:512]
+    else:
+        row.status = StepState.DONE.value
+        row.error = ""
+        row.skip_reason = ""
+        row.finished_at = now
+        if run is not None:
+            if run.status != RunState.CANCELLED.value:
+                _settle(db, run)
+            _refresh_run_status(db, run)
+    if run is not None:
+        publish(
+            "pipeline_status",
+            {"asset_id": run.asset_id, "run_id": run.id, "status": run.status},
+            db=db,
+        )
+    db.flush()
+    return row
+
+
 def start_step(db: Session, job: JobQueue) -> bool:
     """Mark the workflow step owned by ``job`` as running."""
-    row = db.scalar(select(PipelineStep).where(PipelineStep.job_id == job.id))
+    row = _locate_step(db, job)
     if row is None:
         return False
     row.status = StepState.RUNNING.value
@@ -580,7 +834,7 @@ def complete_step(
     error: str = "",
 ) -> bool:
     """Close the step owned by a terminal job and release downstream steps."""
-    row = db.scalar(select(PipelineStep).where(PipelineStep.job_id == job.id))
+    row = _locate_step(db, job)
     if row is None:
         return False
     row.status = StepState.ERROR.value if failed else StepState.DONE.value
@@ -593,7 +847,8 @@ def complete_step(
             if run.status == RunState.ERROR.value:
                 run.error = error[:512]
         else:
-            _settle(db, run)
+            if run.status != RunState.CANCELLED.value:
+                _settle(db, run)
             _refresh_run_status(db, run)
         publish(
             "pipeline_status",
@@ -606,7 +861,7 @@ def complete_step(
 
 def retry_step(db: Session, job: JobQueue) -> bool:
     """After a manual queue retry, return the owning step to queued."""
-    row = db.scalar(select(PipelineStep).where(PipelineStep.job_id == job.id))
+    row = _locate_step(db, job)
     if row is None:
         return False
     row.status = StepState.QUEUED.value

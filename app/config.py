@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     """全局配置。环境变量前缀 PLATFORM_，例如 PLATFORM_PORT=9100。"""
 
     data_dir: Path = _default_data_dir()
+    # 任务临时工作区根目录（压缩视频/切块/解码 PCM 等中间产物）。留空 = 系统临时目录
+    # 下的 xsai-workbench（见 app/core/workspace.py）。任务结束整目录删除。
+    workspace_dir: Path | None = None
     # 完整 DSN 是兼容入口（脚本/既有部署常用）。为空时由下面的结构化字段
     # 在进程内构建 URL，避免数据库密码里的 @ : / 等字符破坏连接串。
     database_url: str = ""
@@ -204,6 +207,13 @@ class Settings(BaseSettings):
     mcp_remote_allow_operate: bool = False
 
     model_config = {"env_prefix": "PLATFORM_", "env_file": ".env"}
+
+    @field_validator("workspace_dir", mode="before")
+    @classmethod
+    def _empty_workspace_dir_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
     @field_validator("credential_key_file", mode="before")
     @classmethod

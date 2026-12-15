@@ -6,6 +6,8 @@
 上游视频理解/拆解全部卡在「需要先完成转录」。
 """
 
+import asyncio
+
 import numpy as np
 import pytest
 
@@ -59,7 +61,7 @@ def test_decode_audio_output_scale_and_rate(tmp_path, monkeypatch):
         ],
         check=True,
     )
-    audio = transcription._decode_audio(str(wav))
+    audio = asyncio.run(transcription._decode_audio(str(wav)))
     assert audio.dtype == np.float32
     # 1 秒 × 16kHz，允许少量误差
     assert abs(audio.size - 16000) < 200
@@ -79,21 +81,23 @@ def test_decode_audio_raises_clear_error_without_audio_track(tmp_path):
         check=True,
     )
     with pytest.raises(RuntimeError, match="音频"):
-        transcription._decode_audio(str(silent))
+        asyncio.run(transcription._decode_audio(str(silent)))
 
 
 def test_decode_audio_streams_instead_of_buffering(tmp_path, monkeypatch):
-    """必须流式读 ffmpeg 输出，不能用 capture_output 一次收完。
+    """ffmpeg 输出必须落临时文件再分块转 float32，不能用管道一次性收进内存。
 
     真实故障（2026-12-08 NAS）：110 分钟音频的 s16le 原始字节约 211MB，
     `subprocess.run(capture_output=True)` 全收下再 astype(float32) 是第二份
     422MB，峰值 633MB/任务；两个并发槽跑长视频就是 1.3GB，叠加 whisper 权重
     把 8GB 机器打到 OOM，worker 反复重启 35 次。
-
-    这里用 20 分钟（> 8MB 单块）的音频验证：结果必须与流式一致，且中间过程
-    不能依赖一次性读完——用 chunk 大小断言实际走了分块路径。
+    现在 ffmpeg 经 proc.run_tool 异步执行、stdout 定向到文件（不进内存），
+    转换在线程里按 8MB 块读。这里用 20 分钟（> 8MB 单块）音频验证结果正确，
+    并断言 run_tool 收到 stdout_path 而不是管道捕获。
     """
     import subprocess
+
+    from app.core import proc as proc_mod
 
     wav = tmp_path / "long.wav"
     subprocess.run(
@@ -105,44 +109,23 @@ def test_decode_audio_streams_instead_of_buffering(tmp_path, monkeypatch):
         check=True,
     )
 
-    # 记录 Popen 的 stdout.read 调用次数：流式实现会按块多次读，一次性实现只读一次。
-    reads = []
-    real_popen = subprocess.Popen
+    calls = []
+    real_run_tool = proc_mod.run_tool
 
-    class CountingPipe:
-        def __init__(self, inner):
-            self._inner = inner
+    async def spy(args, **kwargs):
+        calls.append(dict(kwargs))
+        return await real_run_tool(args, **kwargs)
 
-        def read(self, n=-1):
-            reads.append(n)
-            return self._inner.read(n)
+    monkeypatch.setattr(proc_mod, "run_tool", spy)
+    audio = asyncio.run(transcription._decode_audio(str(wav)))
 
-        def close(self):
-            return self._inner.close()
-
-        @property
-        def closed(self):
-            return self._inner.closed
-
-        def fileno(self):
-            return self._inner.fileno()
-
-    def patched_popen(*args, **kwargs):
-        proc = real_popen(*args, **kwargs)
-        proc.stdout = CountingPipe(proc.stdout)
-        return proc
-
-    monkeypatch.setattr(subprocess, "Popen", patched_popen)
-    audio = transcription._decode_audio(str(wav))
-
-    # 1200 秒 × 16000Hz = 19.2M 采样；8MB 块 = 4M 采样，必须至少分 5 次读
+    # 1200 秒 × 16000Hz = 19.2M 采样
     assert audio.size > 19_000_000
     assert audio.dtype == np.float32
-    assert len(reads) >= 5, f"只读了 {len(reads)} 次，说明没有分块流式读取"
-    assert all(n > 0 for n in reads), "存在无界 read(-1)，仍是一次性缓冲"
-    # 幅度仍归一在 [-1, 1)
+    assert calls and all(c.get("stdout_path") is not None for c in calls)
+    # 块大小必须是有限值（无界 read(-1) 等于一次性缓冲）
+    assert 0 < transcription._PCM_BLOCK_BYTES <= 16 * 1024 * 1024
     assert audio.max() <= 1.0 and audio.min() >= -1.0
-
 
 
 def test_long_audio_is_transcribed_in_windows(monkeypatch):

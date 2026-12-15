@@ -148,7 +148,12 @@ def reconcile_runs(db: Session, *, older_than_minutes: int = 30) -> dict[str, in
 
 
 def reconcile_terminal_run(
-    db: Session, job_type: str, payload: dict, *, job_id: int | None
+    db: Session,
+    job_type: str,
+    payload: dict,
+    *,
+    job_id: int | None,
+    commit: bool = True,
 ) -> bool:
     """Close a domain run immediately when its owning job already ended in error."""
     if job_id is None:
@@ -167,5 +172,6 @@ def reconcile_terminal_run(
         run.error = _STALE_MESSAGE
     run.finished_at = datetime.utcnow()
     run.heartbeat_at = None
-    db.commit()
+    if commit:
+        db.commit()
     return True

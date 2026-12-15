@@ -188,6 +188,11 @@ def mark_external_exhausted(db: Session, asset_id: int, *, attempts: int) -> Vir
         db.add(row)
     row.status = "error"
     row.error = f"外部认领 {attempts} 次仍无人回传（可重新触发或改回内部分析）"[:512]
+    # 停在 external 的工作流步骤同样要落成可见 error：只改报告行的话，运行/步骤
+    # 仍显示「进行中」，用户看不出这一步已经没人在做了。
+    from app.services.workflow_engine import close_parked_external_step
+
+    close_parked_external_step(db, asset_id, "breakdown", error=row.error)
     events.publish(
         "breakdown_status", {"asset_id": asset_id, "status": "error"}, db=db
     )

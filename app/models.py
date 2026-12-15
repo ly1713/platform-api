@@ -414,6 +414,19 @@ class PipelineRun(Base):
     """
 
     __tablename__ = "pipeline_run"
+    __table_args__ = (
+        # 同一条素材同一时刻只能有一个活动 run。没有这条约束时，两个并发请求
+        # 各自查到「没有活动 run」再分别插入，后续步骤又各自入队，既出现两条
+        # 并行的加工链，也会让同一 job 被两个步骤共享（job_id 撞车）。
+        Index(
+            "uq_pipeline_run_active_asset_kind",
+            "asset_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("status IN ('waiting', 'queued', 'running')"),
+            sqlite_where=text("status IN ('waiting', 'queued', 'running')"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     asset_id: Mapped[int] = mapped_column(
@@ -1050,11 +1063,30 @@ class Alert(Base):
         UniqueConstraint("dedup_key", name="uq_alert_dedup_key"),
         Index("ix_alert_status_created_at", "status", "created_at"),
         Index("ix_alert_job_id_status", "job_id", "status"),
+        # 业务键：同一实体同一规则只保留一条未关闭告警（active/acknowledged）。
+        # 关掉后再次发生会重新打开同一条（见 alerts._upsert），确认不是永久静音。
+        Index(
+            "uq_alert_active_business_key",
+            "kind",
+            "entity_type",
+            "entity_id",
+            unique=True,
+            postgresql_where=text(
+                "status IN ('active', 'acknowledged') AND entity_type IS NOT NULL"
+            ),
+            sqlite_where=text(
+                "status IN ('active', 'acknowledged') AND entity_type IS NOT NULL"
+            ),
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     kind: Mapped[str] = mapped_column(String(32), index=True)  # job_failed / job_stale
     dedup_key: Mapped[str] = mapped_column(String(160))
+    # 业务归属：("asset", "123") / ("subscription", "4") / ("job", "99")…
+    # 旧告警迁移时 job-failed/stale:{job_id} 回填为 ("job", job_id)。
+    entity_type: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
+    entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     severity: Mapped[str] = mapped_column(String(8), default="warning")  # warning/error
     status: Mapped[str] = mapped_column(String(16), default="active", index=True)  # active/acknowledged/resolved
     title: Mapped[str] = mapped_column(String(160), default="")

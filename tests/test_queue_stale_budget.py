@@ -153,3 +153,104 @@ def test_reclaim_within_budget_leaves_asset_state_alone(session):
 
     session.refresh(asset)
     assert asset.transcribe_status == "transcribing"
+
+
+def _workflow_asset(session, *, job_type):
+    """带活动工作流步骤的素材：步骤正被 stale job 推进。"""
+    from app.models import PipelineRun, PipelineStep
+
+    acc = PlatformAccount(platform="douyin", display_name="d")
+    session.add(acc)
+    session.commit()
+    content = ContentItem(
+        account_id=acc.id, platform="douyin", external_id=f"wf-{id(session)}", title="t", url="u"
+    )
+    session.add(content)
+    session.commit()
+    asset = MediaAsset(content_id=content.id, video_file="v.mp4", download_status="done")
+    if job_type == "understand_video":
+        asset.understand_status = "doing"
+    else:
+        asset.transcribe_status = "transcribing"
+    session.add(asset)
+    session.commit()
+
+    run = PipelineRun(asset_id=asset.id, kind="content_processing", status="running")
+    session.add(run)
+    session.flush()
+    payload = {"asset_id": asset.id, "run_id": run.id, "step": job_type}
+    job = JobQueue(
+        job_type=job_type,
+        payload=payload,
+        dedup_key=q.dedup_key(job_type, payload),
+        status="running",
+        attempts=0,
+        max_attempts=3,
+        locked_at=datetime.utcnow() - timedelta(hours=2),
+        heartbeat_at=datetime.utcnow() - timedelta(hours=2),
+    )
+    session.add(job)
+    session.flush()
+    step = PipelineStep(
+        run_id=run.id,
+        step=job_type,
+        status="running",
+        job_id=job.id,
+        payload={"asset_id": asset.id},
+    )
+    session.add(step)
+    session.commit()
+    return asset, run, step, job
+
+
+def test_reclaim_exhausted_closes_workflow_step_and_run(session):
+    from app.models import PipelineRun, PipelineStep
+
+    asset, run, step, job = _workflow_asset(session, job_type="transcribe")
+    job.attempts = job.max_attempts
+    session.commit()
+
+    assert q.reset_stale_running(session, older_than_minutes=30) == 1
+
+    session.refresh(job)
+    session.refresh(step)
+    session.refresh(run)
+    session.refresh(asset)
+    assert job.status == "error"
+    assert step.status == "error"
+    assert step.error
+    assert run.status == "error" and run.error
+    assert asset.transcribe_status == "error"
+
+
+def test_reclaim_within_budget_keeps_workflow_step_queued(session):
+    asset, run, step, job = _workflow_asset(session, job_type="transcribe")
+    job.attempts = 1
+    session.commit()
+
+    assert q.reset_stale_running(session, older_than_minutes=30) == 1
+
+    session.refresh(job)
+    session.refresh(step)
+    session.refresh(run)
+    session.refresh(asset)
+    assert job.status == "queued"
+    assert step.status == "queued"
+    assert step.error == ""
+    assert run.status == "queued"
+    assert asset.transcribe_status == "transcribing"
+
+
+def test_reclaim_exhausted_sets_understand_status_without_shared_error(session):
+    asset, run, step, job = _workflow_asset(session, job_type="understand_video")
+    job.attempts = job.max_attempts
+    session.commit()
+
+    q.reset_stale_running(session, older_than_minutes=30)
+
+    session.refresh(asset)
+    session.refresh(step)
+    assert step.status == "error"
+    assert asset.understand_status == "error"
+    # 理解失败有自己的 error 列，不污染共享素材错误位。
+    assert asset.error == ""

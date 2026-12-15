@@ -14,18 +14,22 @@
 
 红线：
 - 解析函数是纯函数（拿 ffmpeg 的文本输出做输入），便于单测、不依赖 ffmpeg；
-- 只有 `collect_signals` 碰 subprocess，且所有超时/失败一律降级为「无该路信号」，
-  不让信号采集失败拖垮整条视频理解（信号是增强项，不是前置条件）。
+- 只有 `collect_signals` 碰外部进程（统一经 ``proc.run_tool`` 异步执行，带超时/取消），
+  且所有超时/失败一律降级为「无该路信号」，不让信号采集失败拖垮整条视频理解
+  （信号是增强项，不是前置条件）。
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 import shutil
-import subprocess
 from dataclasses import dataclass, field
+
+from app.core import proc
+from app.core.workspace import JobWorkspace
 
 logger = logging.getLogger("platform.video_signals")
 
@@ -538,118 +542,130 @@ def _overlap_score(ranges: list[TimeRange], start: float, end: float) -> float:
 # --------------------------------------------------------------------------- 采集（唯一碰 subprocess 的地方）
 
 
-def collect_signals(video_path: str, *, duration: float | None = None) -> MediaSignals:
-    """采集一条视频的视听信号。
+async def collect_signals(video_path: str, *, duration: float | None = None) -> MediaSignals:
+    """采集一条视频的视听信号（异步，所有 ffmpeg/ffprobe 经 ``proc.run_tool``）。
 
     任何一路失败都只记录 ``errors`` 并继续——信号是增强项，采集失败不能
     阻塞视频理解。整条链路有总时限，超时返回已采到的部分。
+    ffmpeg 的逐帧统计经临时文件落盘再解析（不再通过管道整份进内存），
+    workspace 退出即删。
     """
     signals = MediaSignals(duration=float(duration or 0))
     if not shutil.which("ffmpeg"):
         signals.errors.append("ffmpeg 不可用，跳过信号采集")
         return signals
 
-    try:
-        if signals.duration <= 0:
-            signals.duration = _probe_duration(video_path)
-        loudness = _run_ffmpeg(
-            [
-                "-i", video_path, "-map", "0:a:0",
-                "-af", "ebur128=metadata=1,ametadata=print:file=-",
-                "-f", "null", "-",
-            ]
-        )
-        curve, step = parse_ebur128_series(loudness)
-        if curve:
-            signals.loudness_curve = curve
-            # 步长是**实测**的（ebur128 每 100ms 一个点），不是「1 点 = 1 秒」。
-            # 传错步长会让峰值区间整体落在片外，候选片段一个都出不来。
-            signals.loud_peaks = find_peaks(
-                curve, step=step or 1.0, min_duration=1.0, merge_gap=2.0
+    with JobWorkspace(prefix="signals-") as ws:
+        try:
+            if signals.duration <= 0:
+                signals.duration = await _probe_duration(video_path)
+            loudness = await _run_ffmpeg(
+                [
+                    "-i", video_path, "-map", "0:a:0",
+                    "-af", "ebur128=metadata=1,ametadata=print:file=-",
+                    "-f", "null", "-",
+                ],
+                output_path=ws.file("loudness.txt"),
             )
-    except Exception as exc:  # noqa: BLE001 信号是增强项
-        signals.errors.append(f"响度采集失败: {exc}"[:200])
+            curve, step = parse_ebur128_series(loudness)
+            if curve:
+                signals.loudness_curve = curve
+                # 步长是**实测**的（ebur128 每 100ms 一个点），不是「1 点 = 1 秒」。
+                # 传错步长会让峰值区间整体落在片外，候选片段一个都出不来。
+                signals.loud_peaks = find_peaks(
+                    curve, step=step or 1.0, min_duration=1.0, merge_gap=2.0
+                )
+        except Exception as exc:  # noqa: BLE001 信号是增强项
+            signals.errors.append(f"响度采集失败: {exc}"[:200])
 
-    try:
-        scale = f"scale={ANALYSIS_WIDTH}:-2"
-        cuts_out = _run_ffmpeg(
-            [
-                "-i", video_path,
-                "-vf", f"{scale},scdet=threshold={SCDET_FILTER_THRESHOLD},metadata=print:file=-",
-                "-an", "-f", "null", "-",
-            ]
-        )
-        cuts = parse_scdet(cuts_out)
-        if cuts:
-            signals.cut_times = cuts
-            signals.cut_dense = detect_cut_density(cuts)
-    except Exception as exc:  # noqa: BLE001
-        signals.errors.append(f"镜头切换采集失败: {exc}"[:200])
+        try:
+            scale = f"scale={ANALYSIS_WIDTH}:-2"
+            cuts_out = await _run_ffmpeg(
+                [
+                    "-i", video_path,
+                    "-vf", f"{scale},scdet=threshold={SCDET_FILTER_THRESHOLD},metadata=print:file=-",
+                    "-an", "-f", "null", "-",
+                ],
+                output_path=ws.file("cuts.txt"),
+            )
+            cuts = parse_scdet(cuts_out)
+            if cuts:
+                signals.cut_times = cuts
+                signals.cut_dense = detect_cut_density(cuts)
+        except Exception as exc:  # noqa: BLE001
+            signals.errors.append(f"镜头切换采集失败: {exc}"[:200])
 
-    try:
-        scale = f"scale={ANALYSIS_WIDTH}:-2"
-        motion_out = _run_ffmpeg(
-            [
-                "-i", video_path,
-                "-vf", f"{scale},signalstats,metadata=print:file=-",
-                "-an", "-f", "null", "-",
-            ]
-        )
-        motion, motion_step = parse_motion_series(motion_out)
-        if motion:
-            # 运动量的绝对尺度取决于素材（静止机位 max 可能只有 0.007，
-            # 手持运镜能到 0.3）。门槛按本片最大值的比例给，跨素材才可比。
-            peak = max(motion)
-            delta = max(0.005, peak * 0.5)
-            # 步长是帧间隔（25fps→0.04s），不是 1 秒。运动量是单帧尖峰，
-            # 先按 0.5 秒桶取最大值再找峰——否则「持续 0.5 秒」的条件
-            # 会把所有一闪而过的动作全部滤掉（实测 599 点里一个峰都没有）。
-            bucketed, bucketed_step = resample_curve(
-                motion, step=motion_step or (1 / 30), target_step=MOTION_BUCKET_SECONDS
+        try:
+            scale = f"scale={ANALYSIS_WIDTH}:-2"
+            motion_out = await _run_ffmpeg(
+                [
+                    "-i", video_path,
+                    "-vf", f"{scale},signalstats,metadata=print:file=-",
+                    "-an", "-f", "null", "-",
+                ],
+                output_path=ws.file("motion.txt"),
             )
-            signals.motion_curve = bucketed
-            peak = max(bucketed) if bucketed else 0.0
-            delta = max(0.005, peak * 0.5)
-            # min_duration 必须小于桶宽：单个桶就是「这半秒动得多厉害」的完整
-            # 语义，要求持续两个桶等于要求动作持续 1 秒，短促高光会被全部滤掉
-            # （实测 30 秒素材两个最强峰都因此消失）。
-            signals.motion_peaks = find_peaks(
-                bucketed, min_delta=delta, min_duration=bucketed_step * 0.9,
-                step=bucketed_step, merge_gap=MOTION_BUCKET_SECONDS * 2,
-            )
-    except Exception as exc:  # noqa: BLE001
-        signals.errors.append(f"运动量采集失败: {exc}"[:200])
+            motion, motion_step = parse_motion_series(motion_out)
+            if motion:
+                # 运动量的绝对尺度取决于素材（静止机位 max 可能只有 0.007，
+                # 手持运镜能到 0.3）。门槛按本片最大值的比例给，跨素材才可比。
+                peak = max(motion)
+                delta = max(0.005, peak * 0.5)
+                # 步长是帧间隔（25fps→0.04s），不是 1 秒。运动量是单帧尖峰，
+                # 先按 0.5 秒桶取最大值再找峰——否则「持续 0.5 秒」的条件
+                # 会把所有一闪而过的动作全部滤掉（实测 599 点里一个峰都没有）。
+                bucketed, bucketed_step = resample_curve(
+                    motion, step=motion_step or (1 / 30), target_step=MOTION_BUCKET_SECONDS
+                )
+                signals.motion_curve = bucketed
+                peak = max(bucketed) if bucketed else 0.0
+                delta = max(0.005, peak * 0.5)
+                # min_duration 必须小于桶宽：单个桶就是「这半秒动得多厉害」的完整
+                # 语义，要求持续两个桶等于要求动作持续 1 秒，短促高光会被全部滤掉
+                # （实测 30 秒素材两个最强峰都因此消失）。
+                signals.motion_peaks = find_peaks(
+                    bucketed, min_delta=delta, min_duration=bucketed_step * 0.9,
+                    step=bucketed_step, merge_gap=MOTION_BUCKET_SECONDS * 2,
+                )
+        except Exception as exc:  # noqa: BLE001
+            signals.errors.append(f"运动量采集失败: {exc}"[:200])
 
     return signals
 
 
-def _probe_duration(video_path: str) -> float:
-    proc = subprocess.run(
+async def _probe_duration(video_path: str) -> float:
+    res = await proc.run_tool(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", video_path],
-        capture_output=True,
-        text=True,
         timeout=30,
     )
-    if proc.returncode != 0:
+    if not res.ok:
         return 0.0
     try:
-        return float(json.loads(proc.stdout)["format"]["duration"])
+        return float(json.loads(res.stdout)["format"]["duration"])
     except (KeyError, TypeError, ValueError):
         return 0.0
 
 
-def _run_ffmpeg(args: list[str]) -> str:
-    """跑一次 ffmpeg 并返回它的 stdout。
+async def _run_ffmpeg(args: list[str], *, output_path) -> str:
+    """跑一次 ffmpeg 并返回它的 stdout（经临时文件落盘后读取）。
 
     ``metadata=print:file=-`` 把逐帧统计写到 stdout，所以这里取 stdout；
     stderr 只留错误信息，不参与解析（早期实现误从 stderr 解析，结果是空的）。
+    超时/取消由 ``proc.run_tool`` 杀进程组；超时按该路失败降级。
     """
-    proc = subprocess.run(
+    res = await proc.run_tool(
         ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", *args],
-        capture_output=True,
-        text=True,
         timeout=COLLECT_TIMEOUT_SECONDS,
+        stdout_path=output_path,
     )
-    if proc.returncode != 0 and not (proc.stdout or "").strip():
-        raise RuntimeError((proc.stderr or "ffmpeg 失败").strip().splitlines()[-1][:200])
-    return proc.stdout or ""
+    text = ""
+    try:
+        text = output_path.read_text("utf-8", errors="replace") if output_path.exists() else ""
+    except OSError:
+        text = ""
+    if res.timed_out:
+        raise RuntimeError(f"ffmpeg 超时（{COLLECT_TIMEOUT_SECONDS} 秒）")
+    if res.returncode != 0 and not text.strip():
+        lines = (res.stderr or "ffmpeg 失败").strip().splitlines()
+        raise RuntimeError((lines[-1] if lines else "ffmpeg 失败")[:200])
+    return text

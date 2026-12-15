@@ -14,12 +14,15 @@ import asyncio
 import logging
 import random
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import events, queue
-from app.domain.jobs import JobOutcome, RetryClass
+from app.domain.jobs import JobOutcome, PartResult, RetryClass
+from app.modules.media_naming import build_media_filename, sanitize_component
+from app.services.asset_state import commit_asset_outputs
 from app.core.storage import render_subdir, resolve_account_root, resolve_asset_dir, resolve_asset_file_path
 from app.models import (
     AiModel,
@@ -92,38 +95,18 @@ def _account_subdir_template(db: Session, content: ContentItem) -> str:
     return _DEFAULT_SUBDIR
 
 
-# Linux 单个文件名上限 255 字节；留足余量（外加 .mp4、.video.m4s 等后缀）。
-_MAX_NAME_BYTES = 150
-
-
-def _truncate_bytes(text: str, limit: int) -> str:
-    """按 UTF-8 字节截断且不截断多字节字符中间（照抄抖小云 UTF-8 字节截断做法）。"""
-    raw = text.encode("utf-8")
-    if len(raw) <= limit:
-        return text
-    return raw[:limit].decode("utf-8", errors="ignore")
-
-
 def _download_output_name(content: ContentItem, fallback_url: str) -> str:
-    """下载文件名：``标题_内容ID``（照抄抖小云 SanitizeLinuxFileName(desc, awemeId)）。
+    """下载文件名：``标题_内容ID``（唯一实现：``media_naming.build_media_filename``）。
 
     带内容 ID 才能保证：同名不同视频不互相覆盖；标题变了也还能对上同一条素材。
-    标题按**字节**截断给 ID 让位 —— 否则长标题会把 ID 截掉，既丢了唯一性又超出
-    Linux 255 字节限制（中文标题按字符截 100 个可达 300 字节）。
+    长度预算由 ``media_naming`` 统一按 UTF-8 字节分配，后缀（内容 ID / 分P）优先保留。
     """
-    from app.modules.media_download import _safe_name
-
-    title = _safe_name(content.title or "")
-    cid = _safe_name(content.external_id or "")
-    if not cid:
-        return _truncate_bytes(title, _MAX_NAME_BYTES) or _safe_name(fallback_url)
-    if not title or cid in title:
-        return _truncate_bytes(title or cid, _MAX_NAME_BYTES)
-    # 先给 "_{cid}" 留位置，再截标题；后缀统一由 _safe_name 保证不含非法字符。
-    budget = _MAX_NAME_BYTES - len(f"_{cid}".encode("utf-8"))
-    if budget <= 0:
-        return _truncate_bytes(cid, _MAX_NAME_BYTES)
-    return f"{_truncate_bytes(title, budget)}_{cid}"
+    title = content.title or ""
+    cid = content.external_id or ""
+    if not str(title).strip() and not str(cid).strip():
+        # 标题和 ID 都没有（老数据）：退回 URL 作为主名。
+        return build_media_filename(sanitize_component(fallback_url, fallback="video"))
+    return build_media_filename(title, cid=cid)
 
 
 async def _download_content(content: ContentItem, target_dir, cookie: str, policy=None):
@@ -191,27 +174,87 @@ async def _download_bili_pages(content: ContentItem, cookie: str, resolved: dict
         "cid": resolved.get("cid"), "page": 1, "part": "",
         "video": resolved["video"], "audio": resolved.get("audio") or [],
     }]
-    base_name = _download_output_name(content, content.url)
-    first_result = None
+    multi = len(pages) > 1
+    parts: list[PartResult] = []
+    first_ok: media_download.DownloadResult | None = None
+    failures: list[str] = []
+    target_root = Path(target_dir)
     for idx, page in enumerate(pages, start=1):
-        if len(pages) > 1:
+        if multi:
             page_title = page.get("part") or f"P{page.get('page') or idx}"
-            name = f"{base_name}_{idx:02d}_{page_title}"
+            # 分P命名交给唯一实现：后缀（编号/分P标题/内容ID）优先保留，
+            # 长标题只吃剩余预算，不会把内容 ID 或分P标题挤掉导致互相覆盖。
+            name = build_media_filename(
+                content.title or "",
+                cid=content.external_id or "",
+                part=f"{idx:02d}",
+                part_title=page_title,
+            )
+            part_key = f"p{idx:02d}"
         else:
-            name = base_name
+            name = _download_output_name(content, content.url)
+            part_key = "p01"
+        # 断点续跑：上一次尝试已经完整下载过的分P（文件非空）不重新下载，
+        # 只补失败的那几P，避免一个 50P 合集反复从头拉。
+        existing = _existing_bili_page(target_root, name)
+        if existing is not None:
+            outputs = {"video_file": existing.name}
+            parts.append(PartResult(key=part_key, ok=True, outputs=outputs))
+            if first_ok is None:
+                first_ok = media_download.DownloadResult(
+                    ok=True, video_file=existing.name, message="已存在，跳过"
+                )
+            continue
         result = await media_download.download_dash(
             page["video"], page.get("audio") or [], target_dir, name, cookie=cookie
         )
         if result.ok:
             await _write_bili_extras(content, cookie, page, target_dir, name=name)
-        if first_result is None:
-            first_result = result
-    return first_result
+            parts.append(
+                PartResult(
+                    key=part_key,
+                    ok=True,
+                    outputs={
+                        "video_file": result.video_file,
+                        "audio_file": result.audio_file,
+                    },
+                )
+            )
+            if first_ok is None:
+                first_ok = result
+        else:
+            message = result.message or "下载失败"
+            failures.append(f"{part_key}: {message}")
+            parts.append(PartResult(key=part_key, ok=False, error=message))
+    if failures:
+        return media_download.DownloadResult(
+            ok=False,
+            video_file=first_ok.video_file if first_ok is not None else "",
+            audio_file=first_ok.audio_file if first_ok is not None else "",
+            message="；".join(failures),
+            parts=parts,
+        )
+    if first_ok is None:
+        return media_download.DownloadResult(ok=False, message="没有可下载的分P", parts=parts)
+    return media_download.DownloadResult(
+        ok=True,
+        video_file=first_ok.video_file,
+        audio_file=first_ok.audio_file,
+        message=first_ok.message,
+        parts=parts,
+    )
 
-    kwargs = {"audio_only": policy.audio_only, "cookie": cookie}
-    if policy.max_height is not None:
-        kwargs["max_height"] = policy.max_height
-    return await media_download.download(content.url, target_dir, **kwargs)
+
+def _existing_bili_page(target_root: Path, name: str) -> Path | None:
+    """该分P的既有产物（非空 mp4）；没有返回 None。"""
+    safe = sanitize_component(name, fallback="video")
+    candidate = target_root / f"{safe}.mp4"
+    try:
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate
+    except OSError:
+        return None
+    return None
 
 
 def _douyin_url_height(url: str) -> int:
@@ -348,15 +391,22 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
         db.commit()
         return JobOutcome.failure(str(exc), retry=RetryClass.NEVER, code="download_policy")
     # download() 返回 DownloadResult(dataclass)，不是 dict —— 这里必须属性访问。
-    asset.video_file = result.video_file
-    asset.audio_file = result.audio_file
     if not result.ok:
-        # 下载失败别谎报 done，否则看板上全是"已完成"却没有文件
+        # 下载失败别谎报 done，也**绝不能**把 video_file/audio_file 写回素材：
+        # 重新下载失败时 DownloadResult 的这两个字段是空串，旧代码在判 ok 之前
+        # 就赋值，会把原本可播放的文件清空，素材变成「有记录没文件」的空壳。
         asset.download_status = "error"
-        asset.error = result.message or "下载失败"
+        asset.error = (result.message or "下载失败")[:500]
         events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
         db.commit()
-        return JobOutcome.failure(result.message or "下载失败", code="download_failed")
+        return JobOutcome.failure(
+            result.message or "下载失败",
+            code="download_failed",
+            parts=tuple(getattr(result, "parts", ()) or ()),
+        )
+    outputs = {"video_file": result.video_file, "audio_file": result.audio_file}
+    # 文件输出只从这一处在成功时落库（直接调 handler 的测试也立刻可见）。
+    commit_asset_outputs(db, asset_id, outputs, commit=True)
     asset.download_status = "done"
     asset.error = ""
     events.publish("asset_status", {"asset_id": asset_id, "download": "done"}, db=db)
@@ -389,7 +439,9 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
     except Exception:  # noqa: BLE001 自动拆解是增强项，失败不得翻转已完成的下载
         db.rollback()
         logger.exception("素材 #%s 自动爆款拆解入队失败，已忽略", asset_id)
-    return JobOutcome.success()
+    return JobOutcome.success(
+        outputs=outputs, parts=tuple(getattr(result, "parts", ()) or ())
+    )
 
 
 async def handle_transcribe(db: Session, payload: dict) -> None:
@@ -657,7 +709,7 @@ async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
         from app.core.understand_settings import EXECUTOR_EXTERNAL, get_understand_settings
 
         if get_understand_settings(db)["executor"] == EXECUTOR_EXTERNAL:
-            _park_understand_external(db, asset_id)
+            _park_understand_external(db, asset_id, job=job)
             db.commit()
             return
 
@@ -698,33 +750,18 @@ def _is_fallback_job(db: Session, asset_id: int) -> bool:
     return bool(step is not None and (step.error or "").startswith(FALLBACK_ERROR_PREFIX))
 
 
-def _park_understand_external(db: Session, asset_id: int) -> None:
+def _park_understand_external(db: Session, asset_id: int, *, job=None) -> None:
     """把一条理解步骤退回「等外部 agent」，并保证队列里没有残留 job。
 
     只改步骤状态不够：contract 里的 run 可能是靠这个 job 推进的，job 完成后
-    ``complete_job`` 会再去写一次步骤状态，把它从 external 覆盖成 done。所以这里先把
-    关联的 job 摘掉（``job_id=None``），让 job 收尾时找不到它。
+    ``complete_step`` 会再去写一次步骤状态，把它从 external 覆盖成 done。所以这里先把
+    关联的 job 摘掉（``job_id=None``），让 job 收尾时按 ``(run_id, step)`` 找不到归属。
     """
-    from app.domain.workflow import StepState
-    from app.models import PipelineRun, PipelineStep
+    from app.services import workflow_engine
 
-    step = db.scalar(
-        select(PipelineStep)
-        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
-        .where(PipelineRun.asset_id == asset_id, PipelineStep.step == "understand_video")
+    workflow_engine.park_external(
+        db, job=job, asset_id=asset_id, step="understand_video"
     )
-    if step is None:
-        return
-    step.status = StepState.EXTERNAL.value
-    step.job_id = None
-    step.error = ""
-    step.skip_reason = ""
-    step.finished_at = None
-    asset = db.get(MediaAsset, asset_id)
-    if asset is not None:
-        # 产物状态回到「未产出」：置成 pending 会让前端显示「正在理解」，
-        # 而实际在等人来接。
-        asset.understand_status = ""
 
 
 async def handle_breakdown(db: Session, payload: dict, job=None) -> None:
@@ -746,11 +783,16 @@ async def handle_breakdown(db: Session, payload: dict, job=None) -> None:
         return
     fallback = bool(payload.get("fallback"))
     if is_external(db) and not fallback:
+        from app.services import workflow_engine
         from app.services.breakdown_dispatch import prepare_external
 
         prepare_external(db, asset_id, force=bool(payload.get("force", False)))
+        # 执行器在入队之后被切到了外部：这不是「平台做完了」，而是「改由外部做」。
+        # 把步骤退回 external 并摘掉 job_id；随后 job 收尾时按归属校验找不到它，
+        # 不会再把仍在等报告的步骤标成 done（审计：报告 pending、步骤却已 DONE）。
+        workflow_engine.park_external(db, job=job, asset_id=asset_id, step="breakdown")
         db.commit()
-        return
+        return JobOutcome.success()
     try:
         kwargs = {"force": bool(payload.get("force", False))}
         if job is not None:

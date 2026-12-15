@@ -23,6 +23,7 @@ from app.models import (
     ModelAssignment,
     PipelineRun,
     PipelineStep,
+    SystemSetting,
     Transcript,
 )
 from conftest import seed_usable_models
@@ -117,6 +118,7 @@ def test_breakdown_left_empty_skips_instead_of_failing(session):
     from app.services.workflow_engine import complete_step, register_workflow
 
     seed_usable_models(session, work_types=("video_understanding", "cover_classify"))
+    session.add(SystemSetting(key="breakdown_executor", value="internal"))
     _leave_empty(session, "text_analysis")
     asset = _asset(session)
     register_workflow(session, asset.id, ["breakdown"], commit=True)

@@ -13,24 +13,32 @@ import signal
 from datetime import datetime
 
 from app.config import settings
-from app.core import queue
+from app.core import proc, queue
+from app.core.proc import CancelToken
 from app.db import SessionLocal
 from app.domain.jobs import (
     LANE_HEAVY,
     LANE_LIGHT,
+    JobFinalOutcome,
     JobOutcome,
     RetryClass,
     job_types_for_lane,
 )
 from app.services import foundation
-from app.services.asset_state import reconcile_job_terminal, reconcile_model_probe_terminal
-from app.services.run_reconciler import reconcile_terminal_run
 from app.workers.handlers import HANDLERS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger("platform.worker")
 
 _stop = asyncio.Event()
+
+#: 正在执行的任务 → 取消令牌。worker 收到停止信号时先置令牌让 handler 协作收尾
+#: （杀掉 ffmpeg/子进程、把任务放回队列），超过宽限时间才强制 cancel。
+_active_tokens: dict[int, CancelToken] = {}
+
+#: 收到停止信号后等正在跑的任务自行收尾的秒数。超过就强杀；被强杀的任务行由
+#: 启动回收（reclaim_all=True）改回 queued，不会永久卡在 running。
+_SHUTDOWN_GRACE_SECONDS = 15.0
 
 
 def _log(db, job, level: str, message: str, detail: dict | None = None) -> None:
@@ -52,6 +60,9 @@ async def _run_one(job_types: list[str] | None = None) -> bool:
     ``job_types`` 限定本次领取的范围，也就是**车道**。传 None 表示不限（旧行为，
     仅测试与兜底用）。车道划分见 ``app/domain/jobs.py`` 的说明：长任务与短任务各自
     计数，长任务占满不会让采集/下载领不到活。
+
+    所有结束路径（成功/失败/不可重试/异常/取消）都汇到 ``queue.finalize_job``
+    这一个出口，任务行状态、工作流步骤、素材投影、告警、事件一次结算。
     """
     db = SessionLocal()
     try:
@@ -63,7 +74,14 @@ async def _run_one(job_types: list[str] | None = None) -> bool:
         _log(db, job, "info", f"领取任务 {job.job_type}")
         handler = HANDLERS.get(job.job_type)
         if handler is None:
-            queue.fail(db, job, f"未知任务类型: {job.job_type}", retry_delay_seconds=0)
+            queue.finalize_job(
+                db,
+                job,
+                JobFinalOutcome.FAILED,
+                error=f"未知任务类型: {job.job_type}",
+                retry=False,
+                commit=True,
+            )
             _log(db, job, "error", f"未知任务类型: {job.job_type}")
             return True
         from app.services import workflow_engine
@@ -71,63 +89,92 @@ async def _run_one(job_types: list[str] | None = None) -> bool:
         workflow_engine.start_step(db, job)
         db.commit()
         logger.info("处理任务 #%s %s (第 %s 次)", job.id, job.job_type, job.attempts)
+        job_id = job.id
+        token = CancelToken()
+        _active_tokens[job_id] = token
         heartbeat_task: asyncio.Task | None = None
         try:
-            heartbeat_task = asyncio.create_task(_heartbeat_job(job.id))
-            # 兼容签名在分发前判断，绝不用捕获 TypeError 再执行一次：
-            # handler 内部真实的 TypeError 若被误判，会导致一次任务产生两次副作用。
+            with proc.cancel_scope(token):
+                heartbeat_task = asyncio.create_task(_heartbeat_job(job_id))
+                # 兼容签名在分发前判断，绝不用捕获 TypeError 再执行一次：
+                # handler 内部真实的 TypeError 若被误判，会导致一次任务产生两次副作用。
+                try:
+                    signature = inspect.signature(handler)
+                    accepts_job = len(signature.parameters) >= 3 or any(
+                        p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+                        for p in signature.parameters.values()
+                    )
+                except (TypeError, ValueError):
+                    accepts_job = False
+                if accepts_job:
+                    outcome = await handler(db, job.payload, job)
+                else:
+                    outcome = await handler(db, job.payload)
+        except asyncio.CancelledError:
+            # 停止 worker 或任务被取消：本次执行丢弃，任务放回队列并退还一次尝试
+            # 额度（finalize_job CANCELLED/REQUEUE 分支）。必须在全新的干净事务里
+            # 写，handler 可能已经把 session 弄脏或留下未提交的中间改动。
+            logger.info("任务 #%s 被取消，放回队列", job_id)
             try:
-                signature = inspect.signature(handler)
-                accepts_job = len(signature.parameters) >= 3 or any(
-                    p.kind in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
-                    for p in signature.parameters.values()
-                )
-            except (TypeError, ValueError):
-                accepts_job = False
-            if accepts_job:
-                outcome = await handler(db, job.payload, job)
-            else:
-                outcome = await handler(db, job.payload)
+                db.rollback()
+            except Exception:  # noqa: BLE001 回滚失败也要尝试重新结算
+                logger.warning("任务 #%s 取消后回滚失败", job_id, exc_info=True)
+            try:
+                fresh = db.get(type(job), job_id)
+                if fresh is not None and fresh.status == "running":
+                    queue.finalize_job(
+                        db, fresh, JobFinalOutcome.REQUEUE, commit=True
+                    )
+                    _log(db, fresh, "warning", "任务被取消，已放回队列")
+            except Exception:  # noqa: BLE001 结算失败留给启动回收
+                logger.exception("任务 #%s 取消后结算失败", job_id)
+            raise
         except queue.NonRetryableJobError as exc:
-            logger.warning("任务 #%s 不可重试失败: %s", job.id, exc)
-            queue.fail(db, job, str(exc), retry=False)
+            logger.warning("任务 #%s 不可重试失败: %s", job_id, exc)
+            queue.finalize_job(
+                db, job, JobFinalOutcome.FAILED, error=str(exc), retry=False, commit=True
+            )
             _log(db, job, "error", f"不可重试失败: {exc}", detail={"error": str(exc)[:2000]})
-            _reconcile_terminal(db, job)
         except Exception as exc:  # noqa: BLE001 任务失败不应让 worker 崩
-            logger.exception("任务 #%s 失败", job.id)
+            logger.exception("任务 #%s 失败", job_id)
             # A first retryable attempt is queued again; only the terminal
-            # attempt is an operational alert.  Reconcile before logging so the
-            # final attempt is not left in "queued" forever.
-            queue.fail(db, job, str(exc))
+            # attempt is an operational alert.
+            queue.finalize_job(
+                db, job, JobFinalOutcome.FAILED, error=str(exc), retry=True, commit=True
+            )
             _log(db, job, "error", f"任务失败: {exc}", detail={"error": str(exc)[:2000]})
-            _reconcile_terminal(db, job)
         else:
             if isinstance(outcome, JobOutcome) and not outcome.ok:
                 message = outcome.message or outcome.code or "任务失败"
-                queue.fail(
+                queue.finalize_job(
                     db,
                     job,
-                    message,
+                    JobFinalOutcome.FAILED,
+                    error=message,
                     retry=outcome.retry_allowed,
-                retry_delay_seconds=0 if outcome.retry is RetryClass.RISK_COOLDOWN else 60,
+                    retry_delay_seconds=0 if outcome.retry is RetryClass.RISK_COOLDOWN else 60,
+                    outputs=outcome.outputs,
+                    commit=True,
                 )
-                _log(db, job, "error", message, detail={"code": outcome.code, "retry": str(outcome.retry)})
-                _reconcile_terminal(db, job)
+                _log(
+                    db,
+                    job,
+                    "error",
+                    message,
+                    detail={"code": outcome.code, "retry": str(outcome.retry)},
+                )
             else:
-                queue.complete(db, job)
-                step = workflow_engine.complete_step(db, job=job, failed=False)
-                from app.services import alerts
-
-                alerts.resolve_job_alerts(db, job.id)
-                db.commit()
-                # Assets processed before the DAG existed have no linked
-                # workflow row.  They still need the same status projection
-                # update; only the next-step release is workflow-specific.
-                from app.services.asset_state import refresh_asset_after_step
-
-                refresh_asset_after_step(db, job.job_type, job.payload)
+                outputs = outcome.outputs if isinstance(outcome, JobOutcome) else None
+                queue.finalize_job(
+                    db,
+                    job,
+                    JobFinalOutcome.SUCCEEDED,
+                    outputs=outputs,
+                    commit=True,
+                )
                 _log(db, job, "info", f"任务完成 {job.job_type}")
         finally:
+            _active_tokens.pop(job_id, None)
             if heartbeat_task is not None:
                 heartbeat_task.cancel()
                 await asyncio.gather(heartbeat_task, return_exceptions=True)
@@ -147,37 +194,6 @@ async def _heartbeat_job(job_id: int) -> None:
             logger.warning("任务 #%s 心跳刷新失败", job_id, exc_info=True)
         finally:
             db.close()
-
-
-def _reconcile_terminal(db, job) -> None:
-    """Close the failed attempt; only terminal jobs fail asset/probe state.
-
-    A retryable job goes back to ``queued``. Its failed domain run must still close,
-    otherwise the next attempt creates a second run while the first stays ``running``.
-    Asset/probe state stays in progress until the job itself reaches ``error``.
-    """
-    reconcile_terminal_run(db, job.job_type, job.payload, job_id=job.id)
-    from app.services import workflow_engine
-
-    if job.status == "error":
-        workflow_engine.complete_step(db, job=job, failed=True, error=job.error or "任务失败")
-        from app.services import alerts
-
-        alerts.raise_job_failure(db, job, message=job.error or "任务失败")
-        # 卡死告警只描述「还在重试」，这次真失败了就该翻篇，否则它会一直亮着。
-        alerts.resolve_job_stale(db, job.id)
-        db.commit()
-        from app.services.asset_state import refresh_asset_after_step
-
-        refresh_asset_after_step(db, job.job_type, job.payload, failed=True, error=job.error)
-        reconcile_job_terminal(db, job.job_type, job.payload, failed=True)
-        if job.job_type == "probe_model":
-            reconcile_model_probe_terminal(db, job.payload)
-    else:
-        # A retryable failure is still alive: the step remains queued, while
-        # downstream steps stay blocked until this step actually succeeds.
-        workflow_engine.retry_step(db, job)
-        db.commit()
 
 
 async def _worker_loop(slot: int, lane: str = "", job_types: list[str] | None = None) -> None:
@@ -291,7 +307,9 @@ async def _startup_reconcile() -> None:
 
     db = SessionLocal()
     try:
-        n = queue.reset_stale_running(db, older_than_minutes=30)
+        # 启动时所有 running 行都不可能是本进程持有的（本进程刚起来），立即接管：
+        # 刚崩溃的进程留下的心跳可能只有几秒前，按 30 分钟阈值要空转半小时。
+        n = queue.reset_stale_running(db, older_than_minutes=30, reclaim_all=True)
         if n:
             logger.info("启动回收卡死任务 %s 个", n)
         runs = reconcile_runs(db, older_than_minutes=30)
@@ -415,6 +433,15 @@ async def main() -> None:
     tasks.append(asyncio.create_task(_janitor()))
     await _stop.wait()
     logger.info("收到停止信号，等待当前任务结束…")
+    # 第一步：给正在跑的任务发协作取消令牌（handler 里的 run_tool 会杀掉子进程并
+    # 抛 CancelledError，任务随即放回队列），最多等宽限期。
+    for token in list(_active_tokens.values()):
+        token.cancel("worker 停止")
+    deadline = loop.time() + _SHUTDOWN_GRACE_SECONDS
+    while _active_tokens and loop.time() < deadline:
+        await asyncio.sleep(0.1)
+    # 第二步：宽限期后还没结束的（卡在纯 Python/网络等待）强制 cancel；它们
+    # 早已在 except CancelledError 里把任务放回队列，最差也由下次启动回收接管。
     for t in tasks:
         t.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)

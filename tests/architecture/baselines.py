@@ -33,10 +33,6 @@ RAW_URLOPEN: frozenset[str] = frozenset({
 
 BLOCKING_SUBPROCESS_FILES: frozenset[str] = frozenset({
     'app/modules/browser_qr.py',
-    'app/modules/transcription.py',
-    'app/modules/video_signals.py',
-    'app/services/model_probe.py',
-    'app/services/understand_service.py',
 })
 
 FRONTEND_DUPLICATE_SUBMIT_ENTER: frozenset[str] = frozenset({

@@ -82,10 +82,14 @@ def test_chunked_understand_shifts_timeline_to_source_seconds(monkeypatch, tmp_p
 
     monkeypatch.setattr(svc, "_protocol_provider_label", lambda _db, _wt: "qwen")
     monkeypatch.setattr(svc.vision, "understand", fake_understand)
-    monkeypatch.setattr(
-        svc, "_cut_chunk", lambda path, chunk, work_dir, *, max_mb: str(tmp_path / f"c{chunk.index}.mp4")
-    )
-    monkeypatch.setattr(svc, "_ensure_inline", lambda p, mb, wd: (p, {"compressed": False}))
+    async def fake_cut(path, chunk, work_dir, *, max_mb):
+        return str(tmp_path / f"c{chunk.index}.mp4")
+
+    async def fake_inline(p, mb, wd):
+        return p, {"compressed": False}
+
+    monkeypatch.setattr(svc, "_cut_chunk", fake_cut)
+    monkeypatch.setattr(svc, "_ensure_inline", fake_inline)
 
     plan = [
         svc.video_chunking.ChunkRange(index=0, start=0.0, end=300.0),
@@ -138,10 +142,14 @@ def test_chunked_understand_degrades_when_rollup_fails(monkeypatch, tmp_path):
 
     monkeypatch.setattr(svc, "_protocol_provider_label", lambda _db, _wt: "qwen")
     monkeypatch.setattr(svc.vision, "understand", fake_understand)
-    monkeypatch.setattr(
-        svc, "_cut_chunk", lambda path, chunk, work_dir, *, max_mb: str(tmp_path / "c.mp4")
-    )
-    monkeypatch.setattr(svc, "_ensure_inline", lambda p, mb, wd: (p, {"compressed": False}))
+    async def fake_cut(path, chunk, work_dir, *, max_mb):
+        return str(tmp_path / "c.mp4")
+
+    async def fake_inline(p, mb, wd):
+        return p, {"compressed": False}
+
+    monkeypatch.setattr(svc, "_cut_chunk", fake_cut)
+    monkeypatch.setattr(svc, "_ensure_inline", fake_inline)
 
     plan = [svc.video_chunking.ChunkRange(index=0, start=0.0, end=300.0)]
     parsed, timeline, usage = asyncio.run(
@@ -185,7 +193,10 @@ def test_short_video_uses_single_call_path(monkeypatch, tmp_path):
 
     monkeypatch.setattr(svc, "_protocol_provider_label", lambda _db, _wt: "qwen")
     monkeypatch.setattr(svc.vision, "understand", fake_understand)
-    monkeypatch.setattr(svc, "_ensure_inline", lambda p, mb, wd: (p, {"compressed": False}))
+    async def fake_inline(p, mb, wd):
+        return p, {"compressed": False}
+
+    monkeypatch.setattr(svc, "_ensure_inline", fake_inline)
 
     parsed, timeline, usage = asyncio.run(
         svc._understand_video(
@@ -261,22 +272,19 @@ def test_cut_chunk_encodes_once_at_target_bitrate(monkeypatch, tmp_path):
     早期实现用 -crf 23 切块再走 _ensure_inline：一条 300 秒竖屏块切出 27MB、
     再压成 13MB，同一段画面编码两次，18 分钟视频切 4 块要 375 秒。
     """
+    from app.core.proc import ToolResult
+
     calls = []
 
-    def fake_run(args, capture_output=True, text=True):
+    async def fake_run_tool(args, **kwargs):
         calls.append(list(args))
         with open(args[-1], "wb") as fh:
             fh.write(b"\x00" * 10)
+        return ToolResult(returncode=0)
 
-        class _P:
-            returncode = 0
-            stderr = ""
-
-        return _P()
-
-    monkeypatch.setattr(svc.subprocess, "run", fake_run)
+    monkeypatch.setattr(svc.proc, "run_tool", fake_run_tool)
     chunk = svc.video_chunking.ChunkRange(index=2, start=570.0, end=870.0)
-    svc._cut_chunk("src.mp4", chunk, str(tmp_path), max_mb=15)
+    asyncio.run(svc._cut_chunk("src.mp4", chunk, str(tmp_path), max_mb=15))
 
     assert len(calls) == 1  # 只编码一次
     args = calls[0]

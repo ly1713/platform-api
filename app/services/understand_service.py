@@ -24,12 +24,12 @@
 import json
 import logging
 import os
-import subprocess
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core import events
+from app.core import events, proc
+from app.core.workspace import JobWorkspace
 from app.core.process_settings import (
     get_common_dimensions,
     get_process_settings,
@@ -50,6 +50,8 @@ _PROMPT_VERSION = "v1"
 _TRANSCRIPT_LIMIT = 2000
 # 封面下载超时（秒）。
 _COVER_TIMEOUT = 20
+# 单次 ffmpeg 压缩/切块超时（秒）。长视频 720p 转码也就几分钟，给足余量但不无限挂。
+_FFMPEG_TIMEOUT_SECONDS = 1800
 
 
 class VideoTooLarge(RuntimeError):
@@ -296,40 +298,38 @@ def _short_side_filter(short_side: int) -> str:
     )
 
 
-def _video_bitrate_kbps(video_path: str) -> int:
+async def _video_bitrate_kbps(video_path: str) -> int:
     """视频流码率（kbps）；探测失败返回 0（不影响主流程）。"""
     try:
-        proc = subprocess.run(
+        res = await proc.run_tool(
             [
                 "ffprobe", "-v", "error", "-select_streams", "v:0",
                 "-show_entries", "stream=bit_rate",
                 "-of", "default=nw=1:nk=1", video_path,
             ],
-            capture_output=True,
-            text=True,
+            timeout=30,
         )
-        return int(str(proc.stdout).strip() or 0) // 1000
+        return int((res.stdout or "").strip() or 0) // 1000
     except (OSError, ValueError):
         return 0
 
 
-def _ffprobe_duration(video_path: str) -> float:
+async def _ffprobe_duration(video_path: str) -> float:
     """视频时长（秒）；探测失败返回 0。"""
     try:
-        proc = subprocess.run(
+        res = await proc.run_tool(
             [
                 "ffprobe", "-v", "error", "-show_entries", "format=duration",
                 "-of", "default=nw=1:nk=1", video_path,
             ],
-            capture_output=True,
-            text=True,
+            timeout=30,
         )
-        return max(0.0, float(str(proc.stdout).strip() or 0))
+        return max(0.0, float((res.stdout or "").strip() or 0))
     except (OSError, ValueError):
         return 0.0
 
 
-def _ensure_inline(video_path: str, max_mb: float, work_dir: str) -> tuple[str, dict]:
+async def _ensure_inline(video_path: str, max_mb: float, work_dir: str) -> tuple[str, dict]:
     """体积超限时把视频压到内联上限以下。
 
     为什么改成「按体积反算码率」：原来用固定 CRF 逐级降质，CRF 是**恒定质量**，
@@ -363,7 +363,7 @@ def _ensure_inline(video_path: str, max_mb: float, work_dir: str) -> tuple[str, 
 
     os.makedirs(work_dir, exist_ok=True)
     out = os.path.join(work_dir, "inline.mp4")
-    duration = _ffprobe_duration(video_path)
+    duration = await _ffprobe_duration(video_path)
     if duration <= 0:
         # 时长探测失败：退回固定 CRF，让 vision 的体积校验兜底（至少不会卡死）。
         duration = None
@@ -389,24 +389,25 @@ def _ensure_inline(video_path: str, max_mb: float, work_dir: str) -> tuple[str, 
             audio_kbps, video_kbps = 96, 0
             rate_args = ["-crf", "30"]
         last_kbps = video_kbps
-        proc = subprocess.run(
+        res = await proc.run_tool(
             [
                 "ffmpeg", "-hide_banner", "-nostdin", "-y", "-i", video_path,
                 "-vf", _short_side_filter(short_side),
                 "-c:v", "libx264", "-preset", "veryfast", *rate_args,
                 "-c:a", "aac", "-b:a", f"{audio_kbps}k", out,
             ],
-            capture_output=True,
-            text=True,
+            timeout=_FFMPEG_TIMEOUT_SECONDS,
         )
-        if proc.returncode != 0 or not os.path.exists(out):
-            tail = (proc.stderr or "").strip().splitlines()[-3:]
+        if res.timed_out:
+            raise RuntimeError(f"ffmpeg 压缩视频超时（{_FFMPEG_TIMEOUT_SECONDS} 秒）")
+        if res.returncode != 0 or not os.path.exists(out):
+            tail = (res.stderr or "").strip().splitlines()[-3:]
             raise RuntimeError("ffmpeg 压缩视频失败: " + " | ".join(tail))
         if os.path.getsize(out) <= limit * _MB:
             info = {
                 "compressed": True,
                 "scale": short_side,
-                "kbps": _video_bitrate_kbps(out) or video_kbps,
+                "kbps": await _video_bitrate_kbps(out) or video_kbps,
                 "audio_kbps": audio_kbps,
             }
             logger.info("视频内联压缩: %s -> %s (%s)", video_path, out, info)
@@ -433,7 +434,7 @@ def _bitrate_plan(max_mb: float, duration: float) -> tuple[int, int]:
     return video_kbps, audio_kbps
 
 
-def _cut_chunk(
+async def _cut_chunk(
     video_path: str,
     chunk: "video_chunking.ChunkRange",
     work_dir: str,
@@ -455,7 +456,7 @@ def _cut_chunk(
     os.makedirs(work_dir, exist_ok=True)
     out = os.path.join(work_dir, f"chunk_{chunk.index:02d}.mp4")
     video_kbps, audio_kbps = _bitrate_plan(max_mb, chunk.duration)
-    proc = subprocess.run(
+    res = await proc.run_tool(
         [
             "ffmpeg", "-hide_banner", "-nostdin", "-y",
             "-ss", f"{chunk.start:.3f}", "-i", video_path,
@@ -468,11 +469,12 @@ def _cut_chunk(
             "-c:a", "aac", "-b:a", f"{audio_kbps}k",
             out,
         ],
-        capture_output=True,
-        text=True,
+        timeout=_FFMPEG_TIMEOUT_SECONDS,
     )
-    if proc.returncode != 0 or not os.path.exists(out):
-        tail = (proc.stderr or "").strip().splitlines()[-3:]
+    if res.timed_out:
+        raise RuntimeError(f"ffmpeg 切块超时（{_FFMPEG_TIMEOUT_SECONDS} 秒）")
+    if res.returncode != 0 or not os.path.exists(out):
+        tail = (res.stderr or "").strip().splitlines()[-3:]
         raise RuntimeError("ffmpeg 切块失败: " + " | ".join(tail))
     return out
 
@@ -568,7 +570,7 @@ async def _understand_video(
     provider = _protocol_provider_label(db, "video_understanding")
 
     if not chunk_plan:
-        inline_path, compression = _ensure_inline(video_path, max_mb, work_dir)
+        inline_path, compression = await _ensure_inline(video_path, max_mb, work_dir)
         prompt = build_prompt(
             category, label, focus, dimensions, transcript,
             compression=compression,
@@ -591,7 +593,7 @@ async def _understand_video(
 
     for chunk in chunk_plan:
         # 切块时已按上限编码，画质信息就是实际码率——不再走第二遍压缩。
-        inline_path = _cut_chunk(video_path, chunk, work_dir, max_mb=max_mb)
+        inline_path = await _cut_chunk(video_path, chunk, work_dir, max_mb=max_mb)
         video_kbps, audio_kbps = _bitrate_plan(max_mb, chunk.duration)
         compression = {
             "compressed": True,
@@ -798,6 +800,10 @@ async def run_understand(
     events.publish("asset_status", {"asset_id": asset_id, "understand": "doing"}, db=db)
     db.commit()
 
+    # 整个理解过程的临时产物（封面、压缩版 inline.mp4、分块）都放进任务工作区，
+    # 结束（成功/失败/取消）在 finally 里整目录删除——不再散落在素材目录下的
+    # _cover / _inline，崩溃后也不会永久残留。
+    workspace = JobWorkspace(job_id, asset_id, prefix="understand-")
     try:
         asset = db.get(MediaAsset, asset_id)
         content = db.get(ContentItem, asset.content_id)
@@ -854,7 +860,7 @@ async def run_understand(
         elif s.get("classify_enabled", True):
             cover_path = None
             if want_cover:
-                work_dir = os.path.join(resolve_asset_dir(db, asset), "_cover")
+                work_dir = str(workspace.path / "_cover")
                 cover_path = await _ensure_cover(content, work_dir, float(s.get("cover_max_mb", 5)))
             category, conf, reason = await _classify_category(
                 db,
@@ -887,7 +893,7 @@ async def run_understand(
         moments: list[dict] = []
         if s.get("signals_enabled", True):
             try:
-                signals = video_signals.collect_signals(video_path, duration=duration)
+                signals = await video_signals.collect_signals(video_path, duration=duration)
                 if not duration:
                     duration = signals.duration
                 moments = video_signals.fuse_moments(
@@ -899,7 +905,7 @@ async def run_understand(
                 logger.warning("视听信号采集失败（不影响理解）: %s", exc)
 
         # ④ 视频理解：长视频分块，短视频单次
-        work_dir = os.path.join(os.path.dirname(video_path), "_inline")
+        work_dir = str(workspace.path / "_inline")
         max_mb = float(s.get("video_max_mb", 15))
         threshold = int(s.get("chunk_threshold_sec", 600) or 0)
         chunk_plan: list[video_chunking.ChunkRange] = []
@@ -979,6 +985,8 @@ async def run_understand(
         events.publish("asset_status", {"asset_id": asset_id, "understand": "error"}, db=db)
         db.commit()
         raise
+    finally:
+        workspace.cleanup()
 
 
 def _record_understand_error(db: Session, asset_id: int, message: str) -> None:

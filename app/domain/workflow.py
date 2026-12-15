@@ -39,6 +39,11 @@ class StepDefinition:
     name: str
     job_type: str
     depends_on: tuple[str, ...] = ()
+    #: 执行方声明：``internal`` 只由平台入队执行；``external`` 表示这一步在入队前
+    #: 还要经过外部闸门（用户可把执行器切到外部 agent，或平台按配置跳过）。
+    #: 闸门本身在 ``workflow_engine._apply_external_gate``，这里只声明「这步有闸门」，
+    #: 不再由调用方按步骤名手写 if。
+    executor: str = "internal"
 
 
 # One graph for every local content-processing operation.  ``download`` stays
@@ -48,10 +53,10 @@ STEPS: dict[str, StepDefinition] = {
     "transcribe": StepDefinition("transcribe", "transcribe"),
     "analyze": StepDefinition("analyze", "analyze", ("transcribe",)),
     "understand_video": StepDefinition(
-        "understand_video", "understand_video", ("transcribe",)
+        "understand_video", "understand_video", ("transcribe",), executor="external"
     ),
     "breakdown": StepDefinition(
-        "breakdown", "breakdown", ("transcribe", "understand_video")
+        "breakdown", "breakdown", ("transcribe", "understand_video"), executor="external"
     ),
 }
 

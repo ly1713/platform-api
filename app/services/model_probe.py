@@ -16,7 +16,6 @@ import json
 import logging
 import random
 import shutil
-import subprocess
 import tempfile
 from datetime import datetime
 from io import BytesIO
@@ -119,12 +118,15 @@ def _frame_png(rgb: tuple[int, int, int], token: str) -> bytes:
     return buffer.getvalue()
 
 
-def _sequence_video(work_dir: str | Path, token: str, *, seconds: int = 3) -> bytes:
+async def _sequence_video(work_dir: str | Path, token: str, *, seconds: int = 3) -> bytes:
     """生成「红 → 蓝 → 绿」三段、每段都写着同一个 token 的测试视频。
 
     为什么是序列而不是单帧：单帧图像 + 纯色块无法区分「真的按时间读视频」和
     「只看了一张缩略图」；拆解要的正是时间顺序上的画面变化，探针必须能证伪。
+    ffmpeg 经 ``proc.run_tool`` 异步执行（带超时/取消），不冻结 worker。
     """
+    from app.core import proc
+
     out = Path(work_dir) / "probe.mp4"
     frames_dir = Path(work_dir) / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -141,7 +143,7 @@ def _sequence_video(work_dir: str | Path, token: str, *, seconds: int = 3) -> by
     playlist = frames_dir / "list.txt"
     playlist.write_text("\n".join(concat_lines) + "\n", encoding="utf-8")
 
-    proc = subprocess.run(
+    res = await proc.run_tool(
         [
             "ffmpeg",
             "-hide_banner",
@@ -164,11 +166,10 @@ def _sequence_video(work_dir: str | Path, token: str, *, seconds: int = 3) -> by
             "+faststart",
             str(out),
         ],
-        capture_output=True,
-        text=True,
+        timeout=120,
     )
-    if proc.returncode != 0 or not out.exists():
-        tail = " | ".join((proc.stderr or "").strip().splitlines()[-3:])
+    if res.timed_out or res.returncode != 0 or not out.exists():
+        tail = " | ".join((res.stderr or "").strip().splitlines()[-3:])
         raise RuntimeError(f"ffmpeg 生成视频探针失败: {tail}")
     return out.read_bytes()
 
@@ -676,7 +677,7 @@ async def probe_model(
 
                 token = _probe_token()
                 with tempfile.TemporaryDirectory(prefix="model-probe-") as work_dir:
-                    video_bytes = await asyncio.to_thread(_sequence_video, work_dir, token)
+                    video_bytes = await _sequence_video(work_dir, token)
                 video_b64 = base64.b64encode(video_bytes).decode("ascii")
                 result = await _video_chat(
                     provider,

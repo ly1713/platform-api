@@ -121,16 +121,17 @@ def test_enqueue_dedup_on_pg(pg_engine):
         assert j4.id != j1.id
         assert db.query(JobQueue).filter_by(job_type="download").count() == 3
 
-        # 空 payload / 多键 payload 使用同一规范键，语义与 SQLite 一致
-        enqueue(db, "crawl", {})
-        reordered = enqueue(db, "crawl", {})
-        assert reordered.dedup_key == dedup_key("crawl", {})
+        # 多键 payload 使用同一规范键，语义与 SQLite 一致
+        enqueue(db, "crawl", {"task_id": 5})
+        reordered = enqueue(db, "crawl", {"task_id": 5})
+        assert reordered.dedup_key == dedup_key("crawl", {"task_id": 5})
         assert db.query(JobQueue).filter_by(job_type="crawl").count() == 1
 
-        # Key ordering must not create a second active job.
+        # Key ordering and force must not create a second active job.
         a = enqueue(db, "sync", {"subscription_id": 3, "force": False})
         b = enqueue(db, "sync", {"force": False, "subscription_id": 3})
-        assert b.id == a.id
+        c = enqueue(db, "sync", {"subscription_id": 3, "force": True})
+        assert b.id == a.id == c.id
     finally:
         db.close()
 

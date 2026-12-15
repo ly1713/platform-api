@@ -8,8 +8,7 @@
 job_type: download / transcribe / analyze / sync / crawl。
 """
 
-import hashlib
-import json
+import logging
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select, update
@@ -18,7 +17,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core import job_specs
+from app.core.events import publish as _publish_event
+from app.domain.jobs import JobFinalOutcome
 from app.models import JobQueue
+
+logger = logging.getLogger("platform.queue")
 
 
 class NonRetryableJobError(Exception):
@@ -28,17 +32,11 @@ class NonRetryableJobError(Exception):
 def dedup_key(job_type: str, payload: dict | None) -> str:
     """Stable identity for an active job.
 
-    JSON object ordering and whitespace are irrelevant to command identity, so
-    canonicalize both before hashing.  The value is intentionally opaque to
-    callers; tests may inspect it, but dedup semantics remain payload-based.
+    身份由 :mod:`app.core.job_specs` 里该任务类型声明的业务主键决定，不再对
+    整份 payload 取哈希：``force``、质量参数、工作流运行标记等改动不会把同一个
+    任务变成「另一个任务」。
     """
-    canonical = json.dumps(
-        {"job_type": job_type, "payload": payload or {}},
-        ensure_ascii=True,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return job_specs.dedup_key(job_type, payload)
 
 
 def enqueue(
@@ -56,6 +54,7 @@ def enqueue(
 
     commit=False 时只 flush 不提交，便于调用方在一个事务里批量投递后统一 commit。
     """
+    payload = job_specs.validate_job_payload(job_type, payload)
     key = dedup_key(job_type, payload) if dedup else None
     if key is not None:
         existing = db.scalar(
@@ -219,11 +218,168 @@ def claim(
     return job
 
 
-def complete(db: Session, job: JobQueue) -> None:
-    job.status = "done"
-    job.error = ""
-    job.heartbeat_at = None
-    db.commit()
+def _publish_job_finished(db: Session, job: JobQueue, outcome: JobFinalOutcome) -> None:
+    entity_type, entity_id = job_specs.business_entity(
+        job.job_type, job.payload or {}, job.id
+    )
+    _publish_event(
+        "job_finished",
+        {
+            "job_id": job.id,
+            "job_type": job.job_type,
+            "status": job.status,
+            "outcome": outcome.value,
+            "resource": entity_type,
+            "resource_id": entity_id,
+            "error": (job.error or "")[:300],
+        },
+        db=db,
+    )
+
+
+def finalize_job(
+    db: Session,
+    job: JobQueue,
+    outcome: JobFinalOutcome | str,
+    *,
+    error: str = "",
+    retry: bool = True,
+    retry_delay_seconds: int = 60,
+    outputs: dict | None = None,
+    commit: bool = True,
+) -> JobFinalOutcome:
+    """任务本次尝试结束的**唯一出口**：runner、janitor、启动回收、手动队列操作共用。
+
+    以前终态处理散在 runner 和 reset_stale_running 两处：runner 会关工作流步骤、
+    对账素材、消解告警；janitor 只改任务行，于是被回收的任务步骤永远停在 running，
+    素材永远「下载中」。这里统一按结果做四件事（hook 由 JobSpec 声明）：
+
+    1. 任务行状态迁移（attempts 重试判定只在这里）；
+    2. 工作流步骤收尾/重排（按 payload 的 ``(run_id, step)`` 定位并校验 job_id）；
+    3. 素材/运行记录/探测记录投影与 ``commit_asset_outputs``（**仅成功时**）；
+    4. 告警业务键维护 + ``job_finished`` 事件。
+
+    全部改动在同一事务内，最后由 ``commit=True`` 一次提交。
+    """
+    final = outcome if isinstance(outcome, JobFinalOutcome) else JobFinalOutcome(str(outcome))
+    job_type = job.job_type
+    payload = dict(job.payload or {})
+    spec = job_specs.get_spec(job_type)
+    hooks = set(spec.outcome_hooks) if spec is not None else {
+        "workflow", "asset_state", "alerts", "events", "run_reconciler",
+    }
+
+    if final is JobFinalOutcome.SUCCEEDED:
+        job.status = "done"
+        job.error = ""
+        job.locked_at = None
+        job.heartbeat_at = None
+        terminal = False
+    elif final is JobFinalOutcome.FAILED:
+        job.error = (error or "")[:2000]
+        if not retry or job.attempts >= job.max_attempts:
+            job.status = "error"
+            job.dedup_key = None
+            job.locked_at = None
+            job.heartbeat_at = None
+        else:
+            job.status = "queued"
+            job.locked_at = None
+            job.heartbeat_at = None
+            job.run_after = datetime.utcnow() + timedelta(seconds=retry_delay_seconds)
+        terminal = job.status == "error"
+    elif final is JobFinalOutcome.STALE:
+        # 与 fail() 同一条判据：这次心跳过期不是「第一次崩」，而是额度已经烧完。
+        # 不这样做，running 行被回收一次就等于多领一次，max_attempts 形同虚设。
+        if job.attempts >= job.max_attempts:
+            job.status = "error"
+            job.dedup_key = None
+            job.locked_at = None
+            job.heartbeat_at = None
+            job.error = (error or job.error or "").strip() or (
+                f"任务被中断 {job.attempts} 次且已达重试上限 {job.max_attempts}，"
+                "不再自动重试"
+            )
+        else:
+            job.status = "queued"
+            job.locked_at = None
+            job.heartbeat_at = None
+        terminal = job.status == "error"
+    elif final in (JobFinalOutcome.CANCELLED, JobFinalOutcome.REQUEUE):
+        # worker 退出/任务被取消：放回队列并退还本次领取消耗的那一次尝试，
+        # 让「谁也没出错」的取消不占用 max_attempts 额度。
+        job.status = "queued"
+        job.attempts = max(0, int(job.attempts or 0) - 1)
+        job.locked_at = None
+        job.heartbeat_at = None
+        job.run_after = datetime.utcnow()
+        job.error = ""
+        terminal = False
+    else:  # pragma: no cover - 枚举已穷举
+        raise ValueError(f"未知任务结算结果: {final!r}")
+
+    succeeded = job.status == "done"
+
+    if "run_reconciler" in hooks and final in (JobFinalOutcome.FAILED, JobFinalOutcome.STALE):
+        from app.services.run_reconciler import reconcile_terminal_run
+
+        reconcile_terminal_run(db, job_type, payload, job_id=job.id, commit=False)
+
+    if "workflow" in hooks:
+        from app.services import workflow_engine
+
+        if succeeded:
+            workflow_engine.complete_step(db, job=job, failed=False)
+        elif terminal:
+            workflow_engine.complete_step(
+                db, job=job, failed=True, error=job.error or "任务失败"
+            )
+        else:
+            # 可重试失败 / 卡死重排 / 取消：步骤保持 queued，下游继续等待。
+            workflow_engine.retry_step(db, job)
+
+    if "asset_state" in hooks:
+        from app.services import asset_state
+
+        if succeeded:
+            asset_state.commit_asset_outputs(
+                db, payload.get("asset_id"), outputs, commit=False
+            )
+            asset_state.refresh_asset_after_step(
+                db, job_type, payload, failed=False, commit=False
+            )
+        elif terminal:
+            asset_state.refresh_asset_after_step(
+                db,
+                job_type,
+                payload,
+                failed=True,
+                error=job.error,
+                commit=False,
+            )
+            asset_state.reconcile_job_terminal(
+                db, job_type, payload, failed=True, commit=False
+            )
+            if job_type == "probe_model":
+                asset_state.reconcile_model_probe_terminal(db, payload, commit=False)
+
+    if "alerts" in hooks:
+        from app.services import alerts
+
+        alerts.report_outcome(
+            db, job, final, error=job.error or error, commit=False
+        )
+
+    if "events" in hooks:
+        _publish_job_finished(db, job, final)
+
+    if commit:
+        db.commit()
+    return final
+
+
+def complete(db: Session, job: JobQueue, *, outputs: dict | None = None) -> None:
+    finalize_job(db, job, JobFinalOutcome.SUCCEEDED, outputs=outputs, commit=True)
 
 
 def fail(
@@ -238,17 +394,15 @@ def fail(
 
     `retry=False` 表示不可重试的失败（如输入/数据问题），直接置 error，不占用重试额度。
     """
-    job.error = error[:2000]
-    if not retry or job.attempts >= job.max_attempts:
-        job.status = "error"
-        job.dedup_key = None
-        job.heartbeat_at = None
-    else:
-        job.status = "queued"
-        job.locked_at = None
-        job.heartbeat_at = None
-        job.run_after = datetime.utcnow() + timedelta(seconds=retry_delay_seconds)
-    db.commit()
+    finalize_job(
+        db,
+        job,
+        JobFinalOutcome.FAILED,
+        error=error,
+        retry=retry,
+        retry_delay_seconds=retry_delay_seconds,
+        commit=True,
+    )
 
 
 def heartbeat(db: Session, job_id: int, *, now: datetime | None = None) -> bool:
@@ -265,58 +419,37 @@ def reset_stale_running(
     db: Session,
     *,
     older_than_minutes: int = 30,
+    reclaim_all: bool = False,
 ) -> int:
     """把心跳过期的 running 任务重新排队或判死。返回处理条数。
 
     只按 ``locked_at`` 判断会把仍在执行的长任务误回收；优先使用 worker 周期刷新的
-    ``heartbeat_at``，存量行没有心跳时才退回领取时间。领域运行记录由 run_reconciler
-    同步对账，重置任务本身不越界修改业务状态。
+    ``heartbeat_at``，存量行没有心跳时才退回领取时间。
 
-    **回收不能白送重试额度**（2026-12-08 NAS 生产事故）：被回收的任务直接改回
-    ``queued`` 而不看 ``attempts``，等于把 ``max_attempts`` 绕开——NAS 上一个能把
-    worker 打进 OOM 的 110 分钟视频转录被回收后又领取，反复 81 次，每次都把
-    worker 撑到 6GB 被杀，形成「OOM → 心跳停 → 回收 → 再 OOM」的死循环。
-    现在回收前先按正常失败路径结算：额度用完的判 ``error``，领域状态同步收尾，
-    不再无限重来。
+    ``reclaim_all=True`` 供 worker **启动**时使用：刚崩溃的进程留下的心跳可能是几秒
+    前刷的，等 30 分钟 janitor 才回收意味着重启后队列空转半小时。启动回收立即接管
+    所有 running 行（单 worker 部署约定；多 worker 同时启动时多台都会尝试，靠队列
+    状态条件兜底）。janitor 仍按心跳阈值判断。
+
+    **回收不能白送重试额度**（2026-12-08 NAS 生产事故）：统一走 ``finalize_job``，
+    额度用完的判 ``error`` 并把步骤/素材/告警一起收尾；未用完的重新排队并保留
+    dedup_key。重试判定只存在于 finalize_job 一处。
     """
-    cutoff = datetime.utcnow() - timedelta(minutes=older_than_minutes)
-    rows = db.scalars(
-        select(JobQueue).where(
-            JobQueue.status == "running",
-            func.coalesce(JobQueue.heartbeat_at, JobQueue.locked_at, JobQueue.updated_at) < cutoff,
+    stmt = select(JobQueue).where(JobQueue.status == "running")
+    if not reclaim_all:
+        cutoff = datetime.utcnow() - timedelta(minutes=older_than_minutes)
+        stmt = stmt.where(
+            func.coalesce(JobQueue.heartbeat_at, JobQueue.locked_at, JobQueue.updated_at)
+            < cutoff
         )
-    ).all()
+    rows = db.scalars(stmt).all()
     if not rows:
         return 0
-
-    from app.services import alerts
-    from app.services.asset_state import reconcile_job_terminal
-
     for job in rows:
-        # 与 fail() 同一条判据：这次心跳过期不是「第一次崩」，而是额度已经烧完。
-        # 不这样做，running 行被回收一次就等于多领一次，max_attempts 形同虚设。
-        if job.attempts >= job.max_attempts:
-            job.status = "error"
-            job.dedup_key = None
-            job.locked_at = None
-            job.heartbeat_at = None
-            if not (job.error or "").strip():
-                job.error = (
-                    f"任务被中断 {job.attempts} 次且已达重试上限 {job.max_attempts}，"
-                    "不再自动重试"
-                )
-            alerts.raise_job_failure(db, job, message=job.error)
-            # 任务已经判死，之前那条「卡死」提醒不再成立；留着它首页会一直挂着一批
-            # 指向已结束任务的告警（NAS 实测 16 条）。
-            alerts.resolve_job_stale(db, job.id)
-            reconcile_job_terminal(db, job.job_type, job.payload or {}, failed=True)
-        else:
-            job.status = "queued"
-            job.locked_at = None
-            job.heartbeat_at = None
-            alerts.raise_job_stale(db, job)
+        finalize_job(db, job, JobFinalOutcome.STALE, commit=False)
     db.commit()
     return len(rows)
+
 
 def retry(db: Session, job_id: int, *, commit: bool = True) -> JobQueue | None:
     """手动重试一个 error 任务（处理队列页用）。"""

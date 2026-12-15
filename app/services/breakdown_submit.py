@@ -113,6 +113,11 @@ def submit_report(
     row.status = "done"
     row.error = ""
     claim_svc.complete_claim(db, asset_id)
+    # 外部路径没有队列 job 替步骤收尾：停在 external 的拆解步骤必须由回传自己推到
+    # done 并放行下游。漏了这一步，报告已经 done、步骤却永远显示「等待外部」。
+    from app.services.workflow_engine import close_parked_external_step
+
+    close_parked_external_step(db, asset_id, "breakdown")
     events.publish(
         "breakdown_status",
         {"asset_id": asset_id, "status": "done", "produced_by": row.produced_by},

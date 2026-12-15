@@ -566,10 +566,13 @@ def stream_media(asset_id: int, request: Request, db: Session = Depends(get_db))
 
 
 def _cover_cache_dir():
-    """封面缓存目录：落在 data_dir 下（不进 git，可随时重建）。"""
-    from app.config import settings
+    """封面缓存目录：落在 data_dir 下（不进 git，可随时重建）。
 
-    path = Path(settings.data_dir) / "cover_cache"
+    路径统一由 ``StoragePaths.current()`` 给出，不再各处手拼 data_dir。
+    """
+    from app.core.workspace import StoragePaths
+
+    path = StoragePaths.current().cover_cache
     path.mkdir(parents=True, exist_ok=True)
     return path
 

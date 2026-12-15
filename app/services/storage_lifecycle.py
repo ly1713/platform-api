@@ -205,9 +205,9 @@ def _remove_cover_cache(asset_id: int) -> None:
     a stale cache entry is harmless and can be garbage-collected separately.
     """
     try:
-        from app.config import settings
+        from app.core.workspace import StoragePaths
 
-        cache_dir = Path(settings.data_dir) / "cover_cache"
+        cache_dir = StoragePaths.current().cover_cache
         (cache_dir / f"{asset_id}.json").unlink(missing_ok=True)
         (cache_dir / f"{asset_id}.bin").unlink(missing_ok=True)
     except OSError:

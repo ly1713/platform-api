@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import Any, Sequence
 
 
 class RetryClass(StrEnum):
@@ -11,6 +12,21 @@ class RetryClass(StrEnum):
     BACKOFF = "backoff"
     RISK_COOLDOWN = "risk_cooldown"
     MANUAL = "manual"
+
+
+class JobFinalOutcome(StrEnum):
+    """任务进入「这一次尝试结束」时的统一结算结果。
+
+    以前 runner / janitor / 启动回收各写一套收尾：runner 会关步骤、清告警、对账
+    素材，janitor 只改任务行，于是「步骤永远停在 running」「素材永远下载中」。
+    现在所有路径都调 ``queue.finalize_job``，用这一个枚举说明发生了什么。
+    """
+
+    SUCCEEDED = "succeeded"
+    FAILED = "failed"       # 本次失败（可能重新排队，也可能到终态 error）
+    STALE = "stale"         # 心跳超时被回收（可能重新排队，也可能判死）
+    CANCELLED = "cancelled" # worker 停止/任务被取消：放回队列且退还本次尝试
+    REQUEUE = "requeue"     # 主动放回队列（与 cancelled 同语义，便于调用方表达）
 
 
 # ============================================================
@@ -74,11 +90,28 @@ def job_types_for_lane(lane: str, all_types) -> list[str]:
 
 
 @dataclass(frozen=True)
+class PartResult:
+    """一条任务内部多个子项（如多P视频的每一P）的结果。"""
+
+    key: str
+    ok: bool
+    outputs: dict[str, Any] = field(default_factory=dict)
+    error: str = ""
+    code: str = ""
+
+
+@dataclass(frozen=True)
 class JobOutcome:
     ok: bool
     retry: RetryClass = RetryClass.NEVER
     code: str = ""
     message: str = ""
+    #: 要写回业务实体的输出（例如 ``video_file`` / ``audio_file``）。
+    #: **只在 ok=True 时由 finalize_job 的 commit_asset_outputs 落库**，失败时
+    #: 绝不覆盖已有文件——老实现失败路径清空 video_file，把可播放素材变成空壳。
+    outputs: dict[str, Any] = field(default_factory=dict)
+    #: 多子项任务的逐项结果，用于汇总成败与定位是哪一P失败。
+    parts: tuple[PartResult, ...] = ()
 
     def __post_init__(self) -> None:
         if self.ok and self.retry is not RetryClass.NEVER:
@@ -89,8 +122,13 @@ class JobOutcome:
         return not self.ok and self.retry is not RetryClass.NEVER
 
     @classmethod
-    def success(cls) -> "JobOutcome":
-        return cls(ok=True)
+    def success(
+        cls,
+        *,
+        outputs: dict[str, Any] | None = None,
+        parts: Sequence[PartResult] = (),
+    ) -> "JobOutcome":
+        return cls(ok=True, outputs=dict(outputs or {}), parts=tuple(parts))
 
     @classmethod
     def failure(
@@ -99,5 +137,38 @@ class JobOutcome:
         *,
         retry: RetryClass = RetryClass.BACKOFF,
         code: str = "",
+        outputs: dict[str, Any] | None = None,
+        parts: Sequence[PartResult] = (),
     ) -> "JobOutcome":
-        return cls(ok=False, retry=retry, code=code, message=message)
+        return cls(
+            ok=False,
+            retry=retry,
+            code=code,
+            message=message,
+            outputs=dict(outputs or {}),
+            parts=tuple(parts),
+        )
+
+    @classmethod
+    def aggregate_parts(
+        cls,
+        parts: Sequence[PartResult],
+        *,
+        retry: RetryClass = RetryClass.BACKOFF,
+        code: str = "parts_failed",
+        empty_message: str = "没有可处理的子项",
+    ) -> "JobOutcome":
+        """汇总多个子项：全成功才算成功，任一失败即失败并列出失败项。"""
+        items = tuple(parts)
+        if not items:
+            return cls.failure(empty_message, retry=retry, code=code)
+        failed = [part for part in items if not part.ok]
+        if failed:
+            detail = "; ".join(
+                f"{part.key}: {part.error or part.code or '失败'}" for part in failed
+            )
+            return cls.failure(detail, retry=retry, code=code, parts=items)
+        merged: dict[str, Any] = {}
+        for part in items:
+            merged.update(part.outputs or {})
+        return cls.success(outputs=merged, parts=items)

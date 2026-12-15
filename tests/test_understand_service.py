@@ -241,7 +241,7 @@ def test_run_understand_oversize_video_triggers_compress(monkeypatch, session, t
 
     seen = {}
 
-    def fake_compress(video_path, max_mb, work_dir):
+    async def fake_compress(video_path, max_mb, work_dir):
         seen["called"] = True
         return video_path, {"compressed": False}
 
@@ -426,23 +426,26 @@ def test_run_understand_missing_content_raises_input_error(monkeypatch, session)
 
 def _fake_ffmpeg(monkeypatch, svc, sizes, duration=30.0):
     """替身 ffmpeg：按调用序号产出指定体积的"压缩结果"。"""
+    from app.core.proc import ToolResult
+
     calls = []
 
-    def fake_run(args, capture_output=True, text=True):
+    async def fake_run_tool(args, **kwargs):
         calls.append(list(args))
         size = sizes[min(len(calls) - 1, len(sizes) - 1)]
         with open(args[-1], "wb") as fh:
             fh.write(b"\x00" * size)
+        return ToolResult(returncode=0)
 
-        class _P:
-            returncode = 0
-            stderr = ""
+    async def fake_duration(_p):
+        return duration
 
-        return _P()
+    async def fake_bitrate(_p):
+        return 0
 
-    monkeypatch.setattr(svc, "_ffprobe_duration", lambda _p: duration)
-    monkeypatch.setattr(svc, "_video_bitrate_kbps", lambda _p: 0)
-    monkeypatch.setattr(svc.subprocess, "run", fake_run)
+    monkeypatch.setattr(svc, "_ffprobe_duration", fake_duration)
+    monkeypatch.setattr(svc, "_video_bitrate_kbps", fake_bitrate)
+    monkeypatch.setattr(svc.proc, "run_tool", fake_run_tool)
     return calls
 
 
@@ -458,7 +461,7 @@ def test_ensure_inline_second_pass_when_still_oversize(monkeypatch, session, tmp
     src.write_bytes(b"\x00" * _OVER)
     calls = _fake_ffmpeg(monkeypatch, svc, [_OVER, 10])
 
-    out, info = svc._ensure_inline(str(src), _LIMIT_MB, str(tmp_path / "_inline"))
+    out, info = asyncio.run(svc._ensure_inline(str(src), _LIMIT_MB, str(tmp_path / "_inline")))
 
     assert len(calls) == 2
     assert os.path.getsize(out) <= _LIMIT_MB * svc._MB
@@ -476,7 +479,7 @@ def test_ensure_inline_targets_bitrate_by_duration(monkeypatch, session, tmp_pat
     src.write_bytes(b"\x00" * _OVER)
     calls = _fake_ffmpeg(monkeypatch, svc, [10], duration=30.0)
 
-    svc._ensure_inline(str(src), _LIMIT_MB, str(tmp_path / "_inline"))
+    asyncio.run(svc._ensure_inline(str(src), _LIMIT_MB, str(tmp_path / "_inline")))
 
     args = calls[0]
     total_kbps = int(_LIMIT_MB * svc._MB * 0.9 * 8 / 30.0 / 1000)
@@ -495,7 +498,7 @@ def test_ensure_inline_raises_video_too_large_when_floor_unreachable(monkeypatch
     calls = _fake_ffmpeg(monkeypatch, svc, [_OVER])
 
     with pytest.raises(svc.VideoTooLarge) as err:
-        svc._ensure_inline(str(src), _LIMIT_MB, str(tmp_path / "_inline"))
+        asyncio.run(svc._ensure_inline(str(src), _LIMIT_MB, str(tmp_path / "_inline")))
     assert len(calls) == 3  # 720 / 540 / 480 都试过才放弃
     assert "分块" in str(err.value)
 
@@ -506,7 +509,7 @@ def test_ensure_inline_no_compression_under_limit(monkeypatch, session, tmp_path
     src.write_bytes(b"\x00" * 1000)
     calls = _fake_ffmpeg(monkeypatch, svc, [10])
 
-    out, info = svc._ensure_inline(str(src), 15, str(tmp_path / "_inline"))
+    out, info = asyncio.run(svc._ensure_inline(str(src), 15, str(tmp_path / "_inline")))
     assert out == str(src)
     assert info == {"compressed": False}
     assert calls == []

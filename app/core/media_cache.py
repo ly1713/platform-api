@@ -15,7 +15,9 @@ from app.core.egress import EgressContentTypeBlocked, validate_image_bytes
 
 
 def _base() -> Path:
-    path = Path(settings.data_dir) / "media_cache"
+    from app.core.workspace import StoragePaths
+
+    path = StoragePaths.current().media_cache
     path.mkdir(parents=True, exist_ok=True)
     return path
 

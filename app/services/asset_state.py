@@ -23,6 +23,7 @@ _IN_PROGRESS = {
     "download_status": ("downloading", "download"),
     "transcribe_status": ("transcribing", "transcribe"),
     "analyze_status": ("analyzing", "analyze"),
+    "understand_status": ("doing", "understand_video"),
 }
 
 _STALE_MESSAGE = "任务中断（worker 异常或重启），可重新触发"
@@ -70,7 +71,46 @@ def clear_success_error(db: Session) -> int:
     return len(rows)
 
 
-def reconcile_job_terminal(db: Session, job_type: str, payload: dict, *, failed: bool) -> None:
+def commit_asset_outputs(
+    db: Session, asset_id, outputs: dict | None, *, commit: bool = True
+) -> bool:
+    """把 handler 成功产出的文件字段写回素材；**失败路径绝不调用**。
+
+    以前的 ``handle_download`` 在判断 ``result.ok`` 之前就把 ``video_file`` /
+    ``audio_file`` 赋成返回值：重新下载失败时（DownloadResult 两个字段都是空串）
+    会把原本可播放的文件名清空，素材变成「有记录没文件」的空壳。现在文件输出
+    只能通过这里在成功时提交，白名单之外的键一律忽略。
+    """
+    if not outputs:
+        return False
+    try:
+        aid = int(asset_id)
+    except (TypeError, ValueError):
+        return False
+    asset = db.get(MediaAsset, aid)
+    if asset is None:
+        return False
+    changed = False
+    for field_name in ("video_file", "audio_file"):
+        if field_name not in outputs:
+            continue
+        value = outputs[field_name]
+        if value is None:
+            continue
+        value = str(value)
+        if getattr(asset, field_name) != value:
+            setattr(asset, field_name, value)
+            changed = True
+    if changed:
+        asset.updated_at = datetime.utcnow()
+        if commit:
+            db.commit()
+    return changed
+
+
+def reconcile_job_terminal(
+    db: Session, job_type: str, payload: dict, *, failed: bool, commit: bool = True
+) -> None:
     """任务进入终态时立即对账对应领域状态，避免 UI 等 30 分钟 janitor。
 
     handler 正常返回 ``JobOutcome`` 失败时由 runner 调用；handler 抛异常时同样必须
@@ -90,19 +130,21 @@ def reconcile_job_terminal(db: Session, job_type: str, payload: dict, *, failed:
         "download": ("download_status", "downloading"),
         "transcribe": ("transcribe_status", "transcribing"),
         "analyze": ("analyze_status", "analyzing"),
+        "understand_video": ("understand_status", "doing"),
     }.get(job_type, ("", ""))
     if not column:
         return
     if getattr(asset, column) == status:
         setattr(asset, column, "error")
-        if not (asset.error or "").strip():
+        if job_type != "understand_video" and not (asset.error or "").strip():
             asset.error = "任务失败，可重新触发"
         asset.updated_at = datetime.utcnow()
-        db.commit()
+        if commit:
+            db.commit()
 
 
 def reconcile_model_probe_terminal(
-    db: Session, payload: dict, *, error: str = "模型探测失败，可重新检测"
+    db: Session, payload: dict, *, error: str = "模型探测失败，可重新检测", commit: bool = True
 ) -> None:
     """探测任务失败后把 testing 收敛到 failed；成功路径由 probe_model 自己写入。"""
     model_id = (payload or {}).get("model_id")
@@ -116,7 +158,8 @@ def reconcile_model_probe_terminal(
         if not (model.probe_error or "").strip():
             model.probe_error = error
         model.probe_started_at = None
-        db.commit()
+        if commit:
+            db.commit()
 
 
 def refresh_asset_after_step(
@@ -126,6 +169,7 @@ def refresh_asset_after_step(
     *,
     failed: bool = False,
     error: str = "",
+    commit: bool = True,
 ) -> None:
     """把工作流终态同步到素材的状态投影。
 
@@ -155,7 +199,9 @@ def refresh_asset_after_step(
     # video look like a failed download.
     if failed and job_type != "understand_video" and not (asset.error or "").strip():
         asset.error = (error or "任务失败，可重新触发")[:500]
-    db.commit()
+    asset.updated_at = datetime.utcnow()
+    if commit:
+        db.commit()
 
 
 def reset_stale_assets(
@@ -178,7 +224,7 @@ def reset_stale_assets(
             if asset.id in live:
                 continue  # 队列里还有活任务，交给它推进
             setattr(asset, column, "error")
-            if not (asset.error or "").strip():
+            if column != "understand_status" and not (asset.error or "").strip():
                 asset.error = _STALE_MESSAGE
             count += 1
         if count:
