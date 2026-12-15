@@ -3374,6 +3374,8 @@ export interface ApiQueryParams {
   "call_logs_api_ai_call_logs_get": {
   "limit"?: number
   "offset"?: number
+  "status"?: "ok" | "error" | "denied" | null
+  "key_id"?: string | null
 }
   "creator_report_api_analytics_creator__author_id__report_get": {
   "platform"?: string | null
@@ -3565,6 +3567,7 @@ export interface ApiQueryParams {
 
 // Operations whose total is carried by X-Total-Count.
 export interface ApiTotalHeaderOperations {
+  "call_logs_api_ai_call_logs_get": true
   "list_assets_api_assets_get": true
   "list_calls_api_model_access_calls_get": true
 }

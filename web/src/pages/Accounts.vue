@@ -7,7 +7,7 @@
 
     <div class="toolbar">
       <button class="ui-btn primary" @click="openCreate">新建账号</button>
-      <button class="ui-btn" :disabled="loading" @click="load">刷新</button>
+      <button class="ui-btn" :disabled="loading" @click="load()">刷新</button>
       <span class="grow" />
       <span class="ui-badge" :class="{ ok: stats.active }">在线 {{ stats.active }}</span>
       <span class="ui-badge" :class="{ bad: stats.down }">掉线/异常 {{ stats.down }}</span>
@@ -137,8 +137,10 @@
           <p>确定删除「{{ removeTarget.display_name || removeTarget.platform_label }}」？账号将停用，已采集的素材会保留。</p>
         </div>
         <div class="ui-modal-foot">
-          <button class="ui-btn" @click="removeTarget = null">取消</button>
-          <button class="ui-btn danger" @click="doRemove">确认删除</button>
+          <button class="ui-btn" :disabled="removing" @click="removeTarget = null">取消</button>
+          <button class="ui-btn danger" :disabled="removing" :aria-busy="removing" @click="doRemove">
+            {{ removing ? '删除中…' : '确认删除' }}
+          </button>
         </div>
       </div>
     </div>
@@ -164,8 +166,8 @@
         子目录结构由「关注列表」里每个来源的模板决定，例如 {{ '{platform}/{account}/{creator}/{date}' }}。
       </p>
       <template #footer>
-        <el-button @click="storageDialog = false">取消</el-button>
-        <el-button type="primary" :loading="storageSaving" @click="saveStorage">保存</el-button>
+        <el-button :disabled="storageSaving" @click="storageDialog = false">取消</el-button>
+        <el-button type="primary" :loading="storageSaving" :disabled="storageSaving" @click="saveStorage">保存</el-button>
       </template>
     </el-dialog>
 
@@ -200,15 +202,15 @@
         </el-form-item>
         <template v-if="mode === 'manual'">
           <el-form-item v-for="f in currentPlatform?.credential_fields" :key="f.key"
-            :label="f.required ? '* ' + '凭证' : '凭证'" label-width="60px">
+            :label="(f.required ? '* ' : '') + f.label">
             <el-input v-model="form.credential[f.key]" :placeholder="f.label"
               :type="f.key === 'cookie' ? 'textarea' : 'text'" :rows="3" />
           </el-form-item>
         </template>
       </el-form>
       <template #footer>
-        <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">
+        <el-button :disabled="submitting" @click="dialog = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="submit">
           {{ mode === 'qr' ? '获取二维码' : '保存并体检' }}
         </el-button>
       </template>
@@ -243,10 +245,11 @@
         <button
           v-if="qrStatus === 'expired' || qrStatus === 'error'"
           class="ui-btn primary sm"
-          :disabled="submitting"
+          :disabled="startingQr"
+          :aria-busy="startingQr"
           @click="startQr"
         >
-          重新获取二维码
+          {{ startingQr ? '获取中…' : '重新获取二维码' }}
         </button>
       </div>
     </el-dialog>
@@ -259,7 +262,9 @@ import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import DownloadScopeSwitch from '../components/DownloadScopeSwitch.vue'
 import PlatformMark from '../components/PlatformMark.vue'
-import { apiCall, type Account, type PlatformInfo } from '../api'
+import { apiCall, apiErrorMessage, isCanceledError, type Account, type PlatformInfo } from '../api'
+import { useAction } from '../composables/useAction'
+import { usePolling } from '../composables/usePolling'
 import { formatDateTime } from '../utils/time'
 
 const accounts = ref<Account[]>([])
@@ -284,7 +289,6 @@ const loading = ref(false)
 const checking = ref<number | null>(null)
 const togglingSync = ref<number | null>(null)
 const dialog = ref(false)
-const submitting = ref(false)
 const editing = ref<Account | null>(null)
 const mode = ref<'qr' | 'manual'>('qr')
 
@@ -295,12 +299,11 @@ const qrStatus = ref('pending')
 // 平台要求「去 App 完成安全验证」时置 true：此时二维码已无用（再扫也不放行），
 // 界面只留说明与重试入口，避免用户对着已经失效的码反复扫。
 const qrBlocked = ref(false)
-let pollTimer: number | undefined
 let pollErrors = 0
 // 当前正在轮询的会话 id。轮询回调靠它丢弃"上一轮会话"的迟到响应——
 // 否则用户点两次「获取二维码」后，旧会话的定时器会把「会话不存在或已过期」
 // 写回同一个界面，盖掉正在正常推进的新会话（真机：扫了、确认了，界面却报会话不存在）。
-let activeSessionId = ''
+const qrSessionId = ref('')
 // 二维码倒计时。**展示的是屏幕上那张码的寿命**，不是会话总时长：后端换码时随新图
 // 回传 qr_image_expires_in（抖音实测 ~59s），拿不到才退回会话 TTL。
 const qrRemaining = ref(0)
@@ -357,14 +360,16 @@ function fmt(v: string | null) {
   return formatDateTime(v)
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
-    const data = await apiCall('list_accounts_api_accounts_get')
+    const data = await apiCall('list_accounts_api_accounts_get', {}, { silent: true })
     accounts.value = data
     await loadAccountSwitches(data)
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载账号列表失败'))
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
@@ -375,7 +380,7 @@ async function loadAccountSwitches(rows: Account[]) {
     try {
       const data = await apiCall('list_switches_api_accounts__account_id__sync_switches_get', {
         account_id: row.id,
-      })
+      }, { silent: true })
       next[row.id] = data.switches || []
     } catch {
       // The account itself remains usable; a transient switch read failure must
@@ -388,6 +393,7 @@ async function loadAccountSwitches(rows: Account[]) {
 
 async function toggleKind(row: Account, sw: AccountSwitch) {
   const key = `${row.id}:${sw.key}`
+  if (togglingKind.value === key) return
   const next = !sw.enabled
   const before = sw.enabled
   sw.enabled = next
@@ -396,15 +402,15 @@ async function toggleKind(row: Account, sw: AccountSwitch) {
     await apiCall('update_switch_api_accounts__account_id__sync_switches__key__put', {
       account_id: row.id,
       key: sw.key,
-    }, { body: { enabled: next } })
+    }, { body: { enabled: next }, silent: true })
     ElMessage.success(next ? `${sw.label}已开启` : `${sw.label}已关闭`)
     const refreshed = await apiCall('list_switches_api_accounts__account_id__sync_switches_get', {
       account_id: row.id,
-    })
+    }, { silent: true })
     accountSwitches.value[row.id] = refreshed.switches || []
-  } catch (e: any) {
+  } catch (e) {
     sw.enabled = before
-    ElMessage.error(e?.response?.data?.detail || `${sw.label}操作失败`)
+    ElMessage.error(apiErrorMessage(e, `${sw.label}操作失败`))
   } finally {
     togglingKind.value = ''
   }
@@ -419,6 +425,7 @@ async function toggleKind(row: Account, sw: AccountSwitch) {
  */
 async function setScope(row: Account, sw: AccountSwitch, full: boolean) {
   const token = `${row.id}:${sw.key}`
+  if (togglingScope.value === token) return
   const prev = sw.only_new
   sw.only_new = !full
   togglingScope.value = token
@@ -426,16 +433,16 @@ async function setScope(row: Account, sw: AccountSwitch, full: boolean) {
     const data = await apiCall('update_switch_api_accounts__account_id__sync_switches__key__put', {
       account_id: row.id,
       key: sw.key,
-    }, { body: { enabled: sw.enabled, only_new: !full } })
+    }, { body: { enabled: sw.enabled, only_new: !full }, silent: true })
     sw.only_new = data.only_new ?? !full
     ElMessage.success(
       full
         ? `${sw.label}已切换为全量：名下视频都会下载，缺的会补进队列`
         : `${sw.label}已切换为增量：只下载从现在开始的新视频`,
     )
-  } catch (e: any) {
+  } catch (e) {
     sw.only_new = prev
-    ElMessage.error(e?.response?.data?.detail || '切换下载范围失败')
+    ElMessage.error(apiErrorMessage(e, '切换下载范围失败'))
   } finally {
     togglingScope.value = ''
   }
@@ -483,47 +490,47 @@ function rescan(row: Account) {
   dialog.value = true
 }
 
-async function submit() {
-  if (mode.value === 'qr') {
-    await startQr()
-    return
-  }
-  submitting.value = true
+const { run: saveAccount, loading: savingAccount } = useAction(async () => {
   try {
     if (editing.value) {
       await apiCall('update_credential_api_accounts__account_id__credential_put', {
         account_id: editing.value.id,
-      }, { body: { credential: form.credential } })
+      }, { body: { credential: form.credential }, silent: true })
       ElMessage.success('凭证已更新')
     } else {
-      await apiCall('create_account_api_accounts_post', {}, { body: {
-        platform: form.platform,
-        display_name: form.display_name,
-        credential: form.credential,
-      } })
+      await apiCall('create_account_api_accounts_post', {}, {
+        body: {
+          platform: form.platform,
+          display_name: form.display_name,
+          credential: form.credential,
+        },
+        silent: true,
+      })
       ElMessage.success('账号已创建')
     }
     dialog.value = false
     await load()
-  } finally {
-    submitting.value = false
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存账号失败'))
   }
-}
+})
 
-async function startQr() {
-  // 先清掉上一轮：否则旧定时器会继续轮询已销毁的会话，
-  // 每 3 秒把「会话不存在或已过期」写回界面，盖掉新会话的进度。
+const { run: startQr, loading: startingQr } = useAction(async () => {
+  // 先清掉上一轮：否则旧会话的轮询会继续跑，把「会话不存在或已过期」
+  // 写回界面，盖掉新会话的进度。
   stopPolling()
-  submitting.value = true
   try {
-    const data = await apiCall('qr_login_create_api_accounts_qr_login_post', {}, { body: {
-      platform: form.platform,
-      display_name: form.display_name,
-      // A rescan targets the existing account explicitly.  Accounts that failed
-      // verification often have no external_id, so identity matching alone
-      // cannot safely replace them.
-      ...(editing.value ? { account_id: editing.value.id } : {}),
-    } })
+    const data = await apiCall('qr_login_create_api_accounts_qr_login_post', {}, {
+      body: {
+        platform: form.platform,
+        display_name: form.display_name,
+        // A rescan targets the existing account explicitly.  Accounts that failed
+        // verification often have no external_id, so identity matching alone
+        // cannot safely replace them.
+        ...(editing.value ? { account_id: editing.value.id } : {}),
+      },
+      silent: true,
+    })
     dialog.value = false
     qrImage.value = data.qr_image_base64
     qrMessage.value = '请用手机 App 扫码'
@@ -533,31 +540,36 @@ async function startQr() {
     pollErrors = 0
     // 倒计时按"这张码的寿命"走（抖音 ~59s）；后端没给就退回会话 TTL。
     startCountdown(data.qr_image_expires_in ?? data.expires_in)
-    activeSessionId = data.session_id
-    scheduleNextPoll(data.session_id)
-  } finally {
-    submitting.value = false
+    qrSessionId.value = data.session_id
+    qrPolling.stop()
+    qrPolling.start()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '获取二维码失败'))
   }
-}
+})
 
-// 串行轮询：每次都等上一轮响应回来再排下一轮。
-// 用 setInterval 的话，后端一轮最多要等 3s（抓二维码有超时窗口），会与下一次请求
-// 重叠——同一个会话被并发轮询时结果会乱序落地，用户看到的消息会来回跳（真机症状：
-// 明明已确认，界面却弹出"会话不存在或已过期"）。
-function scheduleNextPoll(sessionId: string) {
-  if (pollTimer) window.clearTimeout(pollTimer)
-  pollTimer = window.setTimeout(() => void poll(sessionId), 3000)
-}
+const { run: submit, loading: submitting } = useAction(async () => {
+  if (mode.value === 'qr') {
+    await startQr()
+    return
+  }
+  await saveAccount()
+})
 
-async function poll(sessionId: string) {
-  // 迟到的旧会话响应直接丢弃：它的结果已经和当前界面无关。
-  if (sessionId !== activeSessionId) return
-  // 连续失败才停：偶发一次网络抖动不该中断整个扫码流程
+// 串行轮询：usePolling 保证上一轮响应回来才排下一轮（不会并发打同一个会话），
+// 关闭弹窗/离页时 AbortController 直接取消在途请求。连续失败 3 次才停，
+// 偶发一次网络抖动不该中断整个扫码流程。
+const qrPolling = usePolling(async ({ signal }) => {
+  const sessionId = qrSessionId.value
+  if (!sessionId) {
+    qrPolling.stop()
+    return
+  }
   try {
     const data = await apiCall('qr_login_poll_api_accounts_qr_login__session_id__get', {
       session_id: sessionId,
-    })
-    if (sessionId !== activeSessionId) return
+    }, { signal, silent: true })
+    if (sessionId !== qrSessionId.value) return
     pollErrors = 0
     qrMessage.value = data.message
     qrStatus.value = data.status
@@ -587,54 +599,60 @@ async function poll(sessionId: string) {
       }
       return
     }
-  } catch (e: any) {
-    if (sessionId !== activeSessionId) return
+  } catch (e) {
+    if (isCanceledError(e) || sessionId !== qrSessionId.value) return
     pollErrors += 1
     if (pollErrors >= 3) {
       stopPolling()
       qrStatus.value = 'error'
-      qrMessage.value = e?.response?.data?.detail || '轮询失败，请关闭后重新获取二维码'
-      return
+      qrMessage.value = apiErrorMessage(e, '轮询失败，请关闭后重新获取二维码')
     }
   }
-  // 非终态：排下一轮（在响应之后，保证串行）。
-  if (sessionId === activeSessionId) scheduleNextPoll(sessionId)
-}
+}, {
+  interval: 3000,
+  silent: true,
+  immediate: false,
+  autoStart: false,
+  backoff: 1,
+  maxInterval: 3000,
+  onError: () => {},
+})
 
 function stopPolling() {
-  if (pollTimer) {
-    clearTimeout(pollTimer)
-    pollTimer = undefined
-  }
   // 停掉就把当前会话标记作废：任何已在途的响应回来时都会被丢弃。
-  activeSessionId = ''
+  qrSessionId.value = ''
+  qrPolling.stop()
   stopCountdown()
 }
 
 async function toggleSync(row: Account) {
+  if (togglingSync.value === row.id) return
   const next = !row.sync_enabled
   togglingSync.value = row.id
   try {
     await apiCall('update_account_sync_enabled_api_accounts__account_id__sync_enabled_put', {
       account_id: row.id,
-    }, { body: { enabled: next } })
+    }, { body: { enabled: next }, silent: true })
     row.sync_enabled = next
     ElMessage.success(next ? '已开启该账号同步' : '已进入沉默期，该账号所有同步/调用已禁止')
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '操作失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '操作失败'))
   } finally {
     togglingSync.value = null
   }
 }
 
 async function check(row: Account) {
+  if (checking.value === row.id) return
   checking.value = row.id
   try {
     const data = await apiCall('check_account_api_accounts__account_id__check_post', {
       account_id: row.id,
-    })
+    }, { silent: true })
     ElMessage({ message: data.message || data.status, type: data.ok ? 'success' : 'warning' })
     await load()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '体检失败'))
   } finally {
     checking.value = null
   }
@@ -644,7 +662,6 @@ const removeTarget = ref<Account | null>(null)
 
 // 存储目录设置：账号级根目录绑定（NULL = 默认根）。
 const storageDialog = ref(false)
-const storageSaving = ref(false)
 const storageRoots = ref<Array<{ id: number; name: string; path: string }>>([])
 const storageForm = reactive<{ account: Account | null; storage_root_id: number | null }>({
   account: null,
@@ -657,42 +674,55 @@ function openStorage(row: Account) {
   storageDialog.value = true
 }
 
-async function saveStorage() {
+const { run: saveStorage, loading: storageSaving } = useAction(async () => {
   if (!storageForm.account) return
-  storageSaving.value = true
   try {
     await apiCall('update_account_storage_api_accounts__account_id__storage_put', {
       account_id: storageForm.account.id,
-    }, { body: {
-      storage_root_id: storageForm.storage_root_id,
-    } })
+    }, {
+      body: { storage_root_id: storageForm.storage_root_id },
+      silent: true,
+    })
     ElMessage.success('存储目录已更新')
     storageDialog.value = false
     await load()
-  } finally {
-    storageSaving.value = false
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存存储目录失败'))
   }
-}
+})
 
 function confirmRemove(row: Account) {
   removeTarget.value = row
 }
 
-async function doRemove() {
-  if (!removeTarget.value) return
-  await apiCall('delete_account_api_accounts__account_id__delete', {
-    account_id: removeTarget.value.id,
-  })
-  removeTarget.value = null
-  ElMessage.success('已删除')
-  await load()
-}
+const { run: doRemove, loading: removing } = useAction(async () => {
+  const target = removeTarget.value
+  if (!target) return
+  try {
+    await apiCall('delete_account_api_accounts__account_id__delete', {
+      account_id: target.id,
+    }, { silent: true })
+    removeTarget.value = null
+    ElMessage.success('已删除')
+    await load()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '删除账号失败'))
+  }
+})
 
 onMounted(async () => {
-  const data = await apiCall('list_platforms_api_platforms_get')
-  platforms.value = data
-  switchCapabilities.value = await apiCall('switch_capabilities_api_sync_switches_capabilities_get')
-  storageRoots.value = await apiCall('list_storage_roots_api_system_storage_roots_get')
+  const [platformsRes, capsRes, rootsRes] = await Promise.allSettled([
+    apiCall('list_platforms_api_platforms_get', {}, { silent: true }),
+    apiCall('switch_capabilities_api_sync_switches_capabilities_get', {}, { silent: true }),
+    apiCall('list_storage_roots_api_system_storage_roots_get', {}, { silent: true }),
+  ])
+  if (platformsRes.status === 'fulfilled') platforms.value = platformsRes.value
+  if (capsRes.status === 'fulfilled') switchCapabilities.value = capsRes.value
+  if (rootsRes.status === 'fulfilled') storageRoots.value = rootsRes.value
+  const failed = [platformsRes, capsRes, rootsRes].find((r) => r.status === 'rejected') as
+    | PromiseRejectedResult
+    | undefined
+  if (failed) ElMessage.error(apiErrorMessage(failed.reason, '加载账号基础数据失败'))
   await load()
 })
 onUnmounted(stopPolling)

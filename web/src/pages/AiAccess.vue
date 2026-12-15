@@ -46,7 +46,7 @@
                 <span class="ui-badge" :class="{ ok: row.enabled }">{{ row.enabled ? '启用' : '已吊销' }}</span>
               </td>
               <td style="text-align: right">
-                <button class="ui-btn ghost sm danger" :disabled="!row.enabled" @click="confirmRevoke(row)">吊销</button>
+                <button class="ui-btn ghost sm danger" :disabled="!row.enabled || revoking" :aria-busy="revoking" @click="confirmRevoke(row)">吊销</button>
               </td>
             </tr>
           </tbody>
@@ -177,7 +177,7 @@
           <h2>一键接入提示词</h2>
           <span class="hint">复制整段，粘贴给 Codex / Claude Code / Cursor 里的 Agent</span>
           <div class="grow" />
-          <button class="ui-btn primary sm" @click="copyAgentPrompt">复制给 Agent</button>
+          <button class="ui-btn primary sm" :disabled="copying" :aria-busy="copying" @click="copyAgentPrompt">{{ copying ? '复制中…' : '复制给 Agent' }}</button>
         </div>
         <div class="ui-panel-body">
           <pre class="code prompt-code">{{ agentPrompt }}</pre>
@@ -198,7 +198,7 @@
           <h2>或者：手动配置</h2>
           <span class="hint">Agent 不方便执行终端命令时，用下面的配置自己贴</span>
           <div class="grow" />
-          <button class="ui-btn sm" @click="copyMcp">复制 Codex 配置</button>
+          <button class="ui-btn sm" :disabled="copying" :aria-busy="copying" @click="copyMcp">{{ copying ? '复制中…' : '复制 Codex 配置' }}</button>
         </div>
         <div class="ui-panel-body">
           <template v-if="mcpMode === 'remote'">
@@ -283,29 +283,27 @@
     <!-- 调用日志：先让人看懂（谁 / 做了什么 / 结果 / 耗时），原始细节收进展开行 -->
     <template v-else>
       <div class="ui-bar log-filters">
-        <button class="ui-btn" :disabled="loadingLogs" @click="loadLogs">刷新</button>
-        <el-select v-model="logStatus" clearable placeholder="全部结果" style="width: 130px">
+        <button class="ui-btn" :disabled="loadingLogs" @click="loadLogs()">刷新</button>
+        <el-select v-model="logStatus" clearable placeholder="全部结果" style="width: 130px" @change="applyLogFilters">
           <el-option label="成功" value="ok" />
           <el-option label="失败" value="error" />
           <el-option label="被拒绝" value="denied" />
         </el-select>
-        <el-select v-model="logKey" clearable placeholder="全部 Key" style="width: 190px">
+        <el-select v-model="logKey" clearable placeholder="全部 Key" style="width: 190px" @change="applyLogFilters">
           <el-option v-for="opt in logKeyOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
         </el-select>
         <span class="grow" />
-        <span class="ui-badge log-total">
-          共 {{ filteredLogs.length }} 条<template v-if="filteredLogs.length !== logs.length">（全部 {{ logs.length }} 条）</template>
-        </span>
+        <span class="ui-badge log-total">{{ logApprox ? `最近 ${logTotal} 条` : `共 ${logTotal} 条` }}</span>
       </div>
       <p class="log-lead">
         智能体每调用一次平台能力就会记一条：谁在调、做了什么、成功没有、花了多久。点一行可看工具标识和原始参数。
       </p>
       <section class="ui-panel" v-loading="loadingLogs">
-        <div v-if="!loadingLogs && !logs.length" class="ui-empty">
+        <div v-if="!loadingLogs && !logItems.length && !hasLogFilters" class="ui-empty">
           <div class="big">还没有调用记录</div>
           <p>外部智能体通过 API Key 调用之后，这里会留下记录：谁、做了什么、结果怎样。</p>
         </div>
-        <div v-else-if="!loadingLogs && !filteredLogs.length" class="ui-empty">
+        <div v-else-if="!loadingLogs && !logItems.length" class="ui-empty">
           <div class="big">没有符合筛选条件的记录</div>
           <p>换一个结果或 Key 试试，也可以清除筛选看全部。</p>
           <button class="ui-btn sm" @click="clearLogFilters">清除筛选</button>
@@ -323,7 +321,7 @@
             </tr>
           </thead>
           <tbody>
-            <template v-for="row in filteredLogs" :key="row.id">
+            <template v-for="row in logItems" :key="row.id">
               <tr class="clickable" @click="toggleLog(row.id)">
                 <td class="mono log-time">{{ fmt(row.created_at) }}</td>
                 <td class="strong who">{{ keyLabel(row) }}</td>
@@ -359,6 +357,13 @@
         </table>
         </div>
       </section>
+      <PagedBar
+        :page="logPage"
+        :page-size="logPageSize"
+        :total="logTotal"
+        :disabled="loadingLogs"
+        @change="changeLogPage"
+      />
     </template>
 
     <!-- 吊销确认 -->
@@ -369,8 +374,8 @@
           <p>确定吊销「{{ revokeTarget.name }}」？吊销后立即失效，使用它的调用会全部失败。</p>
         </div>
         <div class="ui-modal-foot">
-          <button class="ui-btn" @click="revokeTarget = null">取消</button>
-          <button class="ui-btn danger" @click="doRevoke">确认吊销</button>
+          <button class="ui-btn" :disabled="revoking" @click="revokeTarget = null">取消</button>
+          <button class="ui-btn danger" :disabled="revoking" :aria-busy="revoking" @click="doRevoke">{{ revoking ? '吊销中…' : '确认吊销' }}</button>
         </div>
       </div>
     </div>
@@ -401,8 +406,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" @click="create">创建</el-button>
+        <el-button :disabled="creating" @click="dialog = false">取消</el-button>
+        <el-button type="primary" :loading="creating" :disabled="creating" @click="create">创建</el-button>
       </template>
     </el-dialog>
 
@@ -411,7 +416,7 @@
       <el-alert type="warning" :closable="false" title="关闭后无法再次查看此 Key 明文" style="margin-bottom: 12px" />
       <el-input :model-value="newKey" readonly>
         <template #append>
-          <el-button @click="copyKey">复制</el-button>
+          <el-button :loading="copying" :disabled="copying" @click="copyKey">复制</el-button>
         </template>
       </el-input>
     </el-dialog>
@@ -421,7 +426,11 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { apiCall } from '../api'
+import { apiCall, apiCallWithMeta, apiErrorMessage } from '../api'
+import { useAction } from '../composables/useAction'
+import { useClipboard } from '../composables/useClipboard'
+import { usePagedList } from '../composables/usePagedList'
+import PagedBar from '../components/PagedBar.vue'
 import type { KeyCreate, ApiKeyOut, ApiCallLogOut, AgentManifestOut } from '../api.generated'
 import {
   actionLabel,
@@ -436,9 +445,7 @@ import { formatDateTime } from '../utils/time'
 
 const tab = ref('keys')
 const keys = ref<ApiKeyOut[]>([])
-const logs = ref<ApiCallLogOut[]>([])
 const loading = ref(false)
-const loadingLogs = ref(false)
 const dialog = ref(false)
 const showKey = ref(false)
 const newKey = ref('')
@@ -603,53 +610,114 @@ function fmt(v: string | null) {
   return formatDateTime(v)
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
-    keys.value = await apiCall('list_keys_api_ai_keys_get')
+    keys.value = await apiCall('list_keys_api_ai_keys_get', {}, { silent: true })
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载 API Key 失败'))
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
-async function loadLogs() {
-  loadingLogs.value = true
-  try {
-    logs.value = await apiCall('call_logs_api_ai_call_logs_get')
-  } finally {
-    loadingLogs.value = false
-  }
-}
-
-/** 调用日志的筛选与展开状态。筛选在已取回的日志里做，不重新打接口。 */
+/** 调用日志的筛选与展开状态。筛选/Key/分页全部下推后端，总数取后端 X-Total-Count。 */
 const logStatus = ref('')
 const logKey = ref('')
 const expandedLogs = reactive(new Set<number>())
+const logApprox = ref(false)
+const logKeyHints = reactive<Record<string, string>>({})
 
-/** Key 下拉选项从当前日志里归纳：日志里出现过的 Key 才值得筛。 */
-const logKeyOptions = computed(() => {
-  const seen = new Map<string, string>()
-  for (const row of logs.value) {
-    const value = row.key_id == null ? 'web' : String(row.key_id)
-    if (!seen.has(value)) seen.set(value, keyLabel(row))
+const {
+  items: logItems,
+  total: logTotal,
+  page: logPage,
+  pageSize: logPageSize,
+  loading: loadingLogs,
+  load: loadLogsPage,
+  setPage: setLogPage,
+  setFilters: setLogFilters,
+} = usePagedList<ApiCallLogOut, { status: string; key_id: string }>(
+  async ({ offset, limit, filters, signal }) => {
+    const params: {
+      limit: number
+      offset: number
+      status?: 'ok' | 'error' | 'denied'
+      key_id?: string
+    } = { limit, offset }
+    if (filters.status) params.status = filters.status as 'ok' | 'error' | 'denied'
+    if (filters.key_id) params.key_id = filters.key_id
+    try {
+      const { data, total } = await apiCallWithMeta('call_logs_api_ai_call_logs_get', params, {
+        signal,
+        silent: true,
+      })
+      logApprox.value = false
+      rememberLogKeyLabels(data)
+      return { items: data, total }
+    } catch (e) {
+      // 兼容还没升级到返回 X-Total-Count 的旧后端：退化为“最近 N 条”。
+      if (e instanceof Error && e.message.includes('X-Total-Count')) {
+        const items = await apiCall('call_logs_api_ai_call_logs_get', params, { signal, silent: true })
+        logApprox.value = true
+        rememberLogKeyLabels(items)
+        return { items, total: items.length }
+      }
+      throw e
+    }
+  },
+  {
+    pageSize: 50,
+    initialFilters: { status: '', key_id: '' },
+    immediate: false,
+    onError: (e) => ElMessage.error(apiErrorMessage(e, '加载调用记录失败')),
+  },
+)
+
+function rememberLogKeyLabels(items: ApiCallLogOut[]) {
+  for (const row of items) {
+    if (row.key_id == null) continue
+    logKeyHints[String(row.key_id)] = keyLabel(row)
   }
-  return [...seen.entries()].map(([value, label]) => ({ value, label }))
+}
+
+function loadLogs(silent = false) {
+  return loadLogsPage({ silent })
+}
+
+/** Key 下拉选项：当前 Key 列表 + 网页会话 + 日志里出现过的已删除 Key。 */
+const logKeyOptions = computed(() => {
+  const opts = new Map<string, string>()
+  opts.set('web', '管理员网页会话')
+  for (const k of keys.value) {
+    opts.set(String(k.id), `${k.name}（${k.prefix}…）`)
+  }
+  for (const [value, label] of Object.entries(logKeyHints)) {
+    if (!opts.has(value)) opts.set(value, label)
+  }
+  if (logKey.value && !opts.has(logKey.value)) {
+    opts.set(logKey.value, logKey.value === 'web' ? '管理员网页会话' : `Key #${logKey.value}`)
+  }
+  return [...opts.entries()].map(([value, label]) => ({ value, label }))
 })
 
-const filteredLogs = computed(() =>
-  logs.value.filter((row) => {
-    if (logStatus.value && row.status !== logStatus.value) return false
-    if (logKey.value) {
-      const value = row.key_id == null ? 'web' : String(row.key_id)
-      if (value !== logKey.value) return false
-    }
-    return true
-  }),
-)
+const hasLogFilters = computed(() => Boolean(logStatus.value || logKey.value))
+
+function applyLogFilters() {
+  expandedLogs.clear()
+  void setLogFilters({ status: logStatus.value || '', key_id: logKey.value || '' })
+}
+
+function changeLogPage(nextPage: number) {
+  expandedLogs.clear()
+  void setLogPage(nextPage)
+}
 
 function clearLogFilters() {
   logStatus.value = ''
   logKey.value = ''
+  expandedLogs.clear()
+  void setLogFilters({ status: '', key_id: '' })
 }
 
 function toggleLog(id: number) {
@@ -672,20 +740,31 @@ function logCallerDetail(row: ApiCallLogOut) {
   return '管理员网页会话（没有使用 API Key）'
 }
 
-async function create() {
-  if (!form.name.trim()) return ElMessage.warning('请填名称')
-  if (!form.scopes.length) return ElMessage.warning('至少选一个权限')
-  const data = await apiCall('create_key_api_ai_keys_post', {}, { body: form })
-  dialog.value = false
-  newKey.value = data.api_key
-  showKey.value = true
-  form.name = ''
-  await load()
-}
+const { run: create, loading: creating } = useAction(async () => {
+  if (!form.name.trim()) {
+    ElMessage.warning('请填名称')
+    return
+  }
+  if (!form.scopes.length) {
+    ElMessage.warning('至少选一个权限')
+    return
+  }
+  try {
+    const data = await apiCall('create_key_api_ai_keys_post', {}, { body: form, silent: true })
+    dialog.value = false
+    newKey.value = data.api_key
+    showKey.value = true
+    form.name = ''
+    await load(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '创建 API Key 失败'))
+  }
+})
+
+const { copy: copyText, copying } = useClipboard()
 
 function copyKey() {
-  navigator.clipboard?.writeText(newKey.value)
-  ElMessage.success('已复制')
+  return copyText(newKey.value, '已复制')
 }
 
 const revokeTarget = ref<any>(null)
@@ -758,7 +837,7 @@ const breakdownFlow = computed(() => {
 
 async function loadManifest() {
   try {
-    manifest.value = await apiCall('manifest_api_agent_manifest_get')
+    manifest.value = await apiCall('manifest_api_agent_manifest_get', {}, { silent: true })
   } catch {
     // 清单读不到不能让整页瘫掉：Key 管理和接入向导仍然可用，
     // 只是工具区退化成「以 self-check 输出为准」的提示。
@@ -780,34 +859,33 @@ function isLocalhostOrigin() {
 
 function switchLogs() {
   tab.value = 'logs'
-  loadLogs()
+  void loadLogs()
 }
 
 function confirmRevoke(row: any) {
   revokeTarget.value = row
 }
 
-async function doRevoke() {
-  if (!revokeTarget.value) return
-  await apiCall('revoke_key_api_ai_keys__key_id__delete', { key_id: revokeTarget.value.id })
-  revokeTarget.value = null
-  ElMessage.success('已吊销')
-  await load()
-}
+const { run: doRevoke, loading: revoking } = useAction(async () => {
+  const target = revokeTarget.value
+  if (!target) return
+  try {
+    await apiCall('revoke_key_api_ai_keys__key_id__delete', { key_id: target.id }, { silent: true })
+    revokeTarget.value = null
+    ElMessage.success('已吊销')
+    await load(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '吊销 API Key 失败'))
+  }
+})
 
 async function copyMcp() {
   if (mcpMode.value === 'stdio' && !mcpProjectDir.value.trim()) {
     ElMessage.warning('请先填写 platform-api 代码目录')
     return
   }
-  try {
-    await navigator.clipboard.writeText(
-      mcpMode.value === 'remote' ? mcpRemoteConfig.value : mcpConfig.value,
-    )
-    ElMessage.success('已复制 MCP 配置')
-  } catch {
-    ElMessage.warning('浏览器不允许自动复制，请手动选择')
-  }
+  const text = mcpMode.value === 'remote' ? mcpRemoteConfig.value : mcpConfig.value
+  await copyText(text, '已复制 MCP 配置')
 }
 
 async function copyAgentPrompt() {
@@ -823,17 +901,12 @@ async function copyAgentPrompt() {
     // 只警告不拦：用户可能正准备去服务端开开关，提示词本身没问题。
     ElMessage.warning('服务端远程端点未启用，Agent 连上去会拿到 404')
   }
-  try {
-    await navigator.clipboard.writeText(agentPrompt.value)
-    ElMessage.success('已复制，粘贴给 Codex / Claude Code 即可')
-  } catch {
-    ElMessage.warning('浏览器不允许自动复制，请手动选择整段提示词')
-  }
+  await copyText(agentPrompt.value, '已复制，粘贴给 Codex / Claude Code 即可')
 }
 
 onMounted(() => {
-  load()
-  loadManifest()
+  void load()
+  void loadManifest()
 })
 </script>
 

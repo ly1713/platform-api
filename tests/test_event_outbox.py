@@ -87,3 +87,85 @@ def test_job_logs_endpoint_is_scoped_and_incremental(client, session):
     tail = client.get(f"/api/pipeline/jobs/{job.id}/logs", params={"after_id": first_id}).json()
     assert [row["message"] for row in tail["logs"]] == ["下载失败"]
     assert client.get("/api/pipeline/jobs/999999/logs").status_code == 404
+
+
+def test_parse_cursor_treats_missing_or_invalid_as_now():
+    assert events.parse_cursor(None) is None
+    assert events.parse_cursor("") is None
+    assert events.parse_cursor("abc") is None
+    assert events.parse_cursor("-5") is None
+    assert events.parse_cursor("0") == 0
+    assert events.parse_cursor(" 42 ") == 42
+
+
+def test_fresh_subscribe_starts_at_current_max_and_formats_envelope(session):
+    old_id = events.publish("crawl_done", {"task_id": 7, "added": 1}, db=session)
+    session.commit()
+    bind = session.get_bind()
+    from sqlalchemy.orm import sessionmaker
+
+    factory = sessionmaker(bind=bind, autoflush=False, expire_on_commit=False)
+
+    async def scenario():
+        stream = events.subscribe(after_id=None, poll_seconds=0.01, max_poll_seconds=0.05, session_factory=factory)
+        try:
+            hello = await anext(stream)
+            assert f'"last_event_id": {old_id}' in hello
+            # 新事件在服务端没有游标连接建立之后发生才应送达。
+            db = factory()
+            try:
+                new_id = events.publish(
+                    "asset_status", {"asset_id": 9, "download": "done"}, db=db
+                )
+                db.commit()
+            finally:
+                db.close()
+            chunk = await anext(stream)
+            assert f"id: {new_id}" in chunk
+            payload = events.json.loads(chunk.split("data: ", 1)[1].strip())
+            assert payload["id"] == new_id
+            assert payload["type"] == "asset_status"
+            assert payload["resource"] == "asset"
+            assert payload["resource_id"] == 9
+            assert payload["download"] == "done"
+            assert "event:" not in chunk
+            # 历史事件不会回放。
+            assert old_id != new_id
+        finally:
+            await stream.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_publish_wakes_in_process_subscriber_immediately(session):
+    first = events.publish("sync_done", {"subscription_id": 1}, db=session)
+    session.commit()
+    bind = session.get_bind()
+    from sqlalchemy.orm import sessionmaker
+
+    factory = sessionmaker(bind=bind, autoflush=False, expire_on_commit=False)
+
+    async def scenario():
+        stream = events.subscribe(
+            after_id=first, poll_seconds=5.0, max_poll_seconds=5.0, session_factory=factory
+        )
+        try:
+            await anext(stream)
+            waiting = asyncio.create_task(anext(stream))
+            # 让订阅协程先查一次空库并进入 wait_for。
+            await asyncio.sleep(0.05)
+            db = factory()
+            try:
+                new_id = events.publish("sync_done", {"subscription_id": 2}, db=db)
+                db.commit()
+            finally:
+                db.close()
+            chunk = await asyncio.wait_for(waiting, timeout=1.0)
+            assert f"id: {new_id}" in chunk
+            payload = events.json.loads(chunk.split("data: ", 1)[1].strip())
+            assert payload["resource"] == "subscription"
+            assert payload["resource_id"] == 2
+        finally:
+            await stream.aclose()
+
+    asyncio.run(scenario())

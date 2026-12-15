@@ -97,6 +97,7 @@ def test_total_header_operations_are_consumed_through_one_helper():
     block = generated.split("export interface ApiTotalHeaderOperations {", 1)[1].split("}", 1)[0]
     operations = re.findall(r'^\s+"([^"]+)": true', block, re.M)
     assert operations == [
+        "call_logs_api_ai_call_logs_get",
         "list_assets_api_assets_get",
         "list_calls_api_model_access_calls_get",
     ]
@@ -114,7 +115,10 @@ def test_total_header_operations_are_consumed_through_one_helper():
                 f"{source} references {operation} without calling apiCallWithMeta"
             )
     api_source = (ROOT / "web" / "src" / "api.ts").read_text(encoding="utf-8")
-    assert "?? 0" not in api_source.split("apiCallWithMeta", 1)[1].split("if (DEMO_MODE)", 1)[0]
+    helper = api_source.split("export async function apiCallWithMeta", 1)[1].split(
+        "export async function apiDownload", 1
+    )[0]
+    assert "?? 0" not in helper
 
 
 def _interface_block(text: str, name: str) -> str:

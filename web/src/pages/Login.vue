@@ -32,20 +32,21 @@
         <h2>{{ initialized === false ? '首次设置' : '登录' }}</h2>
         <p class="card-sub" v-if="initialized === false">设置管理员密码（至少 6 位），仅本机使用</p>
         <p class="card-sub" v-else>输入管理员密码进入工作台</p>
+        <p v-if="loadError" class="card-sub" role="alert">{{ loadError }}</p>
 
         <form @submit.prevent="submit">
           <label class="fld">
             <span class="fld-k">{{ initialized === false ? '新密码' : '管理员密码' }}</span>
             <input
               v-model="password" type="password" :placeholder="initialized === false ? '至少 6 位' : '请输入密码'"
-              autocomplete="current-password" @keyup.enter="submit"
+              autocomplete="current-password"
             />
           </label>
           <label class="fld" v-if="initialized === false">
             <span class="fld-k">确认密码</span>
             <input
               v-model="confirm" type="password" placeholder="再输入一次"
-              autocomplete="new-password" @keyup.enter="submit"
+              autocomplete="new-password"
             />
           </label>
 
@@ -65,26 +66,32 @@
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiCall } from '../api'
+import { apiCall, apiErrorMessage } from '../api'
+import { useAction } from '../composables/useAction'
 
 const router = useRouter()
 const initialized = ref<boolean | null>(null)
 const password = ref('')
 const confirm = ref('')
-const loading = ref(false)
+const loadError = ref('')
 
-onMounted(async () => {
-  const data = await apiCall('auth_status_api_auth_status_get')
-  initialized.value = data.initialized
-})
+async function loadStatus() {
+  loadError.value = ''
+  try {
+    const data = await apiCall('auth_status_api_auth_status_get', {}, { silent: true })
+    initialized.value = data.initialized
+  } catch (e) {
+    loadError.value = apiErrorMessage(e, '无法获取登录状态，请检查后端服务')
+    ElMessage.error(loadError.value)
+  }
+}
 
-async function submit() {
+const { run: submit, loading } = useAction(async () => {
   if (!password.value) return
   if (initialized.value === false && password.value !== confirm.value) {
     ElMessage.warning('两次输入的密码不一致')
     return
   }
-  loading.value = true
   try {
     const data = initialized.value === false
       ? await apiCall('setup_api_auth_setup_post', {}, { body: { password: password.value } })
@@ -95,10 +102,10 @@ async function submit() {
     // The shared axios interceptor already presents the actionable message
     // (401/429/network). Keep the rejection handled so the browser console does
     // not report an unhandled promise while the user remains on this form.
-  } finally {
-    loading.value = false
   }
-}
+})
+
+onMounted(loadStatus)
 </script>
 
 <style scoped>

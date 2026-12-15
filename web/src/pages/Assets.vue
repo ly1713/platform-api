@@ -712,12 +712,13 @@
 defineOptions({ name: 'AssetsPage' })
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
-import { computed, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, h, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PlatformMark from '../components/PlatformMark.vue'
 import PagedBar from '../components/PagedBar.vue'
 import SafeHtml from '../components/SafeHtml.vue'
 import { apiCall, apiCallWithMeta } from '../api'
+import { useLiveInvalidation } from '../composables/useLiveInvalidation'
 import { formatDate, formatDateTime, formatMonthDayTime } from '../utils/time'
 import { safeExternalUrl } from '../utils/safeUrl'
 import { DEMO_MODE, coverSrc, localAssetUrl, mediaSrc } from '../demo/runtime'
@@ -768,8 +769,12 @@ const filteredAccounts = computed(() =>
 )
 
 async function loadAccounts() {
-  const data = await apiCall('list_accounts_api_accounts_get')
-  accounts.value = data
+  try {
+    const data = await apiCall('list_accounts_api_accounts_get', {}, { silent: true })
+    accounts.value = data
+  } catch {
+    // 账号筛选属于增强项；加载失败时保留“全部账号”而不是让整页初始化中断。
+  }
 }
 
 /** 封面加载失败的素材 id：失败后退回类型占位符，不再显示破图。 */
@@ -905,7 +910,7 @@ function stopProcPoll() {
 }
 function syncProcTimer() {
   if (drawer.value && detail.value && isProcActive()) {
-    if (!procTimer) procTimer = window.setInterval(() => loadProcess(detail.value.asset_id), 3000)
+    if (!procTimer) procTimer = window.setInterval(() => { void loadProcess(detail.value.asset_id, { silent: true }).catch(() => {}) }, 3000)
   } else {
     stopProcPoll()
   }
@@ -966,7 +971,7 @@ function syncBdTimer() {
     if (bdTimer && bdInterval === want) return
     stopBdPoll()
     bdInterval = want
-    bdTimer = window.setInterval(() => loadBreakdown(detail.value.asset_id), want)
+    bdTimer = window.setInterval(() => { void loadBreakdown(detail.value.asset_id, { silent: true }).catch(() => {}) }, want)
   } else {
     stopBdPoll()
   }
@@ -1063,7 +1068,7 @@ function buildDimensionNames(common: any[], prompts: Record<string, any>) {
 async function loadConfig(force = false) {
   if (!force && commonDimensions.value.length) return
   try {
-    const data = await apiCall('get_process_settings_api_api_system_process_settings_get')
+    const data = await apiCall('get_process_settings_api_api_system_process_settings_get', {}, { silent: true })
     taxonomy.value = data.taxonomy || {}
     commonDimensions.value = data.common_dimensions || []
     buildDimensionNames(commonDimensions.value, data.type_prompts || {})
@@ -1071,7 +1076,7 @@ async function loadConfig(force = false) {
   } catch { /* 设置不可用不阻塞详情 */ }
 }
 
-async function loadProcess(assetId: number, opts: { resetInputs?: boolean } = {}) {
+async function loadProcess(assetId: number, opts: { resetInputs?: boolean; silent?: boolean } = {}) {
   await loadConfig(opts.resetInputs)
   if (opts.resetInputs) {
     proc.use_cover = globalUseCover.value
@@ -1079,7 +1084,7 @@ async function loadProcess(assetId: number, opts: { resetInputs?: boolean } = {}
   }
   understanding.value = null
   understandError.value = ''
-  const u = await apiCall('get_understanding_api_assets__asset_id__understanding_get', { asset_id: assetId })
+  const u = await apiCall('get_understanding_api_assets__asset_id__understanding_get', { asset_id: assetId }, { silent: opts.silent })
   proc.understand_status = u.understand_status
   if (detail.value?.status && u.process_tier) detail.value.status.tier = u.process_tier
   understanding.value = u.status === 'pending' ? null : u
@@ -1141,8 +1146,8 @@ async function loadHookCriteria() {
   }
 }
 
-async function loadBreakdown(assetId: number) {
-  const data = await apiCall('get_breakdown_api_assets__asset_id__breakdown_get', { asset_id: assetId })
+async function loadBreakdown(assetId: number, opts: { silent?: boolean } = {}) {
+  const data = await apiCall('get_breakdown_api_assets__asset_id__breakdown_get', { asset_id: assetId }, { silent: opts.silent })
   const breakdownStep = data.pipeline?.steps?.find((row: any) => row.step === 'breakdown')
   // The domain row is the source of truth for terminal success/failure.  A
   // workflow step may still say queued/waiting while the worker has already
@@ -1266,7 +1271,7 @@ function fmtDate(v: string | null | undefined) {
 // 分类中文名（来自系统设置的类型目录）
 async function loadTaxonomy() {
   try {
-    const data = await apiCall('get_process_settings_api_api_system_process_settings_get')
+    const data = await apiCall('get_process_settings_api_api_system_process_settings_get', {}, { silent: true })
     taxonomy.value = data.taxonomy || {}
   } catch { /* 不阻塞列表 */ }
 }
@@ -1355,14 +1360,14 @@ const signalCells = computed(() => {
 })
 
 async function load(silent = false) {
-  // silent：keep-alive 复用时的后台刷新，不显示遮罩，先展示缓存内容再默默更新。
+  // silent：keep-alive 复用 / SSE 失效时的后台刷新，不显示遮罩，先展示缓存内容再默默更新。
   if (!silent) loading.value = true
   try {
     const { data, total: count } = await apiCallWithMeta('list_assets_api_assets_get', {
       ...filters,
       limit: pageSize,
       offset: (page.value - 1) * pageSize,
-    })
+    }, { silent })
     assets.value = data
     total.value = count
     // A deletion can shrink the result set under the current page.
@@ -1370,6 +1375,8 @@ async function load(silent = false) {
       page.value = totalPages.value
       return load(silent)
     }
+  } catch {
+    // 非静默请求由全局拦截器提示；静默刷新失败时保留已展示的数据。
   } finally {
     if (!silent) loading.value = false
   }
@@ -1605,26 +1612,25 @@ function showTranscribeUnavailable(cap: Capability) {
   //
   // 文案分层：user_message 是给普通用户的人话（"本机缺少…"），detail/fix 是
   // 给运维的技术细节（uv.lock / 镜像）。给桌面用户看后者等于没说。
+  // 用 VNode 渲染（不拼 HTML 字符串），避免把后端文案当 HTML 注入。
   const headline = cap.user_message || '当前环境缺少语音转写所需的组件，暂时无法转录。'
   const technical = [cap.detail, cap.fix].filter(Boolean).join('　·　')
-  const html = `
-    <div style="line-height:1.8">
-      <p style="margin:0 0 12px;font-size:15px">
-        <b>${headline}</b>
-      </p>
-      <p style="margin:0 0 12px;background:#fff7e6;border-left:3px solid #e6a23c;
-                padding:10px 12px;border-radius:4px">
-        这台机器缺少语音转写所需的组件，所以这个功能暂时用不了。
-        这不影响下载、速览和爆款拆解。
-      </p>
-      <p style="margin:0 0 8px;color:#5a5f6a">
-        补装之后回到本页重新点「转录」即可，不需要重启平台。
-      </p>
-      ${technical ? `<p style="margin:0;color:#9aa0aa;font-size:12px">技术信息：${technical}</p>` : ''}
-    </div>
-  `
-  ElMessageBox.alert(html, '暂时无法转录', {
-    dangerouslyUseHTMLString: true,
+  const content = h('div', { style: 'line-height:1.8' }, [
+    h('p', { style: 'margin:0 0 12px;font-size:15px' }, [h('b', headline)]),
+    h(
+      'p',
+      {
+        style: 'margin:0 0 12px;background:#fff7e6;border-left:3px solid #e6a23c;'
+          + 'padding:10px 12px;border-radius:4px',
+      },
+      '这台机器缺少语音转写所需的组件，所以这个功能暂时用不了。这不影响下载、速览和爆款拆解。',
+    ),
+    h('p', { style: 'margin:0 0 8px;color:#5a5f6a' }, '补装之后回到本页重新点「转录」即可，不需要重启平台。'),
+    technical
+      ? h('p', { style: 'margin:0;color:#9aa0aa;font-size:12px' }, `技术信息：${technical}`)
+      : null,
+  ])
+  ElMessageBox.alert(content, '暂时无法转录', {
     confirmButtonText: '我知道了',
     type: 'warning',
   }).catch(() => {})
@@ -1703,13 +1709,18 @@ function applyRouteQuery() {
   page.value = 1
 }
 
+function refreshAssetView(silent = false) {
+  if (semActive.value) return runSemSearch()
+  return load(silent)
+}
+
 onMounted(() => {
   applyRouteQuery()
   appliedQueryKey = routeQueryKey()
-  loadAccounts()
-  loadTaxonomy()
-  loadSemStatus()
-  load()
+  void loadAccounts()
+  void loadTaxonomy()
+  void loadSemStatus()
+  void load()
 })
 
 // Changing only the hash query (e.g. overview -> /assets?platform=..., then
@@ -1732,17 +1743,24 @@ onActivated(() => {
     firstActivate = false
     return
   }
-  // 复用缓存实例时**不重新拉取**：保留已加载内容，切页返回零加载、零跳变。
-  // 只有从总览带筛选条件跳转进来（路由 query 变了）才按新条件重查。
+  // 从总览带筛选条件跳转进来（路由 query 变了）才按新条件重查并显示 loading；
+  // 否则静默刷新一次：离开期间页面退订了 SSE，靠这次刷新补齐漏掉的变更。
   if (routeQueryKey() !== appliedQueryKey) {
     appliedQueryKey = routeQueryKey()
     applyRouteQuery()
-    load()
+    void load()
+  } else {
+    void refreshAssetView(true)
   }
   // 语义检索的状态**必须**重新问一次：用户很可能刚刚是去「模型接入」配嵌入
   // 模型或建索引，回来如果还显示「未启用」，他会以为配置没生效。
-  loadSemStatus()
+  void loadSemStatus()
 })
+
+// SSE 事件按资源类型失效；keep-alive 离开时 useLiveInvalidation 自动退订。
+useLiveInvalidation(['asset'], () => {
+  void refreshAssetView(true)
+}, { debounceMs: 400 })
 
 onDeactivated(() => {
   // 离开页面即停轮询、关详情抽屉，避免后台空转与"返回后仍停在旧详情"的割裂感。

@@ -60,53 +60,68 @@
 import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { apiCall } from '../api'
+import type { LiveEventDetail } from '../composables/useLiveInvalidation'
 import { DEMO_MODE } from '../demo/runtime'
+import { clearLastEventId, readLastEventId, writeLastEventId } from '../utils/eventCursor'
 import '../styles/ui.css'
 
 const route = useRoute()
 const router = useRouter()
 let eventSource: EventSource | null = null
 let reconnectTimer: number | undefined
-let lastEventId = ''
-let fallbackTimer: number | undefined
+let lastEventId = readLastEventId()
+
+function rememberCursor(id: string | number | null | undefined) {
+  if (id === null || id === undefined || id === '') return
+  lastEventId = String(id)
+  writeLastEventId(lastEventId)
+}
 
 // The browser's EventSource cannot set Authorization headers, so SSE relies on
-// the httpOnly session cookie issued at login. Last-Event-ID lets the server
-// replay outbox rows that arrived while the connection was down.
+// the httpOnly session cookie issued at login. The server starts a fresh
+// connection at the current outbox max unless we send a stored cursor; native
+// reconnects also carry Last-Event-ID automatically.
 function connectEvents() {
   if (DEMO_MODE || typeof EventSource === 'undefined' || !localStorage.getItem('token')) return
   eventSource?.close()
-  // EventSource retries natively and sends Last-Event-ID. Keep the cursor in
-  // the URL too so a page reload can replay missed events explicitly.
   const url = lastEventId
-    ? `/api/events/stream?last_event_id=${encodeURIComponent(lastEventId)}`
+    ? `/api/events/stream?after=${encodeURIComponent(lastEventId)}`
     : '/api/events/stream'
-  eventSource = new EventSource(url)
-  eventSource.onopen = () => { window.clearTimeout(reconnectTimer) }
-  eventSource.onmessage = (event) => {
-    if (event.lastEventId) lastEventId = event.lastEventId
+  const source = new EventSource(url)
+  eventSource = source
+  source.onopen = () => { window.clearTimeout(reconnectTimer) }
+  source.addEventListener('hello', (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent).data) as { last_event_id?: number }
+      if (!lastEventId && payload.last_event_id !== undefined) {
+        rememberCursor(payload.last_event_id)
+      }
+    } catch {
+      // Ignore malformed keepalive frames.
+    }
+  })
+  // Data events use the default SSE event type so one handler covers every
+  // resource; pages filter by envelope.resource via useLiveInvalidation.
+  source.onmessage = (event) => {
+    rememberCursor(event.lastEventId || undefined)
+    let detail: LiveEventDetail
+    try {
+      detail = JSON.parse(event.data) as LiveEventDetail
+    } catch {
+      return
+    }
+    if (detail.id !== undefined) rememberCursor(detail.id)
+    window.dispatchEvent(new CustomEvent('xsai:events-changed', { detail }))
   }
-  for (const name of ['asset_status', 'sync_done', 'crawl_done', 'pipeline_status', 'breakdown_status', 'job_alert']) {
-    eventSource.addEventListener(name, (event) => {
-      const id = (event as MessageEvent).lastEventId
-      if (id) lastEventId = id
-      refreshCurrentPage()
-    })
-  }
-  eventSource.onerror = () => {
+  source.onerror = () => {
     // Do not reconnect on the initial 401; login will mount this layout again.
     if (!localStorage.getItem('token')) return
-    eventSource?.close()
+    if (eventSource !== source) return
+    source.close()
     eventSource = null
     window.clearTimeout(reconnectTimer)
     reconnectTimer = window.setTimeout(connectEvents, 2000)
   }
-}
-
-// Pages own their data loading. A lightweight custom event lets the active
-// keep-alive page refresh incrementally without coupling Layout to every page.
-function refreshCurrentPage() {
-  window.dispatchEvent(new CustomEvent('xsai:events-changed'))
 }
 
 // keep-alive 的 include 用组件名匹配；只缓存显式声明 meta.keepAlive 的页面。
@@ -146,9 +161,12 @@ function isActive(path: string) {
 function logout() {
   eventSource?.close()
   eventSource = null
+  window.clearTimeout(reconnectTimer)
   localStorage.removeItem('token')
+  lastEventId = ''
+  clearLastEventId()
   // 清掉服务端会话 Cookie，避免 <video> 等标签仍能访问受保护资源
-  apiCall('logout_api_auth_logout_post').catch(() => {})
+  apiCall('logout_api_auth_logout_post', {}, { silent: true }).catch(() => {})
   router.push('/login')
 }
 
@@ -157,7 +175,6 @@ onUnmounted(() => {
   eventSource?.close()
   eventSource = null
   window.clearTimeout(reconnectTimer)
-  window.clearInterval(fallbackTimer)
 })
 </script>
 

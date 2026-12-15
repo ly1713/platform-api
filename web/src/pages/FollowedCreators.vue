@@ -474,11 +474,14 @@
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import Avatar from '../components/Avatar.vue'
 import DownloadScopeSwitch from '../components/DownloadScopeSwitch.vue'
 import PlatformMark from '../components/PlatformMark.vue'
-import { apiCall, type Account, type PlatformInfo } from '../api'
+import { apiCall, apiErrorMessage, type Account, type PlatformInfo } from '../api'
+import { useLiveInvalidation } from '../composables/useLiveInvalidation'
+import { usePolling } from '../composables/usePolling'
+import { runStatusText, runStatusType } from '../utils/runStatus'
 import { safeExternalUrl } from '../utils/safeUrl'
 import { formatMonthDayTime, utcMs } from '../utils/time'
 
@@ -777,20 +780,13 @@ function filterSummary(row: TrackRow) {
   const days = row.publish_after_days > 0 ? `最近${row.publish_after_days}天` : '时间不限'
   return `${play} · ${days} · 上限${row.max_items}`
 }
-function runStatusType(s: string) {
-  return ({ success: 'success', error: 'danger' } as Record<string, string>)[s] ?? 'warning'
-}
-function runStatusText(s: string) {
-  return ({ success: '成功', error: '失败', running: '进行中' } as Record<string, string>)[s] ?? s
-}
-
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     // 一次拿全量：关注博主（由后端从订阅+资料合成）与订阅源本来就是同一批数据
     const [subs, creators] = await Promise.all([
-      apiCall('list_subscriptions_api_subscriptions_get'),
-      apiCall('list_followed_creators_api_followed_creators_get'),
+      apiCall('list_subscriptions_api_subscriptions_get', {}, { silent: true }),
+      apiCall('list_followed_creators_api_followed_creators_get', {}, { silent: true }),
     ])
     const byId = new Map<number, TrackRow>()
     for (const s of subs as unknown as TrackRow[]) byId.set(s.id, { ...s })
@@ -800,16 +796,18 @@ async function load() {
       if (row) Object.assign(row, c, { source_type: 'creator' })
     }
     rows.value = [...byId.values()]
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载关注列表失败'))
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
 async function loadAccounts() {
   const [accountRows, roots, platforms] = await Promise.all([
-    apiCall('list_accounts_api_accounts_get'),
-    apiCall('list_storage_roots_api_system_storage_roots_get'),
-    apiCall('list_platforms_api_platforms_get'),
+    apiCall('list_accounts_api_accounts_get', {}, { silent: true }),
+    apiCall('list_storage_roots_api_system_storage_roots_get', {}, { silent: true }),
+    apiCall('list_platforms_api_platforms_get', {}, { silent: true }),
   ])
   accounts.value = accountRows
   storageRoots.value = roots
@@ -840,14 +838,17 @@ function switchAccount(id: string) {
 }
 
 async function refresh(force: boolean) {
-  if (!currentAccount.value) return
+  if (!currentAccount.value || refreshing.value) return
   refreshing.value = true
   refreshElapsed.value = 0
   refreshTimer = setInterval(() => { refreshElapsed.value += 1 }, 1000)
   try {
-    const data = await apiCall('refresh_api_followed_creators_refresh_post', {}, { body: {
-      account_id: currentAccount.value.id, force,
-    } })
+    const data = await apiCall('refresh_api_followed_creators_refresh_post', {}, {
+      body: { account_id: currentAccount.value.id, force },
+      // 逐页拉取关注列表是分钟级同步请求，不能被默认 30s 超时截断。
+      timeout: 0,
+      silent: true,
+    })
     cooling.value = !!data.cooling
     if (data.cooling) ElMessage({ message: '平台风控冷却中，当前展示缓存数据', type: 'warning' })
     else if (data.cached) ElMessage.info(`使用了缓存（${data.count} 位）`)
@@ -860,8 +861,8 @@ async function refresh(force: boolean) {
       )
     }
     await load()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '拉取失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '拉取失败'))
   } finally {
     refreshing.value = false
     if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null }
@@ -886,7 +887,7 @@ async function toggleEnabled(row: TrackRow) {
     ElMessage.success(next ? '同步已开启' : '同步已关闭')
   } catch (e: any) {
     row.enabled = !next
-    ElMessage.error(e?.response?.data?.detail || '操作失败')
+    ElMessage.error(apiErrorMessage(e, '操作失败'))
   }
 }
 
@@ -930,7 +931,7 @@ async function toggleSync(row: TrackRow) {
     ElMessage.success(next ? '已开启：同步并下载该博主的视频' : '已关闭同步')
   } catch (e: any) {
     Object.assign(row, prev)
-    ElMessage.error(e?.response?.data?.detail || '操作失败')
+    ElMessage.error(apiErrorMessage(e, '操作失败'))
   }
 }
 
@@ -969,54 +970,98 @@ async function setDownloadScope(row: TrackRow, full: boolean) {
     )
   } catch (e: any) {
     row.only_new = prev
-    ElMessage.error(e?.response?.data?.detail || '切换下载范围失败')
+    ElMessage.error(apiErrorMessage(e, '切换下载范围失败'))
   } finally {
     scoping.value = ''
   }
 }
 
+const activeSync = ref<{ row: TrackRow; jobId: number; deadline: number } | null>(null)
+
+const syncPolling = usePolling(async ({ signal }) => {
+  const ctx = activeSync.value
+  if (!ctx) return
+  if (Date.now() > ctx.deadline) {
+    finishSync({ run: null, timedOut: true })
+    return
+  }
+  const job = await apiCall('get_job_api_pipeline_jobs__job_id__get', { job_id: ctx.jobId }, {
+    signal,
+    silent: true,
+  })
+  if (job.status === 'error') {
+    finishSync({
+      run: {
+        id: 0, job_id: ctx.jobId, started_at: null, status: 'error',
+        fetched: 0, added: 0, updated: 0, error: job.error,
+      },
+      timedOut: false,
+    })
+    return
+  }
+  if (job.run_id) {
+    const run = await apiCall('sync_run_detail_api_subscriptions__sub_id__runs__run_id__get', {
+      sub_id: ctx.row.id,
+      run_id: job.run_id,
+    }, { signal, silent: true })
+    if (run.status !== 'running') {
+      finishSync({ run, timedOut: false })
+      return
+    }
+  } else if (job.status === 'done') {
+    finishSync({
+      run: {
+        id: 0, job_id: ctx.jobId, started_at: null, status: 'success',
+        fetched: 0, added: 0, updated: 0, error: '',
+      },
+      timedOut: false,
+    })
+  }
+}, {
+  interval: 2000,
+  silent: true,
+  immediate: false,
+  autoStart: false,
+})
+
+function finishSync(opts: { run: SyncRunRow | null; timedOut: boolean }) {
+  const ctx = activeSync.value
+  activeSync.value = null
+  syncing.value = null
+  syncPolling.stop()
+  const run = opts.run
+  if (opts.timedOut) {
+    ElMessage.warning('同步仍在后台执行，可在同步历史中查看结果')
+  } else if (run?.status === 'success') {
+    const upd = run.updated ? `，全量刷新 ${run.updated} 条` : ''
+    const q = run.queued ? `，补下载 ${run.queued} 条` : ''
+    ElMessage.success(`同步完成：抓取 ${run.fetched} 条，新增 ${run.added} 条${upd}${q}`)
+  } else if (run?.status === 'error') {
+    ElMessage.error(run.error || '同步失败')
+  }
+  if (ctx) void load(true)
+}
+
 async function syncRow(row: TrackRow) {
+  if (syncing.value !== null) return
   syncing.value = row.id
   try {
     const data = row.source_type === 'creator'
-      ? await apiCall('sync_now_api_followed_creators__fc_id__sync_post', { fc_id: row.id })
-      : await apiCall('trigger_sync_api_subscriptions__sub_id__sync_post', { sub_id: row.id })
+      ? await apiCall('sync_now_api_followed_creators__fc_id__sync_post', { fc_id: row.id }, { silent: true })
+      : await apiCall('trigger_sync_api_subscriptions__sub_id__sync_post', { sub_id: row.id }, { silent: true })
     ElMessage.success(`已提交同步任务 #${data.job_id}`)
-    const run = await waitForSyncJob(row, data.job_id)
-    if (run?.status === 'success') {
-      const upd = run.updated ? `，全量刷新 ${run.updated} 条` : ''
-      const q = run.queued ? `，补下载 ${run.queued} 条` : ''
-      ElMessage.success(`同步完成：抓取 ${run.fetched} 条，新增 ${run.added} 条${upd}${q}`)
-    } else if (run?.status === 'error') {
-      ElMessage.error(run.error || '同步失败')
+    activeSync.value = {
+      row,
+      jobId: data.job_id,
+      deadline: Date.now() + 10 * 60 * 1000,
     }
-    await load()
-  } finally {
+    await syncPolling.trigger()
+  } catch (e) {
     syncing.value = null
+    activeSync.value = null
+    syncPolling.stop()
+    ElMessage.error(apiErrorMessage(e, '提交同步失败'))
   }
-}
-
-async function waitForSyncJob(row: TrackRow, jobId: number): Promise<SyncRunRow | null> {
-  const deadline = Date.now() + 10 * 60 * 1000
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2000))
-    const job = await apiCall('get_job_api_pipeline_jobs__job_id__get', { job_id: jobId })
-    if (job.status === 'error') {
-      return { id: 0, job_id: jobId, started_at: null, status: 'error', fetched: 0, added: 0, updated: 0, error: job.error }
-    }
-    if (job.run_id) {
-      const run = await apiCall('sync_run_detail_api_subscriptions__sub_id__runs__run_id__get', {
-        sub_id: row.id,
-        run_id: job.run_id,
-      })
-      if (run.status !== 'running') return run
-    }
-    if (job.status === 'done') {
-      return { id: 0, job_id: jobId, started_at: null, status: 'success', fetched: 0, added: 0, updated: 0, error: '' }
-    }
-  }
-  ElMessage.warning('同步仍在后台执行，可在同步历史中查看结果')
-  return null
 }
 
 function openHome(row: TrackRow) {
@@ -1029,7 +1074,12 @@ async function openRuns(row: TrackRow) {
   runsTitle.value = row.title || row.author_name || row.remote_id
   runsLoading.value = true
   try {
-    runs.value = await apiCall('sync_runs_api_subscriptions__sub_id__runs_get', { sub_id: row.id })
+    runs.value = await apiCall('sync_runs_api_subscriptions__sub_id__runs_get', { sub_id: row.id }, {
+      silent: true,
+    })
+  } catch (e) {
+    runs.value = []
+    ElMessage.error(apiErrorMessage(e, '加载同步历史失败'))
   } finally {
     runsLoading.value = false
   }
@@ -1092,7 +1142,7 @@ async function doArchive() {
     await load()
     if (archiveOpen.value) await loadArchive()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '归档失败')
+    ElMessage.error(apiErrorMessage(e, '归档失败'))
   } finally {
     archiving.value = false
   }
@@ -1113,7 +1163,7 @@ async function restoreRow(row: ArchivedRow) {
     archivedCount.value = archivedRows.value.length
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '复原失败')
+    ElMessage.error(apiErrorMessage(e, '复原失败'))
   } finally {
     restoring.value = ''
   }
@@ -1127,8 +1177,8 @@ async function loadArchive(silent = false) {
   archiveLoading.value = true
   try {
     const [creators, subs] = await Promise.all([
-      apiCall('list_followed_creators_api_followed_creators_get', { archived: true }),
-      apiCall('list_subscriptions_api_subscriptions_get', { archived: true }),
+      apiCall('list_followed_creators_api_followed_creators_get', { archived: true }, { silent }),
+      apiCall('list_subscriptions_api_subscriptions_get', { archived: true }, { silent }),
     ])
     const creatorIds = new Set(creators.map((c) => c.id))
     archivedRows.value = [
@@ -1139,8 +1189,8 @@ async function loadArchive(silent = false) {
         .map((s) => ({ ...s, kind: 'subscription' as const })),
     ]
     archivedCount.value = archivedRows.value.length
-  } catch (e: any) {
-    if (!silent) ElMessage.error(e?.response?.data?.detail || '读取归档失败')
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '读取归档失败'))
   } finally {
     archiveLoading.value = false
   }
@@ -1206,7 +1256,7 @@ async function loadSources() {
     sources.value = data
   } catch (e: any) {
     if (seq !== sourcesSeq) return
-    sourcesError.value = e?.response?.data?.detail || '拉取列表失败'
+    sourcesError.value = apiErrorMessage(e, '拉取列表失败')
   } finally {
     if (seq === sourcesSeq) sourcesLoading.value = false
   }
@@ -1250,7 +1300,7 @@ async function submit() {
     dialog.value = false
     await load()
   } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
   } finally {
     submitting.value = false
   }
@@ -1282,11 +1332,26 @@ function archivedLabel(row: ArchivedRow) {
 }
 
 onMounted(async () => {
-  await loadAccounts()
+  try {
+    await loadAccounts()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '加载账号失败'))
+  }
   await load()
   // 归档数只用于按钮上的角标：静默失败即可，不打断首屏。
   await loadArchive(true)
 })
+
+onUnmounted(() => {
+  if (refreshTimer) {
+    clearInterval(refreshTimer)
+    refreshTimer = null
+  }
+})
+
+useLiveInvalidation(['subscription'], () => {
+  void load(true)
+}, { debounceMs: 600 })
 </script>
 
 <style scoped>

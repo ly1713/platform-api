@@ -35,19 +35,10 @@ BLOCKING_SUBPROCESS_FILES: frozenset[str] = frozenset({
     'app/modules/browser_qr.py',
 })
 
-FRONTEND_DUPLICATE_SUBMIT_ENTER: frozenset[str] = frozenset({
-    'web/src/pages/Login.vue',
-    'web/src/pages/ModelAccess.vue',
-})
+FRONTEND_DUPLICATE_SUBMIT_ENTER: frozenset[str] = frozenset()
 
-FRONTEND_DIRECT_CLIPBOARD: frozenset[str] = frozenset({
-    'web/src/pages/AiAccess.vue',
-})
+FRONTEND_DIRECT_CLIPBOARD: frozenset[str] = frozenset()
 
-FRONTEND_HTML_STRING: frozenset[str] = frozenset({
-    'web/src/pages/Assets.vue',
-})
+FRONTEND_HTML_STRING: frozenset[str] = frozenset()
 
-FRONTEND_DESIGN_PREVIEW_ROUTES: frozenset[str] = frozenset({
-    'web/src/router.ts',
-})
+FRONTEND_DESIGN_PREVIEW_ROUTES: frozenset[str] = frozenset()

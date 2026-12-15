@@ -4,14 +4,18 @@
       <h1>处理队列</h1>
       <span class="sub">下载 · 转录 · 视频理解 · 采集 · 评论抓取 的后台任务</span>
       <div class="grow" />
-      <button class="ui-btn" :disabled="loading" @click="load">刷新</button>
+      <button class="ui-btn" :disabled="loading" @click="load()">刷新</button>
       <!-- 两个动作方向相反，必须一眼分清：
            「全部重试」是让这批判失败的任务再跑一遍，什么都不会消失；
            「清除失败」是承认这批判不跑了，把它们从队列里拿走。
            文字按钮比图标安全：这两个动作没法靠图标区分。 -->
       <template v-if="counts.error">
-        <button class="ui-btn" @click="retryAll">全部重试（{{ counts.error }}）</button>
-        <button class="ui-btn danger" @click="clearFailed">清除失败（{{ counts.error }}）</button>
+        <button class="ui-btn" :disabled="retryAllBusy || clearing" :aria-busy="retryAllBusy" @click="retryAll">
+          {{ retryAllBusy ? '重试中…' : `全部重试（${counts.error}）` }}
+        </button>
+        <button class="ui-btn danger" :disabled="clearing || retryAllBusy" :aria-busy="clearing" @click="clearFailed">
+          {{ clearing ? '清除中…' : `清除失败（${counts.error}）` }}
+        </button>
       </template>
     </div>
 
@@ -224,7 +228,13 @@
           <!-- 右：操作 -->
           <div class="pq-acts">
             <button class="ui-btn sm" @click="toggleLogs(row)">{{ openLogs === row.id ? '收起日志' : '日志' }}</button>
-            <button v-if="row.status === 'error'" class="ui-btn sm" @click="retry(row)">重试</button>
+            <button
+              v-if="row.status === 'error'"
+              class="ui-btn sm"
+              :disabled="retrying !== null"
+              :aria-busy="retrying === row.id"
+              @click="retry(row)"
+            >{{ retrying === row.id ? '重试中…' : '重试' }}</button>
           </div>
           <div v-if="openLogs === row.id" class="pq-logs">
             <div v-if="logsLoading" class="pq-log-empty">读取日志…</div>
@@ -248,8 +258,11 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { apiCall } from '../api'
+import { computed, onMounted, ref } from 'vue'
+import { apiCall, apiErrorMessage } from '../api'
+import { useAction } from '../composables/useAction'
+import { useLiveInvalidation } from '../composables/useLiveInvalidation'
+import { usePolling } from '../composables/usePolling'
 import { formatClock, formatMonthDayTime, parseUtc } from '../utils/time'
 import { groupAlerts, groupHeadline, type AlertGroup } from '../utils/alerts'
 import type { QueueAlert, QueueAlertList, QueueJob } from '../api.generated'
@@ -265,8 +278,6 @@ const autoProc = ref({ auto_transcribe: true, auto_analyze: true })
 const autoProcBusy = ref(false)
 /** 文字分析槽位配没配可用模型：速览靠它，没配就会被标成「已跳过」。 */
 const textAnalysisReady = ref(true)
-let timer: number | undefined
-let refreshOnEvent: (() => void) | undefined
 const openLogs = ref<number | null>(null)
 const logs = ref<Array<{
   id: number
@@ -315,9 +326,13 @@ function alertToOut(row: QueueAlert): QueueAlert {
   return { ...row, severity: row.severity === 'error' ? 'error' : 'warning' }
 }
 
-async function loadAlerts() {
-  const data = await apiCall('list_alerts_api_pipeline_alerts_get')
-  alerts.value = (data.alerts || []).map(alertToOut)
+async function loadAlerts(silent = false) {
+  try {
+    const data = await apiCall('list_alerts_api_pipeline_alerts_get', {}, { silent: true })
+    alerts.value = (data.alerts || []).map(alertToOut)
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载告警失败'))
+  }
 }
 
 /**
@@ -356,10 +371,12 @@ async function bulkAlert(
       if (g.kind) params.kind = g.kind
       if (g.job_type) params.job_type = g.job_type
     }
-    const res = (await apiCall(op, params)) as { changed?: number }
+    const res = (await apiCall(op, params, { silent: true })) as { changed?: number }
     const n = Number(res?.changed || 0)
     ElMessage.success(n ? `已处理 ${n} 条告警` : '没有需要处理的告警')
-    await loadAlerts()
+    await loadAlerts(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '处理告警失败'))
   } finally {
     alertBusy.value = false
   }
@@ -379,13 +396,17 @@ async function toggleLogs(row: QueueJob) {
   await loadLogs(row.id)
 }
 
-async function loadLogs(jobId: number) {
-  logsLoading.value = true
+async function loadLogs(jobId: number, silent = false) {
+  if (!silent) logsLoading.value = true
   try {
-    const data = await apiCall('get_job_logs_api_pipeline_jobs__job_id__logs_get', { job_id: jobId })
-    logs.value = data.logs || []
+    const data = await apiCall('get_job_logs_api_pipeline_jobs__job_id__logs_get', {
+      job_id: jobId,
+    }, { silent: true })
+    if (openLogs.value === jobId) logs.value = data.logs || []
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '读取任务日志失败'))
   } finally {
-    logsLoading.value = false
+    if (!silent) logsLoading.value = false
   }
 }
 
@@ -418,7 +439,8 @@ const filterTotal = computed(() => {
 
 const TYPE_TEXT: Record<string, string> = {
   download: '下载素材', transcribe: '语音转文字', analyze: 'AI 分析', understand_video: '视频理解',
-  sync: '同步收藏', crawl: '关键词采集', fetch_comments: '抓取评论', breakdown: '爆款拆解',
+  sync: '同步收藏', crawl: '关键词采集', fetch_comments: '抓取评论', refresh_metrics: '刷新数据',
+  breakdown: '爆款拆解', probe_model: '检测模型', delete_asset: '删除素材', embed_assets: '建立语义索引',
 }
 function typeText(v: string) { return TYPE_TEXT[v] || v }
 
@@ -516,8 +538,8 @@ function fmtAiTime(value: string | null) {
 async function loadAutoProc() {
   try {
     const [settings, assignments] = await Promise.all([
-      apiCall('get_process_settings_api_api_system_process_settings_get'),
-      apiCall('list_assignments_api_model_access_assignments_get'),
+      apiCall('get_process_settings_api_api_system_process_settings_get', {}, { silent: true }),
+      apiCall('list_assignments_api_model_access_assignments_get', {}, { silent: true }),
     ])
     autoProc.value = {
       auto_transcribe: Boolean((settings as any).auto_transcribe),
@@ -544,28 +566,29 @@ async function toggleAutoProc(key: 'auto_transcribe' | 'auto_analyze') {
     // 缺省的键不会被清空——它们保留自己的值，不会被这次切换顺手改掉。
     await apiCall('update_process_settings_api_api_system_process_settings_put', {}, {
       body: { [key]: next },
+      silent: true,
     })
     ElMessage.success(`${label}已${next ? '开启' : '关闭'}`)
-  } catch {
+  } catch (e) {
     autoProc.value[key] = prev
+    ElMessage.error(apiErrorMessage(e, '保存设置失败'))
   } finally {
     autoProcBusy.value = false
   }
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
-    const q = filter.value ? `?status=${filter.value}` : ''
     // 列表按当前筛选取；计数始终基于全量，避免筛选后徽标互相矛盾
     const [listResp, countResp, scheduleResp, alertResp] = await Promise.all([
-      apiCall('list_jobs_api_pipeline_jobs_get', filter.value ? { status: filter.value } : {}),
-      apiCall('queue_summary_api_pipeline_summary_get'),
-      apiCall('pipeline_ai_schedule_api_pipeline_ai_schedule_get'),
-      apiCall('list_alerts_api_pipeline_alerts_get'),
+      apiCall('list_jobs_api_pipeline_jobs_get', filter.value ? { status: filter.value } : {}, { silent: true }),
+      apiCall('queue_summary_api_pipeline_summary_get', {}, { silent: true }),
+      apiCall('pipeline_ai_schedule_api_pipeline_ai_schedule_get', {}, { silent: true }),
+      apiCall('list_alerts_api_pipeline_alerts_get', {}, { silent: true }),
     ])
     jobs.value = listResp
-    if (openLogs.value !== null) await loadLogs(openLogs.value)
+    if (openLogs.value !== null) await loadLogs(openLogs.value, true)
     aiSchedule.value = scheduleResp
     alerts.value = (alertResp.alerts || []).map(alertToOut)
     // Counts come from SQL aggregation, never from the first page of the list.
@@ -581,22 +604,38 @@ async function load() {
       total: queued + running + sum('error') + sum('done'),
     }
     lastLoaded.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载处理队列失败'))
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
+const retrying = ref<number | null>(null)
+
 async function retry(row: QueueJob) {
-  await apiCall('retry_job_api_pipeline_jobs__job_id__retry_post', { job_id: row.id })
-  ElMessage.success('已重新排队')
-  await load()
+  if (retrying.value !== null) return
+  retrying.value = row.id
+  try {
+    await apiCall('retry_job_api_pipeline_jobs__job_id__retry_post', { job_id: row.id }, { silent: true })
+    ElMessage.success('已重新排队')
+    await load(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '重试失败'))
+  } finally {
+    retrying.value = null
+  }
 }
 
-async function retryAll() {
-  await apiCall('retry_all_failed_api_pipeline_jobs_retry_failed_post')
-  ElMessage.success('已重试全部失败任务')
-  await load()
-}
+const { run: retryAll, loading: retryAllBusy } = useAction(async () => {
+  try {
+    await apiCall('retry_all_failed_api_pipeline_jobs_retry_failed_post', {}, { silent: true })
+    ElMessage.success('已重试全部失败任务')
+    await load(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '重试失败'))
+  }
+})
 
 /**
  * 清除失败任务。
@@ -605,18 +644,18 @@ async function retryAll() {
  * 只说「确定要清除吗」的弹窗，用户没法判断点下去会消失多少东西。数字从后端
  * 现算（预览接口），不用页面上的缓存计数——那个计数最多可能落后 5 秒。
  */
-async function clearFailed() {
+const { run: clearFailed, loading: clearing } = useAction(async () => {
   let preview: { total: number; by_type: Record<string, number> } | null = null
   try {
-    preview = await apiCall('preview_failed_cleanup_api_pipeline_jobs_failed_preview_get') as any
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '读取待清除任务失败')
+    preview = await apiCall('preview_failed_cleanup_api_pipeline_jobs_failed_preview_get', {}, { silent: true }) as any
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '读取待清除任务失败'))
     return
   }
   const total = Number(preview?.total || 0)
   if (!total) {
     ElMessage.info('现在没有失败的任务')
-    await load()
+    await load(true)
     return
   }
   const detail = Object.entries(preview?.by_type || {})
@@ -635,7 +674,7 @@ async function clearFailed() {
     return // 用户取消
   }
   try {
-    const res = await apiCall('cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post') as any
+    const res = await apiCall('cleanup_failed_jobs_api_pipeline_jobs_failed_cleanup_post', {}, { silent: true }) as any
     const parts = [`已清除 ${res?.dismissed ?? 0} 条失败任务`]
     // 连带收尾必须报出来：清掉任务却让素材一直显示「下载中」，就是掩耳盗铃。
     const settled = res?.settled || {}
@@ -647,24 +686,25 @@ async function clearFailed() {
     ].filter(Boolean).join('、')
     if (settledText) parts.push(`同时收尾了${settledText}`)
     ElMessage.success(parts.join('；'))
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '清除失败任务失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '清除失败任务失败'))
   } finally {
-    await load()
+    await load(true)
   }
-}
+})
 
 onMounted(() => {
-  load()
-  loadAutoProc()
-  timer = window.setInterval(load, 5000)
-  refreshOnEvent = () => { if (!loading.value) load() }
-  window.addEventListener('xsai:events-changed', refreshOnEvent)
+  void load()
+  void loadAutoProc()
 })
-onUnmounted(() => {
-  if (timer) clearInterval(timer)
-  if (refreshOnEvent) window.removeEventListener('xsai:events-changed', refreshOnEvent)
-})
+
+// 轮询静默：只更新数据，不切 loading、不弹错；首次/手动刷新才显示加载态。
+usePolling(() => load(true), { interval: 5000, silent: true, immediate: false })
+
+// 只对队列/告警相关事件做去抖刷新，避免每个事件都打 4 个接口。
+useLiveInvalidation(['pipeline', 'job', 'alert'], () => {
+  void load(true)
+}, { debounceMs: 400 })
 </script>
 
 <style scoped>

@@ -294,10 +294,11 @@
 // 显式组件名：Layout 的 keep-alive include 按组件名匹配，切页返回时保留本页数据。
 defineOptions({ name: 'OverviewPage' })
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PlatformMark from '../components/PlatformMark.vue'
-import { apiCall } from '../api'
+import { apiCall, apiErrorMessage } from '../api'
+import { useLiveInvalidation } from '../composables/useLiveInvalidation'
 import { safeExternalUrl } from '../utils/safeUrl'
 import EChart from '../components/charts/EChart.vue'
 import type {
@@ -570,15 +571,19 @@ async function openReport(row: any) {
   }
 }
 
-async function load() {
-  loading.value = true
+async function load(silent = false) {
+  if (!silent) loading.value = true
   try {
     const [data, creatorsResp] = await Promise.all([
-      apiCall('dashboard_summary_api_dashboard_summary_get', accountId.value ? { account_id: accountId.value } : {}),
+      apiCall(
+        'dashboard_summary_api_dashboard_summary_get',
+        accountId.value ? { account_id: accountId.value } : {},
+        { silent: true },
+      ),
       apiCall('analytics_creators_api_analytics_creators_get', {
         limit: 8,
         ...(accountId.value ? { account_id: accountId.value } : {}),
-      }).catch(() => [] as CreatorStatOut[]),
+      }, { silent: true }).catch(() => [] as CreatorStatOut[]),
     ])
     content.value = data.content || content.value
     platforms.value = data.platforms || []
@@ -597,22 +602,41 @@ async function load() {
       abnormal: data.accounts?.abnormal || 0,
     }
     creators.value = creatorsResp || []
-  } catch {
-    ElMessage.error('加载总览失败')
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载总览失败'))
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
 }
 
 async function loadAccounts() {
-  const data = await apiCall('list_accounts_api_accounts_get')
+  const data = await apiCall('list_accounts_api_accounts_get', {}, { silent: true })
   accounts.value = data
 }
 
 onMounted(async () => {
-  await loadAccounts()
+  try {
+    await loadAccounts()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '加载账号列表失败'))
+  }
   await load()
 })
+
+// keep-alive 页面首次激活与 mount 重叠，跳过第一次；之后切回时静默刷新。
+let activatedOnce = false
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true
+    return
+  }
+  void load(true)
+})
+
+// SSE 事件按资源类型触发；500ms 防抖合并短时间内的多条事件。
+useLiveInvalidation(['asset', 'crawl_task', 'subscription', 'alert', 'pipeline'], () => {
+  void load(true)
+}, { debounceMs: 500 })
 </script>
 
 <style scoped>

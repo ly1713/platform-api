@@ -164,3 +164,46 @@ def test_key_lookup_is_batched_not_n_plus_one(client, session):
     assert r.status_code == 200
     assert all(x["key_name"] == "批量查询" for x in r.json() if x["key_id"] == key["id"])
     assert len(selects) == 1, f"Key 名字应一次批量查完，实际查了 {len(selects)} 次"
+
+
+def test_call_logs_filters_and_total_header(client, session):
+    """筛选（状态 / Key / 网页会话 / 已删除 Key）与总数必须在后端完成。"""
+    session.add_all(
+        [
+            ApiCallLog(key_id=None, tool="list_accounts", params_summary="web-ok", status="ok", duration_ms=1),
+            ApiCallLog(key_id=11, tool="list_accounts", params_summary="k11-ok", status="ok", duration_ms=1),
+            ApiCallLog(key_id=11, tool="list_accounts", params_summary="k11-err", status="error", duration_ms=1),
+            ApiCallLog(key_id=22, tool="list_accounts", params_summary="k22-denied", status="denied", duration_ms=1),
+        ]
+    )
+    session.commit()
+
+    r = client.get("/api/ai/call-logs?status=ok")
+    assert r.status_code == 200
+    assert r.headers["x-total-count"] == "2"
+    assert {row["params_summary"] for row in r.json()} == {"web-ok", "k11-ok"}
+
+    r = client.get("/api/ai/call-logs?key_id=web")
+    assert r.status_code == 200
+    assert r.headers["x-total-count"] == "1"
+    assert [row["params_summary"] for row in r.json()] == ["web-ok"]
+
+    r = client.get("/api/ai/call-logs?key_id=11&status=error")
+    assert r.status_code == 200
+    assert r.headers["x-total-count"] == "1"
+    assert [row["params_summary"] for row in r.json()] == ["k11-err"]
+
+    # 已删除 Key 留下的旧日志仍能按数字 key_id 查到。
+    r = client.get("/api/ai/call-logs?key_id=22")
+    assert r.status_code == 200
+    assert [row["params_summary"] for row in r.json()] == ["k22-denied"]
+
+    # 分页时 total 是过滤后的总数，而不是当前页条数。
+    r = client.get("/api/ai/call-logs?limit=1&offset=1")
+    assert r.status_code == 200
+    assert r.headers["x-total-count"] == "4"
+    assert len(r.json()) == 1
+
+    assert client.get("/api/ai/call-logs?key_id=abc").status_code == 422
+    assert client.get("/api/ai/call-logs?key_id=-1").status_code == 422
+    assert client.get("/api/ai/call-logs?status=bogus").status_code == 422

@@ -11,7 +11,8 @@
     "check": "npm run api:check && npm run typecheck",
     "build:demo": "VITE_DEMO_MODE=1 vite build --outDir dist-demo --emptyOutDir",
     "preview": "vite preview",
-    "build:release": "vite build --outDir ../app/static --emptyOutDir"
+    "build:release": "vite build --outDir ../app/static --emptyOutDir",
+    "lint": "vite build --outDir node_modules/.cache/platform-web-lint --emptyOutDir --logLevel warn"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

@@ -5,9 +5,12 @@
 对外被 AI 调用的高层能力在 api/skills.py。
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import schemas
@@ -79,14 +82,40 @@ def revoke_key(key_id: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-@router.get("/call-logs", response_model=list[schemas.ApiCallLogOut], dependencies=[Depends(require(Action.AI_ACCESS_READ))])
+@router.get(
+    "/call-logs",
+    response_model=list[schemas.ApiCallLogOut],
+    dependencies=[Depends(require(Action.AI_ACCESS_READ))],
+    responses={200: {"headers": {"X-Total-Count": {"schema": {"type": "integer"}}}}},
+)
 def call_logs(
     db: Session = Depends(get_db),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    status: Literal["ok", "error", "denied"] | None = Query(None),
+    key_id: str | None = Query(None),
 ):
+    filters = []
+    if status:
+        filters.append(ApiCallLog.status == status)
+    if key_id not in (None, "", "all"):
+        if key_id == "web":
+            filters.append(ApiCallLog.key_id.is_(None))
+        else:
+            try:
+                parsed_key_id = int(key_id)
+            except ValueError:
+                raise HTTPException(status_code=422, detail="key_id 必须是数字或 web")
+            if parsed_key_id < 0:
+                raise HTTPException(status_code=422, detail="key_id 必须是非负整数")
+            filters.append(ApiCallLog.key_id == parsed_key_id)
+    total = db.scalar(select(func.count(ApiCallLog.id)).where(*filters)) or 0
     logs = db.scalars(
-        select(ApiCallLog).order_by(ApiCallLog.id.desc()).limit(limit).offset(offset)
+        select(ApiCallLog)
+        .where(*filters)
+        .order_by(ApiCallLog.id.desc())
+        .limit(limit)
+        .offset(offset)
     ).all()
     # Key 名字一次批量查出来（日志多时逐条 get 就是 N+1）。
     # 查不到 = Key 行已不在（库重置 / 日志来自旧库），前端据此显示「已删除的 Key」。
@@ -115,4 +144,4 @@ def call_logs(
                 "created_at": x.created_at.isoformat(),
             }
         )
-    return out
+    return JSONResponse(content=out, headers={"X-Total-Count": str(int(total))})

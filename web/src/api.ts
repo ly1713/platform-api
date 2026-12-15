@@ -19,8 +19,71 @@ import {
   type ApiTotalHeaderOperations,
   type PlatformInfo as GeneratedPlatformInfo,
 } from './api.generated'
+import { clearLastEventId } from './utils/eventCursor'
 
-export const api = axios.create({ baseURL: '/' })
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /** Suppress the global error toast (background polling, aborted flows). */
+    silent?: boolean
+  }
+}
+
+export const api = axios.create({ baseURL: '/', timeout: 30000 })
+
+/** Uniform error shape for every failed apiCall / apiCallWithMeta / apiDownload. */
+export class ApiError extends Error {
+  status?: number
+  detail?: unknown
+  code?: string
+  canceled: boolean
+  silent: boolean
+  response?: unknown
+  cause?: unknown
+
+  constructor(
+    message: string,
+    init: {
+      status?: number
+      detail?: unknown
+      code?: string
+      canceled?: boolean
+      silent?: boolean
+      response?: unknown
+      cause?: unknown
+    } = {},
+  ) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = init.status
+    this.detail = init.detail
+    this.code = init.code
+    this.canceled = Boolean(init.canceled)
+    this.silent = Boolean(init.silent)
+    this.response = init.response
+    this.cause = init.cause
+  }
+}
+
+export function isCanceledError(error: unknown): boolean {
+  if (error instanceof ApiError) return error.canceled
+  return axios.isCancel(error)
+}
+
+/** Human-readable backend detail with a caller-provided fallback. */
+export function apiErrorMessage(error: unknown, fallback = ''): string {
+  const anyError = error as { detail?: unknown; response?: { data?: { detail?: unknown } }; message?: string }
+  const detail = anyError?.detail ?? anyError?.response?.data?.detail
+  if (typeof detail === 'string' && detail) return detail
+  if (detail !== undefined && detail !== null) {
+    try {
+      return typeof detail === 'string' ? detail : JSON.stringify(detail)
+    } catch {
+      return fallback
+    }
+  }
+  if (fallback) return fallback
+  return anyError?.message || ''
+}
 
 type RouteParams = Record<string, string | number>
 type BodyFor<Op extends ApiOperation> = Op extends keyof ApiRequestBodies
@@ -29,9 +92,18 @@ type BodyFor<Op extends ApiOperation> = Op extends keyof ApiRequestBodies
 type PathFor<Op extends ApiOperation> = Op extends keyof ApiPathParams ? ApiPathParams[Op] : RouteParams
 type QueryFor<Op extends ApiOperation> = Op extends keyof ApiQueryParams ? ApiQueryParams[Op] : RouteParams
 type CallParams<Op extends ApiOperation> = PathFor<Op> & QueryFor<Op>
-type CallOptions<Op extends ApiOperation> = Op extends keyof ApiRequiredBodyOperations
-  ? { body: BodyFor<Op>; signal?: AbortSignal }
-  : { body?: BodyFor<Op>; signal?: AbortSignal }
+type CommonCallOptions = {
+  signal?: AbortSignal
+  /** Suppress global error toasts; use for background polling and cancellable flows. */
+  silent?: boolean
+  /** Per-request timeout override in ms (0 disables the default timeout). */
+  timeout?: number
+}
+type CallOptions<Op extends ApiOperation> = CommonCallOptions & (
+  Op extends keyof ApiRequiredBodyOperations
+    ? { body: BodyFor<Op> }
+    : { body?: BodyFor<Op> }
+)
 
 /**
  * Resolve a FastAPI operation ID to its current URL. Path parameters are
@@ -73,6 +145,8 @@ export async function apiCall<Op extends ApiOperation>(
     params: Object.keys(query).length ? query : undefined,
     data: options.body,
     signal: options.signal,
+    silent: options.silent,
+    timeout: options.timeout,
   })
   return data
 }
@@ -81,7 +155,7 @@ export async function apiCall<Op extends ApiOperation>(
 export async function apiCallWithMeta<Op extends ApiTotalHeaderOperations & ApiOperation>(
   operation: Op,
   params: CallParams<Op> = {} as CallParams<Op>,
-  options: { signal?: AbortSignal } = {},
+  options: CommonCallOptions = {},
 ): Promise<{
   data: Op extends keyof ApiResponses ? ApiResponses[Op] : unknown
   total: number
@@ -92,6 +166,8 @@ export async function apiCallWithMeta<Op extends ApiTotalHeaderOperations & ApiO
     method: apiRoutes[operation as ApiOperation].method,
     params: Object.keys(query).length ? query : undefined,
     signal: options.signal,
+    silent: options.silent,
+    timeout: options.timeout,
   })
   const raw = response.headers['x-total-count']
   if (raw === undefined || raw === null || raw === '') {
@@ -121,6 +197,8 @@ export async function apiDownload<Op extends ApiOperation>(
     params: Object.keys(query).length ? query : undefined,
     data: options.body,
     signal: options.signal,
+    silent: options.silent,
+    timeout: options.timeout ?? 0,
     responseType: 'blob',
   })
   return data
@@ -131,13 +209,13 @@ if (DEMO_MODE) {
   api.interceptors.request.use(async (config) => {
     const method = (config.method || 'get').toLowerCase()
     if (method !== 'get') {
-      ElMessage.warning(demoReadOnlyMessage())
+      if (!config.silent) ElMessage.warning(demoReadOnlyMessage())
       return Promise.reject(new axios.Cancel('demo-readonly'))
     }
     const snapshot = await loadSnapshot()
     const value = resolveSnapshot(snapshot, config.url || '')
     if (value === undefined) {
-      ElMessage.warning('演示数据未覆盖该页面')
+      if (!config.silent) ElMessage.warning('演示数据未覆盖该页面')
       return Promise.reject(new axios.Cancel('demo-missing'))
     }
     const paged = paginateSnapshot(value, config.params as Record<string, unknown> | undefined)
@@ -164,26 +242,44 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (resp) => resp,
   (error) => {
-    if (axios.isCancel(error)) return Promise.reject(error)
+    if (axios.isCancel(error)) {
+      return Promise.reject(
+        new ApiError('请求已取消', { canceled: true, code: error.code, silent: true, cause: error }),
+      )
+    }
+    const config = error.config as { silent?: boolean; url?: string } | undefined
+    const status = error.response?.status as number | undefined
     const detail = error.response?.data?.detail
-    if (error.response?.status === 401 && !location.hash.includes('/login')) {
+    const silent = Boolean(config?.silent)
+    let message: string
+    if (status === 401 && !location.hash.includes('/login')) {
       localStorage.removeItem('token')
+      clearLastEventId()
       location.hash = '#/login'
-      ElMessage.error(typeof detail === 'string' ? detail : '登录已过期，请重新登录')
+      message = typeof detail === 'string' && detail ? detail : '登录已过期，请重新登录'
     } else if (detail) {
-      ElMessage.error(typeof detail === 'string' ? detail : JSON.stringify(detail))
+      message = typeof detail === 'string' ? detail : JSON.stringify(detail)
     } else if (error.response) {
       // 请求已经抵达后端并拿到 HTTP 响应：这是接口错误，不是“后端没启动”。
       // 带上状态码和路径，避免 500/404 被误报成“后端连接不上”。
-      const status = error.response.status
-      const path = error.config?.url || ''
-      ElMessage.error(`请求失败（HTTP ${status}）：${path}`)
-    } else if (error.code === 'ECONNABORTED') {
-      ElMessage.error('请求超时：后端响应过慢或正在处理重任务')
+      message = `请求失败（HTTP ${status}）：${config?.url || ''}`
+    } else if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT') {
+      message = '请求超时：后端响应过慢或正在处理重任务'
     } else {
-      ElMessage.error('后端无法连接：请确认 platform-api 开发服务正在运行')
+      message = '后端无法连接：请确认 platform-api 开发服务正在运行'
     }
-    return Promise.reject(error)
+    if (!silent) ElMessage.error(message)
+    return Promise.reject(
+      new ApiError(message, {
+        status,
+        detail,
+        code: error.code,
+        canceled: false,
+        silent,
+        response: error.response,
+        cause: error,
+      }),
+    )
   },
 )
 

@@ -4,7 +4,7 @@
       <h1>模型接入</h1>
       <span class="sub">导入模型，并把合适的工作分配给合适的模型</span>
       <span class="grow" />
-      <button class="ui-btn" @click="refreshCurrent">刷新</button>
+      <button class="ui-btn" :disabled="loading || callsLoading" @click="refreshCurrent">刷新</button>
     </div>
 
     <section ref="xsPanelRef" class="xs-connect">
@@ -102,7 +102,7 @@
           <label for="xs-account-captcha">图形验证码</label>
           <div class="xs-captcha-row">
             <img :src="xsCaptcha.image_data_url" alt="图形验证码" />
-            <el-input id="xs-account-captcha" v-model="xsAccount.captcha_code" placeholder="填图里的字符" @keyup.enter="loginXingsuan" />
+            <el-input id="xs-account-captcha" v-model="xsAccount.captcha_code" placeholder="填图里的字符" />
           </div>
         </div>
       </form>
@@ -148,8 +148,13 @@
         <strong>{{ setupState.title }}</strong>
         <span>{{ setupHint(setupState) }}</span>
       </div>
-      <button class="ui-btn sm primary" @click="runSetupAction(setupState.action)">
-        {{ setupActionLabel(setupState.action) }}
+      <button
+        class="ui-btn sm primary"
+        :disabled="setupActionBusy"
+        :aria-busy="setupActionBusy"
+        @click="runSetupAction(setupState.action)"
+      >
+        {{ setupActionBusy ? '处理中…' : setupActionLabel(setupState.action) }}
       </button>
     </section>
 
@@ -235,9 +240,24 @@
                 </td>
                 <td style="text-align: right">
                   <button class="ui-btn sm ghost" @click.stop="toggleExpand(row.id)">{{ expanded.has(row.id) ? '收起' : '详情' }}</button>
-                  <button class="ui-btn sm" :disabled="row.probe_status === 'testing'" @click.stop="probe(row)">实测</button>
-                  <button class="ui-btn sm" @click.stop="toggleEnabled(row)">{{ row.enabled ? '停用' : '启用' }}</button>
-                  <button class="ui-btn sm danger" @click.stop="removeModel(row)">删除</button>
+                  <button
+                    class="ui-btn sm"
+                    :disabled="row.probe_status === 'testing' || probeBusy"
+                    :aria-busy="probingRowId === row.id"
+                    @click.stop="probe(row)"
+                  >{{ probingRowId === row.id ? '检测中…' : '实测' }}</button>
+                  <button
+                    class="ui-btn sm"
+                    :disabled="modelBusy === row.id"
+                    :aria-busy="modelBusy === row.id"
+                    @click.stop="toggleEnabled(row)"
+                  >{{ row.enabled ? '停用' : '启用' }}</button>
+                  <button
+                    class="ui-btn sm danger"
+                    :disabled="modelBusy === row.id"
+                    :aria-busy="modelBusy === row.id"
+                    @click.stop="removeModel(row)"
+                  >删除</button>
                 </td>
               </tr>
               <tr v-if="expanded.has(row.id)" class="detail-row">
@@ -254,6 +274,7 @@
                         :model-value="row.protocol_override || 'inherit'"
                         size="small"
                         style="width: 200px"
+                        :disabled="modelBusy === row.id"
                         @change="(v: string) => setModelProtocol(row, v)"
                       >
                         <el-option label="跟随供应商（默认）" value="inherit" />
@@ -269,7 +290,7 @@
                     <div><b>导入方式</b>通过供应商导入</div>
                     <div v-if="staleMessage(row)"><b>能力状态</b>{{ staleMessage(row) }}</div>
                     <div v-if="row.capabilities?.video?.source === 'manual_override'"><b>手工标记</b>未实测，运行失败时会照常记录</div>
-                    <div v-else-if="canManuallyMarkVideo(row)"><b>视频能力</b><button class="ui-btn sm ghost" @click.stop="markVideoCapability(row)">手工标记为支持视频</button></div>
+                    <div v-else-if="canManuallyMarkVideo(row)"><b>视频能力</b><button class="ui-btn sm ghost" :disabled="modelBusy === row.id" @click.stop="markVideoCapability(row)">手工标记为支持视频</button></div>
                   </div>
                 </td>
               </tr>
@@ -368,16 +389,24 @@
               <button
                 v-if="item.primary_model"
                 class="ui-btn sm"
-                :disabled="item.primary_model.probe_status === 'testing'"
+                :disabled="item.primary_model.probe_status === 'testing' || probeBusy"
+                :aria-busy="probingRowId === item.primary_model.id"
                 @click="probe(item.primary_model)"
-              >检测主模型</button>
+              >{{ probingRowId === item.primary_model.id ? '检测中…' : '检测主模型' }}</button>
             </div>
-            <button class="ui-btn primary" @click="saveAssignment(item.work_type)">保存</button>
+            <button
+              class="ui-btn primary"
+              :disabled="assignmentSaving"
+              :aria-busy="savingWork === item.work_type"
+              @click="saveAssignment(item.work_type)"
+            >{{ savingWork === item.work_type ? '保存中…' : '保存' }}</button>
           </div>
         </section>
       </div>
       <div class="ui-bar">
-        <button class="ui-btn" @click="recommend">恢复自动推荐</button>
+        <button class="ui-btn" :disabled="recommendBusy" :aria-busy="recommendBusy" @click="recommend">
+          {{ recommendBusy ? '处理中…' : '恢复自动推荐' }}
+        </button>
         <span class="hint">只会补空槽位，不覆盖你已经选好的模型。</span>
       </div>
 
@@ -458,7 +487,12 @@
                 </span>
               </div>
             </template>
-            <button class="ui-btn primary" @click="saveAssignment(item.work_type)">保存</button>
+            <button
+              class="ui-btn primary"
+              :disabled="assignmentSaving"
+              :aria-busy="savingWork === item.work_type"
+              @click="saveAssignment(item.work_type)"
+            >{{ savingWork === item.work_type ? '保存中…' : '保存' }}</button>
           </div>
         </section>
       </div>
@@ -478,7 +512,7 @@
           <el-option v-for="m in models" :key="m.id" :label="m.display_name || m.model_key" :value="m.id" />
         </el-select>
         <el-input v-model="callFilters.asset_id" clearable placeholder="素材 ID" style="width: 120px" @keyup.enter="reloadCalls" />
-        <button class="ui-btn sm" @click="reloadCalls">查询</button>
+        <button class="ui-btn sm" :disabled="callsLoading" @click="reloadCalls">查询</button>
         <span class="grow" />
         <span class="ui-badge call-total">共 {{ callTotal }} 条调用</span>
       </div>
@@ -715,7 +749,12 @@
         <p class="hint">修改 Base URL 或协议后，该供应商下的模型会标记为需重新检测。</p>
         <div class="ui-bar">
           <button class="ui-btn" @click="editingProvider = null">返回</button>
-          <button class="ui-btn primary" @click="saveProvider">保存</button>
+          <button
+            class="ui-btn primary"
+            :disabled="savingProvider"
+            :aria-busy="savingProvider"
+            @click="saveProvider"
+          >{{ savingProvider ? '保存中…' : '保存' }}</button>
         </div>
       </div>
       <div v-else v-loading="providerLoading" class="provider-list">
@@ -759,10 +798,13 @@
               <button
                 class="metric"
                 :title="p.latency_error ? `测速失败：${p.latency_error}` : '点击测延迟（手动）'"
+                :disabled="refreshingLatency === p.id"
                 @click="refreshLatency(p)"
               >
                 <span class="metric-label">延迟</span>
-                <span class="metric-value" :class="{ err: p.latency_error }">{{ fmtLatency(p) }}</span>
+                <span class="metric-value" :class="{ err: p.latency_error }">
+                  {{ refreshingLatency === p.id ? '测速中…' : fmtLatency(p) }}
+                </span>
               </button>
               <!-- 充值放在余额旁边，不放进右下那排操作按钮：一是语义上它本来就属于
                    「钱」这块，二是那排已经有 5 个按钮，第 6 个会被挤到单独一行，
@@ -781,15 +823,25 @@
             </div>
           </div>
           <div class="provider-actions">
-            <button class="ui-btn sm" :disabled="testingProvider === p.id" @click="testProvider(p)">
+            <button class="ui-btn sm" :disabled="testingProvider === p.id || providerActionBusy === p.id" @click="testProvider(p)">
               {{ testingProvider === p.id ? '测试中…' : '测试连接' }}
             </button>
-            <button class="ui-btn sm" :disabled="discoveringProvider === p.id" @click="discoverProviderModels(p)">
+            <button class="ui-btn sm" :disabled="discoveringProvider === p.id || providerActionBusy === p.id" @click="discoverProviderModels(p)">
               {{ discoveringProvider === p.id ? '读取中…' : '读取模型' }}
             </button>
             <button class="ui-btn sm" @click="editProvider(p)">编辑</button>
-            <button class="ui-btn sm" @click="toggleProvider(p)">{{ p.enabled ? '停用' : '启用' }}</button>
-            <button class="ui-btn sm danger" @click="removeProvider(p)">删除</button>
+            <button
+              class="ui-btn sm"
+              :disabled="providerActionBusy === p.id"
+              :aria-busy="providerActionBusy === p.id"
+              @click="toggleProvider(p)"
+            >{{ p.enabled ? '停用' : '启用' }}</button>
+            <button
+              class="ui-btn sm danger"
+              :disabled="providerActionBusy === p.id"
+              :aria-busy="providerActionBusy === p.id"
+              @click="removeProvider(p)"
+            >删除</button>
           </div>
         </div>
         <section v-if="discoveredProviderModels" class="discovered-models">
@@ -808,11 +860,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { TopRight, View, WarningFilled } from '@element-plus/icons-vue'
-import { apiCall, apiCallWithMeta } from '../api'
+import { apiCall, apiCallWithMeta, apiErrorMessage } from '../api'
+import { useAction } from '../composables/useAction'
+import { usePolling } from '../composables/usePolling'
 import type { ModelOut, AssignmentOut, SetupStateOut, LegacyMigrationOut } from '../api.generated'
 import { formatDateTime } from '../utils/time'
 import { normalizeUsage, formatTokens, errorHeadline } from '../utils/usage'
@@ -830,6 +884,11 @@ const XINGSUAN_LOGO = '/brand/xingsuan-logo-dark.png'
 
 const tab = ref<'models' | 'assignments' | 'calls'>('models')
 const loading = ref(false)
+const probingRowId = ref<number | null>(null)
+const modelBusy = ref<number | null>(null)
+const savingWork = ref<string | null>(null)
+const providerActionBusy = ref<number | null>(null)
+const refreshingLatency = ref<number | null>(null)
 const models = ref<ModelOut[]>([])
 const assignments = ref<AssignmentOut[]>([])
 const setupState = ref<SetupStateOut | null>(null)
@@ -856,7 +915,6 @@ const addDialog = ref(false)
 const providerPreset = ref('xingsuan')
 const xsAccount = reactive({ email: '', password: '', captcha_code: '' })
 const xsCaptcha = ref<{ id: string; image_data_url: string } | null>(null)
-const xsLoggingIn = ref(false)
 const xsLoginMessage = ref('')
 const xsLoginFailed = ref(false)
 // 已接入过星算账号的人，进页面先看余额和充值，不该先看一张空登录表单。
@@ -1039,12 +1097,68 @@ function setupActionLabel(action: string) {
   return labels[action] || '下一步'
 }
 
-function runSetupAction(action: string) {
-  if (action === 'enable_provider') return openProviders()
-  if (action === 'assign_work') { tab.value = 'assignments'; return }
-  if (action === 'verify') return openAdd()
-  return focusAccountLogin()
+async function verifyUnverifiedModels() {
+  tab.value = 'models'
+  const unverified = new Set(setupState.value?.unverified_work_types || [])
+  if (!unverified.size) {
+    ElMessage.info('没有需要检测的已分配模型')
+    return
+  }
+  const targets = new Map<number, { model: any; wantsVideo: boolean }>()
+  for (const item of assignments.value || []) {
+    if (!unverified.has(item.work_type)) continue
+    const ids = [item.primary_model_id, item.fallback_model_id].filter(
+      (id): id is number => typeof id === 'number',
+    )
+    for (const id of ids) {
+      const model = models.value.find((m) => m.id === id)
+      if (!model || model.probe_status === 'testing') continue
+      const existing = targets.get(id)
+      const wantsVideo = item.work_type === 'video_understanding'
+        || Boolean(model.capabilities?.video?.value)
+      targets.set(id, { model, wantsVideo: wantsVideo || Boolean(existing?.wantsVideo) })
+    }
+  }
+  if (!targets.size) {
+    ElMessage.info('没有找到需要检测的已分配模型')
+    return
+  }
+  let submitted = 0
+  try {
+    for (const { model, wantsVideo } of targets.values()) {
+      await apiCall('probe_api_model_access_models__model_id__probe_post', { model_id: model.id }, {
+        body: { text: true, image: true, video: wantsVideo },
+        silent: true,
+      })
+      submitted += 1
+    }
+    ElMessage.success(`已提交 ${submitted} 个模型的检测任务`)
+    await loadAll({ syncDrafts: false })
+    startProbePolling()
+  } catch (e) {
+    if (submitted) {
+      await loadAll({ syncDrafts: false, silent: true })
+      startProbePolling()
+    }
+    ElMessage.error(apiErrorMessage(e, '发起模型检测失败'))
+  }
 }
+
+const { run: runSetupAction, loading: setupActionBusy } = useAction(async (action: string) => {
+  if (action === 'enable_provider') {
+    await openProviders()
+    return
+  }
+  if (action === 'assign_work') {
+    tab.value = 'assignments'
+    return
+  }
+  if (action === 'verify') {
+    await verifyUnverifiedModels()
+    return
+  }
+  focusAccountLogin()
+})
 
 function workHint(type: string) {
   if (type === 'text_analysis') return '读文字，不需要看画面。分析速览（摘要 + 标签）与爆款拆解都走这里；拆解吃的是转录和视频理解的结论，所以值得分配一个更强的模型。留空则这两个功能都不产出'
@@ -1111,11 +1225,17 @@ function protocolSourceLabel(row: any) {
 }
 
 async function setModelProtocol(row: any, value: string) {
+  if (modelBusy.value !== null) return
+  modelBusy.value = row.id
   try {
     await apiCall('patch_model_api_model_access_models__model_id__patch', { model_id: row.id },
-      { body: value === 'inherit' ? { protocol_source: 'inherit' } : { protocol: value } })
+      { body: value === 'inherit' ? { protocol_source: 'inherit' } : { protocol: value }, silent: true })
     await loadAll({ syncDrafts: false })
-  } catch { /* axios 已提示 */ }
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存协议设置失败'))
+  } finally {
+    modelBusy.value = null
+  }
 }
 
 function canManuallyMarkVideo(row: any) {
@@ -1153,13 +1273,13 @@ function fmt(value: string | null) {
   return formatDateTime(value)
 }
 
-async function loadAll(options: { syncDrafts?: boolean } = {}) {
-  loading.value = true
+async function loadAll(options: { syncDrafts?: boolean; silent?: boolean } = {}) {
+  if (!options.silent) loading.value = true
   try {
     const [m, a, legacy] = await Promise.all([
-      apiCall('list_models_api_model_access_models_get'),
-      apiCall('list_assignments_api_model_access_assignments_get'),
-      apiCall('legacy_migration_overview_api_model_access_legacy_get'),
+      apiCall('list_models_api_model_access_models_get', {}, { silent: true }),
+      apiCall('list_assignments_api_model_access_assignments_get', {}, { silent: true }),
+      apiCall('legacy_migration_overview_api_model_access_legacy_get', {}, { silent: true }),
     ])
     models.value = m
     assignments.value = a.assignments
@@ -1177,8 +1297,10 @@ async function loadAll(options: { syncDrafts?: boolean } = {}) {
         emptyChoice[item.work_type] = Boolean(item.left_empty)
       }
     }
+  } catch (e) {
+    if (!options.silent) ElMessage.error(apiErrorMessage(e, '加载模型接入失败'))
   } finally {
-    loading.value = false
+    if (!options.silent) loading.value = false
   }
 }
 
@@ -1271,10 +1393,14 @@ async function loadCalls() {
       return
     }
     if (assetId) params.asset_id = Number(assetId)
-    const { data, total: count } = await apiCallWithMeta('list_calls_api_model_access_calls_get', params)
+    const { data, total: count } = await apiCallWithMeta('list_calls_api_model_access_calls_get', params, {
+      silent: true,
+    })
     calls.value = data
     callTotal.value = count
     for (const key of Object.keys(callGroups)) delete callGroups[key]
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '加载调用记录失败'))
   } finally {
     callsLoading.value = false
   }
@@ -1286,8 +1412,10 @@ async function loadCallGroup(groupId: string) {
   try {
     const data = await apiCall('get_call_group_api_model_access_calls__attempt_group_id__get', {
       attempt_group_id: groupId,
-    })
+    }, { silent: true })
     callGroups[groupId] = data
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '加载同组调用失败'))
   } finally {
     callGroupLoading.delete(groupId)
   }
@@ -1343,13 +1471,15 @@ async function openProviders() {
   await loadProviders()
 }
 
-async function loadProviders() {
-  providerLoading.value = true
+async function loadProviders(silent = false) {
+  if (!silent) providerLoading.value = true
   try {
-    const data = await apiCall('list_providers_api_model_access_providers_get')
+    const data = await apiCall('list_providers_api_model_access_providers_get', {}, { silent: true })
     providers.value = data
+  } catch (e) {
+    if (!silent) ElMessage.error(apiErrorMessage(e, '加载供应商失败'))
   } finally {
-    providerLoading.value = false
+    if (!silent) providerLoading.value = false
   }
 }
 
@@ -1376,7 +1506,7 @@ function editProvider(row: any) {
   })
 }
 
-async function saveProvider() {
+const { run: saveProvider, loading: savingProvider } = useAction(async () => {
   if (!editingProvider.value) return
   const payload: Record<string, string> = {
     name: providerForm.name,
@@ -1384,32 +1514,50 @@ async function saveProvider() {
     base_url: providerForm.base_url,
   }
   if (providerForm.api_key) payload.api_key = providerForm.api_key
-  await apiCall('patch_provider_api_model_access_providers__provider_id__patch', {
-    provider_id: editingProvider.value.id,
-  }, { body: payload })
-  editingProvider.value = null
-  await loadProviders()
-  await loadAll({ syncDrafts: false })
-}
+  try {
+    await apiCall('patch_provider_api_model_access_providers__provider_id__patch', {
+      provider_id: editingProvider.value.id,
+    }, { body: payload, silent: true })
+    editingProvider.value = null
+    await loadProviders(true)
+    await loadAll({ syncDrafts: false })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存供应商失败'))
+  }
+})
 
-async function toggleProvider(row: any) {
-  await apiCall('patch_provider_api_model_access_providers__provider_id__patch', {
-    provider_id: row.id,
-  }, { body: { enabled: !row.enabled } })
-  await loadProviders()
-  await loadAll({ syncDrafts: false })
-}
+const { run: toggleProvider } = useAction(async (row: any) => {
+  if (providerActionBusy.value !== null) return
+  providerActionBusy.value = row.id
+  try {
+    await apiCall('patch_provider_api_model_access_providers__provider_id__patch', {
+      provider_id: row.id,
+    }, { body: { enabled: !row.enabled }, silent: true })
+    await loadProviders(true)
+    await loadAll({ syncDrafts: false })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '切换供应商失败'))
+  } finally {
+    providerActionBusy.value = null
+  }
+})
 
-async function removeProvider(row: any) {
-  if (!confirm(`删除供应商「${row.name}」？该供应商下还有模型时无法删除，请先删除模型。`)) return
+const { run: removeProvider } = useAction(async (row: any) => {
+  if (!window.confirm(`删除供应商「${row.name}」？该供应商下还有模型时无法删除，请先删除模型。`)) return
+  if (providerActionBusy.value !== null) return
+  providerActionBusy.value = row.id
   try {
     await apiCall('delete_provider_api_model_access_providers__provider_id__delete', {
       provider_id: row.id,
-    })
-    await loadProviders()
+    }, { silent: true })
+    await loadProviders(true)
     await loadAll({ syncDrafts: false })
-  } catch { /* axios 已提示 */ }
-}
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '删除供应商失败'))
+  } finally {
+    providerActionBusy.value = null
+  }
+})
 
 function openAdd() {
   addDialog.value = true
@@ -1452,23 +1600,25 @@ function applyPreset(key: string) {
  * 账号登录：这次请求同步完成「换密钥 + 导入全部模型 + 排队探测」，所以成功后
  * 不需要用户再勾任何模型。分配要等探测结果，交给轮询去做。
  */
-async function loginXingsuan() {
+const { run: loginXingsuan, loading: xsLoggingIn } = useAction(async () => {
   if (!xsAccount.email.trim() || !xsAccount.password) {
     xsLoginFailed.value = true
     xsLoginMessage.value = '请填写星算邮箱和密码'
     xsEmailRef.value?.focus()
     return
   }
-  xsLoggingIn.value = true
   xsLoginFailed.value = false
   xsLoginMessage.value = xsCaptcha.value ? '正在用验证码登录…' : '正在登录星算…'
   try {
-    const data = await apiCall('xingsuan_login_api_model_access_xingsuan_login_post', {}, { body: {
-      email: xsAccount.email.trim(),
-      password: xsAccount.password,
-      captcha_id: xsCaptcha.value?.id || '',
-      captcha_code: xsAccount.captcha_code.trim(),
-    } })
+    const data = await apiCall('xingsuan_login_api_model_access_xingsuan_login_post', {}, {
+      body: {
+        email: xsAccount.email.trim(),
+        password: xsAccount.password,
+        captcha_id: xsCaptcha.value?.id || '',
+        captcha_code: xsAccount.captcha_code.trim(),
+      },
+      silent: true,
+    })
     xsLoginFailed.value = data.status !== 'ok'
     xsLoginMessage.value = data.message || ''
     if (data.status === 'need_captcha') {
@@ -1503,13 +1653,11 @@ async function loginXingsuan() {
     xsFormOpen.value = false
     startProbePolling()
     await assignDiagnose()
-  } catch {
+  } catch (e) {
     xsLoginFailed.value = true
-    xsLoginMessage.value = '登录请求失败，请检查网络后重试'
-  } finally {
-    xsLoggingIn.value = false
+    xsLoginMessage.value = apiErrorMessage(e, '登录请求失败，请检查网络后重试')
   }
-}
+})
 
 // 三个核心槽位里还有空的（或缺主模型）才值得发一次自动分配请求。
 // 只有「必须配、且确实空着」的槽位才值得发一次自动分配请求。留空即不运行的槽位
@@ -1526,7 +1674,7 @@ const missingAssignment = computed(() =>
 /** 探测跑完（或用户中途回来）时补齐空槽位；后端可重放，所以轮询和收尾都调它。 */
 async function assignDiagnose() {
   try {
-    const data = await apiCall('xingsuan_assign_api_model_access_xingsuan_assign_post')
+    const data = await apiCall('xingsuan_assign_api_model_access_xingsuan_assign_post', {}, { silent: true })
     if (data.probing) return
     if (data.filled_work_types?.length) {
       ElMessage.success(`已自动分配：${data.filled_work_types.map(workTitle).join('、')}`)
@@ -1561,18 +1709,21 @@ async function discover() {
   discovering.value = true
   discoverMessage.value = '正在读取模型清单…'
   try {
-    const data = await apiCall('preview_models_api_model_access_providers_preview_models_post', {}, { body: {
-      protocol: provider.protocol,
-      base_url: provider.base_url,
-      api_key: provider.api_key,
-      name: provider.name,
-      preset_key: providerPreset.value,
-    } })
+    const data = await apiCall('preview_models_api_model_access_providers_preview_models_post', {}, {
+      body: {
+        protocol: provider.protocol,
+        base_url: provider.base_url,
+        api_key: provider.api_key,
+        name: provider.name,
+        preset_key: providerPreset.value,
+      },
+      silent: true,
+    })
     availableModels.value = data.models || []
     selectedModels.value = selectedModels.value.filter((name) => availableModels.value.includes(name))
     discoverMessage.value = `找到 ${availableModels.value.length} 个模型`
-  } catch {
-    discoverMessage.value = '清单读取失败，可以在下面手动输入模型名'
+  } catch (e) {
+    discoverMessage.value = apiErrorMessage(e, '清单读取失败，可以在下面手动输入模型名')
   } finally {
     discovering.value = false
   }
@@ -1581,15 +1732,18 @@ async function discover() {
 async function submitImport() {
   importing.value = true
   try {
-    const data = await apiCall('provider_import_models_api_model_access_providers_import_models_post', {}, { body: {
-      name: provider.name,
-      preset_key: providerPreset.value,
-      protocol: provider.protocol,
-      base_url: provider.base_url,
-      api_key: provider.api_key,
-      models: selectedModels.value.map((model_key) => ({ model_key, display_name: model_key })),
-      probe: { text: true, image: true, video: probeVideo.value },
-    } })
+    const data = await apiCall('provider_import_models_api_model_access_providers_import_models_post', {}, {
+      body: {
+        name: provider.name,
+        preset_key: providerPreset.value,
+        protocol: provider.protocol,
+        base_url: provider.base_url,
+        api_key: provider.api_key,
+        models: selectedModels.value.map((model_key) => ({ model_key, display_name: model_key })),
+        probe: { text: true, image: true, video: probeVideo.value },
+      },
+      silent: true,
+    })
     const removed = data.removed?.length || 0
     const kept = data.kept_in_use?.length || 0
     let message = `已导入 ${selectedModels.value.length} 个模型`
@@ -1599,7 +1753,9 @@ async function submitImport() {
     addDialog.value = false
     await loadAll()
     startProbePolling()
-  } catch { /* axios 已提示 */ } finally {
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '导入模型失败'))
+  } finally {
     importing.value = false
   }
 }
@@ -1628,42 +1784,65 @@ function fmtBalanceTime(p: any) {
 }
 
 async function refreshBalance(row: any) {
+  if (refreshingBalance.value) return
   refreshingBalance.value = row.id
   try {
-    await apiCall('refresh_balance_api_model_access_providers__provider_id__refresh_balance_post', { provider_id: row.id })
-    await loadProviders()
-  } catch { /* axios 已提示 */ } finally {
+    await apiCall('refresh_balance_api_model_access_providers__provider_id__refresh_balance_post', {
+      provider_id: row.id,
+    }, { silent: true })
+    await loadProviders(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '刷新余额失败'))
+  } finally {
     refreshingBalance.value = 0
   }
 }
 
 async function refreshLatency(row: any) {
+  if (refreshingLatency.value) return
+  refreshingLatency.value = row.id
   try {
-    await apiCall('refresh_latency_api_model_access_providers__provider_id__refresh_latency_post', { provider_id: row.id })
-    await loadProviders()
-  } catch { /* axios 已提示 */ }
+    await apiCall('refresh_latency_api_model_access_providers__provider_id__refresh_latency_post', {
+      provider_id: row.id,
+    }, { silent: true })
+    await loadProviders(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '测试延迟失败'))
+  } finally {
+    refreshingLatency.value = null
+  }
 }
 
 async function testProvider(row: any) {
+  if (testingProvider.value) return
   testingProvider.value = row.id
   try {
-    const data = await apiCall('test_provider_api_model_access_providers__provider_id__test_post', { provider_id: row.id })
+    const data = await apiCall('test_provider_api_model_access_providers__provider_id__test_post', {
+      provider_id: row.id,
+    }, { silent: true })
     ElMessage({ message: data.message || (data.ok ? '连接成功' : '连接失败'), type: data.ok ? 'success' : 'warning' })
-    await loadProviders()
-  } catch { /* axios 已提示 */ } finally {
+    await loadProviders(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '测试连接失败'))
+  } finally {
     testingProvider.value = null
   }
 }
 
 async function discoverProviderModels(row: any) {
+  if (discoveringProvider.value) return
   discoveringProvider.value = row.id
   discoveredProviderModels.value = null
   try {
-    const data = await apiCall('discover_models_api_model_access_providers__provider_id__discover_models_post', { provider_id: row.id })
+    const data = await apiCall('discover_models_api_model_access_providers__provider_id__discover_models_post', {
+      provider_id: row.id,
+    }, { silent: true })
     const names = data.models || []
     discoveredProviderModels.value = { providerId: row.id, models: names }
     ElMessage.success(`读取到 ${names.length} 个模型`)
-  } catch { /* axios 已提示 */ } finally {
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '读取模型清单失败'))
+  } finally {
     discoveringProvider.value = null
   }
 }
@@ -1695,7 +1874,7 @@ function modelCatalogEntry(row: any) {
   return '未知来源'
 }
 
-async function probe(row: any) {
+const { run: probe, loading: probeBusy } = useAction(async (row: any) => {
   let wantsVideo = false
   try {
     const entry = modelCatalogEntry(row)
@@ -1714,15 +1893,23 @@ async function probe(row: any) {
   } catch (action) {
     if (action === 'close') return
   }
-  await apiCall('probe_api_model_access_models__model_id__probe_post', { model_id: row.id },
-    { body: { text: true, image: true, video: wantsVideo } })
-  await loadAll()
-  startProbePolling()
-}
-
-async function markVideoCapability(row: any) {
+  probingRowId.value = row.id
   try {
-    const { value } = await ElMessageBox.prompt(
+    await apiCall('probe_api_model_access_models__model_id__probe_post', { model_id: row.id },
+      { body: { text: true, image: true, video: wantsVideo }, silent: true })
+    await loadAll({ syncDrafts: false })
+    startProbePolling()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '发起模型检测失败'))
+  } finally {
+    probingRowId.value = null
+  }
+})
+
+const { run: markVideoCapability } = useAction(async (row: any) => {
+  let value = ''
+  try {
+    const result = await ElMessageBox.prompt(
       '只有在你已确认该模型能读取视频画面时再标记。请填写依据，运行失败仍会照常记录。',
       '手工标记视频能力',
       {
@@ -1732,50 +1919,78 @@ async function markVideoCapability(row: any) {
         inputValidator: (text: string) => Boolean(text?.trim()) || '请填写标记依据',
       },
     )
-    await apiCall('manual_capability_api_model_access_models__model_id__manual_capability_post', { model_id: row.id }, { body: {
-      video: true,
-      reason: value.trim(),
-    } })
-    await loadAll()
-  } catch { /* 用户取消或接口已提示 */ }
-}
+    value = result.value
+  } catch (action) {
+    if (action === 'cancel' || action === 'close') return
+    ElMessage.error(apiErrorMessage(action, '打开标记对话框失败'))
+    return
+  }
+  if (modelBusy.value !== null) return
+  modelBusy.value = row.id
+  try {
+    await apiCall('manual_capability_api_model_access_models__model_id__manual_capability_post', { model_id: row.id }, {
+      body: { video: true, reason: value.trim() },
+      silent: true,
+    })
+    await loadAll({ syncDrafts: false })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '标记视频能力失败'))
+  } finally {
+    modelBusy.value = null
+  }
+})
 
-let probePollTimer: number | undefined
 // 3s * 140 ≈ 7 minutes.  After that the UI must stop pretending work is still
 // running: refresh once, surface the server state, and re-enable the buttons.
 const PROBE_POLL_LIMIT = 140
-
-function startProbePolling(attempt = 0) {
-  window.clearTimeout(probePollTimer)
-  if (attempt >= PROBE_POLL_LIMIT) {
-    finishProbeTimeout()
+let probeAttempt = 0
+const probePolling = usePolling(async ({ signal }) => {
+  probeAttempt += 1
+  if (probeAttempt >= PROBE_POLL_LIMIT) {
+    probePolling.stop()
+    await finishProbeTimeout()
     return
   }
-  probePollTimer = window.setTimeout(async () => {
-    try {
-      const data = await apiCall('list_models_api_model_access_models_get')
-      models.value = data
-    } catch {
-      // Network errors are transient; keep the cursor so a recovered backend
-      // can still deliver the final state.
-      if (attempt + 1 < PROBE_POLL_LIMIT) startProbePolling(attempt + 1)
-      else finishProbeTimeout()
-      return
+  let data: ModelOut[]
+  try {
+    data = await apiCall('list_models_api_model_access_models_get', {}, { signal, silent: true })
+    models.value = data
+  } catch (e) {
+    if ((e as { canceled?: boolean })?.canceled) return
+    if (probeAttempt + 1 >= PROBE_POLL_LIMIT) {
+      probePolling.stop()
+      await finishProbeTimeout()
     }
-    if (models.value.some((m) => m.probe_status === 'testing')) startProbePolling(attempt + 1)
-    // 探测全部结束：后端 worker 已经在探测后分配过，这里再调一次是为了覆盖
-    // 「探测结束时用户正看着页面但 worker 那条分配失败」的情况，接口可重放。
-    else void assignDiagnose()
-  }, 3000)
+    return
+  }
+  if (models.value.some((m) => m.probe_status === 'testing')) return
+  // 探测全部结束：后端 worker 已经在探测后分配过，这里再调一次是为了覆盖
+  // 「探测结束时用户正看着页面但 worker 那条分配失败」的情况，接口可重放。
+  probePolling.stop()
+  void assignDiagnose()
+}, {
+  interval: 3000,
+  silent: true,
+  immediate: false,
+  autoStart: false,
+  backoff: 1,
+  maxInterval: 3000,
+  onError: () => {},
+})
+
+function startProbePolling() {
+  probeAttempt = 0
+  probePolling.stop()
+  void probePolling.trigger()
 }
 
 async function finishProbeTimeout() {
-  window.clearTimeout(probePollTimer)
   try {
     // Ask the server to reconcile stale probes instead of leaving rows stuck
     // in "testing" forever.  Healthy running jobs are not touched.
     const data = await apiCall('reconcile_probes_api_model_access_probes_reconcile_post', {}, {
       body: { older_than_minutes: 7 },
+      silent: true,
     })
     models.value = data.models || []
     ElMessage({
@@ -1789,40 +2004,76 @@ async function finishProbeTimeout() {
     // Falling back to a read keeps the user informed even if reconciliation
     // itself fails; the buttons are enabled because no poll is running.
     try {
-      const data = await apiCall('list_models_api_model_access_models_get')
+      const data = await apiCall('list_models_api_model_access_models_get', {}, { silent: true })
       models.value = data
-    } catch { /* axios 已提示 */ }
+    } catch { /* 上面已给出超时提示 */ }
     ElMessage({ type: 'warning', duration: 8000, message: '模型检测轮询已超时，未能确认最终状态；可重新检测' })
   }
 }
 
-async function toggleEnabled(row: any) {
-  await apiCall('patch_model_api_model_access_models__model_id__patch', { model_id: row.id }, {
-    body: { enabled: !row.enabled },
-  })
-  await loadAll({ syncDrafts: false })
-}
-
-async function removeModel(row: any) {
-  if (!confirm(`删除模型「${row.display_name || row.model_key}」？`)) return
+const { run: toggleEnabled } = useAction(async (row: any) => {
+  if (modelBusy.value !== null) return
+  modelBusy.value = row.id
   try {
-    await apiCall('delete_model_api_model_access_models__model_id__delete', { model_id: row.id })
+    await apiCall('patch_model_api_model_access_models__model_id__patch', { model_id: row.id }, {
+      body: { enabled: !row.enabled },
+      silent: true,
+    })
     await loadAll({ syncDrafts: false })
-  } catch { /* axios 已提示 */ }
-}
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '操作失败'))
+  } finally {
+    modelBusy.value = null
+  }
+})
 
-async function saveAssignment(workType: string) {
-  await apiCall('update_assignment_api_model_access_assignments__work_type__put', { work_type: workType }, {
-    body: draft[workType],
-  })
-  ElMessage.success(isEmpty(workType) ? '已留空：这一步不会运行' : '已保存模型分配')
-  await loadAll()
-}
+const { run: removeModel } = useAction(async (row: any) => {
+  if (!window.confirm(`删除模型「${row.display_name || row.model_key}」？`)) return
+  if (modelBusy.value !== null) return
+  modelBusy.value = row.id
+  try {
+    await apiCall('delete_model_api_model_access_models__model_id__delete', { model_id: row.id }, {
+      silent: true,
+    })
+    await loadAll({ syncDrafts: false })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '删除模型失败'))
+  } finally {
+    modelBusy.value = null
+  }
+})
 
-async function recommend() {
-  await apiCall('recommend_assignments_api_model_access_assignments_recommend_post')
-  await loadAll()
-}
+const { run: saveAssignment, loading: assignmentSaving } = useAction(async (workType: string) => {
+  if (!isEmpty(workType)) {
+    const current = draft[workType]
+    if (!current?.primary_model_id && !current?.fallback_model_id) {
+      ElMessage.warning('请先选择主模型，或切换为留空')
+      return
+    }
+  }
+  savingWork.value = workType
+  try {
+    await apiCall('update_assignment_api_model_access_assignments__work_type__put', { work_type: workType }, {
+      body: { ...draft[workType], left_empty: isEmpty(workType) },
+      silent: true,
+    })
+    ElMessage.success(isEmpty(workType) ? '已留空：这一步不会运行' : '已保存模型分配')
+    await loadAll()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存模型分配失败'))
+  } finally {
+    savingWork.value = null
+  }
+})
+
+const { run: recommend, loading: recommendBusy } = useAction(async () => {
+  try {
+    await apiCall('recommend_assignments_api_model_access_assignments_recommend_post', {}, { silent: true })
+    await loadAll({ syncDrafts: false })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '恢复自动推荐失败'))
+  }
+})
 
 onMounted(async () => {
   await loadAll()
@@ -1837,7 +2088,6 @@ onMounted(async () => {
   // 只在确实缺分配时才发这个写请求，否则每次打开页面都会记一条审计。
   else if (missingAssignment.value) void assignDiagnose()
 })
-onBeforeUnmount(() => window.clearTimeout(probePollTimer))
 </script>
 
 <style scoped>

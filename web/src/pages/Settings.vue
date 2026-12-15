@@ -48,7 +48,7 @@
                   <span class="detail">{{ row.detail }}</span>
                 </td>
                 <td style="text-align: right">
-                  <button class="ui-btn ghost sm danger" @click="delRoot(row)">删除</button>
+                  <button class="ui-btn ghost sm danger" :disabled="removingRoot" @click="delRoot(row)">删除</button>
                 </td>
               </tr>
             </tbody>
@@ -130,7 +130,7 @@
             <span class="detail">开启后每平台会额外抓取一级评论下的回复（请求量更大，默认关闭）</span>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @click="saveCommentSettings">保存</el-button>
+            <el-button type="primary" :loading="savingComment" :disabled="savingComment" @click="saveCommentSettings">保存</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -208,7 +208,7 @@
               style="margin-bottom: 14px"
             />
             <div class="ui-bar">
-              <button class="ui-btn primary" type="button" :disabled="!aiScheduleDirty" @click="saveAiSchedule">保存</button>
+              <button class="ui-btn primary" type="button" :disabled="!aiScheduleDirty || savingAiSchedule" :aria-busy="savingAiSchedule" @click="saveAiSchedule">{{ savingAiSchedule ? '保存中…' : '保存' }}</button>
               <span class="detail">队列页会同步显示当前开放状态。</span>
             </div>
           </div>
@@ -265,7 +265,7 @@
               </el-form-item>
             </template>
             <el-form-item>
-              <el-button type="primary" @click="saveUnderstandSettings">保存执行方设置</el-button>
+              <el-button type="primary" :loading="savingUnderstand" :disabled="savingUnderstand" @click="saveUnderstandSettings">保存执行方设置</el-button>
             </el-form-item>
           </el-form>
         </div>
@@ -392,7 +392,7 @@
             <span class="detail">类型 → {focus, dimensions:[{key,name,ask}]}，保存前本地校验</span>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @click="saveProcessSettings">保存</el-button>
+            <el-button type="primary" :loading="savingProcess" :disabled="savingProcess" @click="saveProcessSettings">保存</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -527,7 +527,7 @@
             <el-input v-model="bd.prompt" type="textarea" :rows="12" />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @click="saveBreakdownSettings">保存</el-button>
+            <el-button type="primary" :loading="savingBreakdown" :disabled="savingBreakdown" @click="saveBreakdownSettings">保存</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -559,14 +559,14 @@
             <span class="detail">相邻两次下载之间的随机等待，避开密集直链请求</span>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @click="saveSyncSettings">保存</el-button>
+            <el-button type="primary" :loading="savingSync" :disabled="savingSync" @click="saveSyncSettings">保存</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
 
       <!-- 诊断 -->
       <el-tab-pane label="依赖诊断" name="diag">
-        <el-button @click="loadDiag">重新检测</el-button>
+        <el-button :loading="loadingDiag" :disabled="loadingDiag" @click="loadDiag">重新检测</el-button>
         <el-table :data="checks" v-loading="loadingDiag" stripe style="margin-top: 12px">
           <el-table-column label="检查项" width="160">
             <template #default="{ row }">{{ row.name }}</template>
@@ -661,7 +661,7 @@
                 :disabled="upgradeRunning"
                 @click="confirmUpgrade"
               >升级到 {{ upgradeTarget }}</el-button>
-              <el-button v-else type="primary" :loading="checkingUpdate" @click="checkUpdate">检查更新</el-button>
+              <el-button v-else type="primary" :loading="checkingUpdate" :disabled="checkingUpdate" @click="checkUpdate">检查更新</el-button>
               <el-tag
                 v-if="update.latest"
                 :type="update.available ? 'warning' : 'success'"
@@ -722,7 +722,7 @@
             <el-input v-model="pwd.new_password" type="password" show-password placeholder="至少 6 位" />
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @click="changePwd">修改密码</el-button>
+            <el-button type="primary" :loading="changingPwd" :disabled="changingPwd" @click="changePwd">修改密码</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
@@ -736,8 +736,8 @@
           <p>确定删除「{{ rootTarget.name }}」({{ rootTarget.path }})？仍被账号、订阅或素材引用的根目录会被拒绝删除。</p>
         </div>
         <div class="ui-modal-foot">
-          <button class="ui-btn" @click="rootTarget = null">取消</button>
-          <button class="ui-btn danger" @click="doDelRoot">确认删除</button>
+          <button class="ui-btn" :disabled="removingRoot" @click="rootTarget = null">取消</button>
+          <button class="ui-btn danger" :disabled="removingRoot" :aria-busy="removingRoot" @click="doDelRoot">{{ removingRoot ? '删除中…' : '确认删除' }}</button>
         </div>
       </div>
     </div>
@@ -759,8 +759,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="storageDialog = false">取消</el-button>
-        <el-button type="primary" @click="createRoot">保存</el-button>
+        <el-button :disabled="creatingRoot" @click="storageDialog = false">取消</el-button>
+        <el-button type="primary" :loading="creatingRoot" :disabled="creatingRoot" @click="createRoot">保存</el-button>
       </template>
     </el-dialog>
 
@@ -826,9 +826,11 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiCall } from '../api'
+import { apiCall, apiErrorMessage, isCanceledError } from '../api'
+import { useAction } from '../composables/useAction'
+import { usePolling } from '../composables/usePolling'
 import { formatMonthDayTime } from '../utils/time'
 
 const router = useRouter()
@@ -849,18 +851,40 @@ const tabs = [
 const roots = ref<any[]>([])
 const checks = ref<any[]>([])
 const loadingRoots = ref(false)
-const scanningOrphans = ref(false)
 const orphanReport = ref<{ orphan_count: number; orphans: string[] } | null>(null)
-const loadingDiag = ref(false)
 // ---- 版本与升级 ----
 const ver = ref<any>({ app_version: '', git_commit: '', build_time: '', db_revision: '', db_head: '', db_in_sync: false })
 const update = ref<any>({ current: '', latest: '', available: false, url: '', ok: null, message: '', checkedAt: 0 })
 const upgradeStatus = ref<{ enabled: boolean; current: string }>({ enabled: false, current: '' })
-const checkingUpdate = ref(false)
-const upgrading = ref(false)
 const upgradeJob = ref<any>(null)
 // 升级目标 = 检查更新发现的最新版；用户从不手填版本号。
 const upgradeTarget = computed(() => (update.value.available ? update.value.latest : ''))
+const { run: confirmUpgrade, loading: upgrading } = useAction(async () => {
+  const target = upgradeTarget.value
+  if (!target) {
+    ElMessage.warning('没有可升级的新版本，请先点「检查更新」')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `将升级到 ${target}${update.value.expected_commit ? `（提交 ${update.value.expected_commit.slice(0, 12)}）` : ''}。系统会先自动备份，然后拉取镜像并重建服务，期间服务短暂不可用；若新版本启动失败或提交不一致会自动回滚。是否继续？`,
+      '确认升级',
+      { type: 'warning', confirmButtonText: '开始升级', cancelButtonText: '取消' },
+    )
+  } catch {
+    return // 用户取消
+  }
+  try {
+    await apiCall('trigger_upgrade_api_system_upgrade_post', {}, { body: {
+      version: target,
+      expected_commit: update.value.expected_commit || '',
+    }, silent: true })
+    ElMessage.info('已开始升级，下方会显示进度')
+    startPolling()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '升级失败'))
+  }
+})
 // 一次升级正在跑（点击后到轮询结束前），期间禁止重复触发。
 const upgradeRunning = computed(() => upgrading.value || upgradeJob.value?.status === 'running')
 const storageDialog = ref(false)
@@ -907,14 +931,18 @@ function rootLabel(r: any) {
 }
 
 async function loadFsRoots() {
-  const data = await apiCall('list_fs_roots_api_system_fs_roots_get')
-  fsRoots.value = data.roots || []
+  try {
+    const data = await apiCall('list_fs_roots_api_system_fs_roots_get', {}, { silent: true })
+    fsRoots.value = data.roots || []
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '加载目录列表失败'))
+  }
 }
 
 async function loadDir(path: string) {
   loadingDir.value = true
   try {
-    const data = await apiCall('list_fs_dir_api_system_fs_list_get', { path })
+    const data = await apiCall('list_fs_dir_api_system_fs_list_get', { path }, { silent: true })
     browsePath.value = data.path
     browseParent.value = data.parent || null
     browseSep.value = data.sep || '/'
@@ -926,8 +954,9 @@ async function loadDir(path: string) {
       (r: any) => data.path === r.path || data.path.startsWith(r.path === '/' ? '/' : r.path + sep),
     )
     if (hit) browseRoot.value = hit.path
-  } catch (e: any) {
-    // 400（越界/不存在）由 api 拦截器统一提示；这里保持当前目录不变
+  } catch (e) {
+    // 400（越界/不存在）：保持当前目录不变，并提示具体原因
+    ElMessage.error(apiErrorMessage(e, '无法读取该目录'))
   } finally {
     loadingDir.value = false
   }
@@ -937,6 +966,7 @@ async function openPicker() {
   pickerDialog.value = true
   browseManual.value = rootForm.path || ''
   await loadFsRoots()
+  if (!fsRoots.value.length) return
   // 优先打开当前已填路径；不在白名单（例如非本机风格的路径）时回第一个可用根。
   if (rootForm.path) await loadDir(rootForm.path)
   if (!browsePath.value) {
@@ -1022,42 +1052,44 @@ function fmtAiTime(value: string | null) {
 }
 
 async function loadAiSchedule() {
-  try {
-    const data = await apiCall('get_ai_schedule_api_api_system_ai_schedule_get')
-    aiSchedule.enabled = !!data.enabled
-    aiSchedule.timezone = data.timezone || 'Asia/Shanghai'
-    aiSchedule.windows = (data.windows || []).map((w: any) => ({ days: [...(w.days || [])], start: w.start, end: w.end }))
-    aiSchedule.summary = data.summary || []
-    aiSchedule.next_open_local = data.next_open_local || null
-    aiSchedule.is_open = !!data.is_open
-    aiSchedule.next_open_at = data.next_open_at || null
-    aiScheduleSaved.value = JSON.stringify(aiScheduleSnapshot())
-  } catch { /* 设置暂不可用时保留当前表单 */ }
+  const data = await apiCall('get_ai_schedule_api_api_system_ai_schedule_get', {}, { silent: true })
+  aiSchedule.enabled = !!data.enabled
+  aiSchedule.timezone = data.timezone || 'Asia/Shanghai'
+  aiSchedule.windows = (data.windows || []).map((w: any) => ({ days: [...(w.days || [])], start: w.start, end: w.end }))
+  aiSchedule.summary = data.summary || []
+  aiSchedule.next_open_local = data.next_open_local || null
+  aiSchedule.is_open = !!data.is_open
+  aiSchedule.next_open_at = data.next_open_at || null
+  aiScheduleSaved.value = JSON.stringify(aiScheduleSnapshot())
 }
 
-async function saveAiSchedule() {
+const { run: saveAiSchedule, loading: savingAiSchedule } = useAction(async () => {
   if (aiSchedule.enabled && !aiSchedule.windows.length) {
-    return ElMessage.warning('启用限制前请先添加时段')
+    ElMessage.warning('启用限制前请先添加时段')
+    return
   }
   if (aiSchedule.windows.some((w: any) => !w.days.length)) {
-    return ElMessage.warning('每个时段至少要选择一天')
+    ElMessage.warning('每个时段至少要选择一天')
+    return
   }
   if (aiSchedule.windows.some((w: any) => w.start === w.end)) {
-    return ElMessage.warning('时段的开始和结束不能相同')
+    ElMessage.warning('时段的开始和结束不能相同')
+    return
   }
   try {
     const data = await apiCall('update_ai_schedule_api_api_system_ai_schedule_put', {}, {
       body: aiScheduleSnapshot(),
+      silent: true,
     })
     aiSchedule.is_open = !!data.schedule?.is_open
     aiSchedule.next_open_at = data.schedule?.next_open_at || null
     aiScheduleSaved.value = JSON.stringify(aiScheduleSnapshot())
     ElMessage.success('已保存')
     await loadAiSchedule()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
   }
-}
+})
 const proc = reactive<any>({
   min_heat: 1000,
   min_likes_floor: 100,
@@ -1134,7 +1166,7 @@ function resetCriteria() {
 }
 
 async function loadUnderstandSettings() {
-  const data = await apiCall('get_understand_settings_api_api_system_understand_settings_get')
+  const data = await apiCall('get_understand_settings_api_api_system_understand_settings_get', {}, { silent: true })
   // 只认这三个值：后端手改 KV 写错时会回退 internal，这里也照同一口径兜底，
   // 免得界面上出现一个没有对应按钮的选中态。
   const executor = data.executor ?? ''
@@ -1144,23 +1176,23 @@ async function loadUnderstandSettings() {
   und.max_attempts = data.max_attempts ?? 3
 }
 
-async function saveUnderstandSettings() {
+const { run: saveUnderstandSettings, loading: savingUnderstand } = useAction(async () => {
   try {
     await apiCall('update_understand_settings_api_api_system_understand_settings_put', {}, { body: {
       executor: und.executor,
       internal_fallback: und.internal_fallback,
       claim_lease_min: und.claim_lease_min,
       max_attempts: und.max_attempts,
-    } })
+    }, silent: true })
     ElMessage.success('已保存')
     await loadUnderstandSettings()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
   }
-}
+})
 
 async function loadBreakdownSettings() {
-  const data = await apiCall('get_breakdown_settings_api_api_system_breakdown_settings_get')
+  const data = await apiCall('get_breakdown_settings_api_api_system_breakdown_settings_get', {}, { silent: true })
   bd.prompt = data.prompt ?? ''
   bd.viral_multiple = data.viral_multiple ?? 3
   bd.min_play = data.min_play ?? 0
@@ -1194,11 +1226,20 @@ function validateCriteria(): string {
   return ''
 }
 
-async function saveBreakdownSettings() {
-  if (!bd.prompt || !bd.prompt.trim()) return ElMessage.warning('提示词不能为空')
-  if (!(bd.viral_multiple > 0)) return ElMessage.warning('爆款倍数必须为正数')
+const { run: saveBreakdownSettings, loading: savingBreakdown } = useAction(async () => {
+  if (!bd.prompt || !bd.prompt.trim()) {
+    ElMessage.warning('提示词不能为空')
+    return
+  }
+  if (!(bd.viral_multiple > 0)) {
+    ElMessage.warning('爆款倍数必须为正数')
+    return
+  }
   const criteriaError = validateCriteria()
-  if (criteriaError) return ElMessage.warning(criteriaError)
+  if (criteriaError) {
+    ElMessage.warning(criteriaError)
+    return
+  }
   try {
     await apiCall('update_breakdown_settings_api_api_system_breakdown_settings_put', {}, { body: {
       prompt: bd.prompt,
@@ -1220,13 +1261,13 @@ async function saveBreakdownSettings() {
       hook_criteria: (bd.hook_criteria as HookCriterion[]).map((c: HookCriterion) => ({
         id: c.id.trim(), name: c.name.trim(), ask: c.ask.trim(),
       })),
-    } })
+    }, silent: true })
     ElMessage.success('已保存')
     await loadBreakdownSettings()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
   }
-}
+})
 
 // 同步频率（照抄抖小云：随机时间 + 每次数量范围）
 const sync = reactive<any>({
@@ -1236,58 +1277,72 @@ const sync = reactive<any>({
 })
 
 async function loadSyncSettings() {
-  const data = await apiCall('get_sync_settings_api_api_system_sync_settings_get')
+  const data = await apiCall('get_sync_settings_api_api_system_sync_settings_get', {}, { silent: true })
   Object.assign(sync, data)
 }
 
-async function saveSyncSettings() {
+const { run: saveSyncSettings, loading: savingSync } = useAction(async () => {
   if (sync.interval_min_minutes > sync.interval_max_minutes) {
-    return ElMessage.warning('同步间隔下限不能大于上限')
+    ElMessage.warning('同步间隔下限不能大于上限')
+    return
   }
   if (sync.batch_min > sync.batch_max) {
-    return ElMessage.warning('每次数量下限不能大于上限')
+    ElMessage.warning('每次数量下限不能大于上限')
+    return
   }
   if (sync.download_gap_min_seconds > sync.download_gap_max_seconds) {
-    return ElMessage.warning('下载间隔下限不能大于上限')
+    ElMessage.warning('下载间隔下限不能大于上限')
+    return
   }
   try {
-    await apiCall('update_sync_settings_api_api_system_sync_settings_put', {}, { body: { ...sync } })
+    await apiCall('update_sync_settings_api_api_system_sync_settings_put', {}, { body: { ...sync }, silent: true })
     ElMessage.success('已保存')
     await loadSyncSettings()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '保存失败')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
   }
-}
+})
 
 async function loadRoots() {
   loadingRoots.value = true
   try {
-    roots.value = await apiCall('list_storage_roots_api_system_storage_roots_get')
+    roots.value = await apiCall('list_storage_roots_api_system_storage_roots_get', {}, { silent: true })
   } finally {
     loadingRoots.value = false
   }
 }
 
-async function scanOrphans() {
-  scanningOrphans.value = true
+const { run: scanOrphans, loading: scanningOrphans } = useAction(async () => {
   try {
-    const data = await apiCall('storage_orphans_api_system_storage_roots_orphans_get')
+    const data = await apiCall('storage_orphans_api_system_storage_roots_orphans_get', {}, { silent: true })
     orphanReport.value = data
     ElMessage.success(data.orphan_count ? `发现 ${data.orphan_count} 个孤儿文件` : '没有发现孤儿文件')
-  } finally {
-    scanningOrphans.value = false
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '扫描孤儿文件失败'))
   }
-}
+})
 
-async function createRoot() {
-  if (!rootForm.name.trim() || !rootForm.path.trim()) return ElMessage.warning('名称和路径必填')
-  await apiCall('create_storage_root_api_system_storage_roots_post', {}, { body: rootForm })
+const { run: createRoot, loading: creatingRoot } = useAction(async () => {
+  if (!rootForm.name.trim() || !rootForm.path.trim()) {
+    ElMessage.warning('名称和路径必填')
+    return
+  }
+  try {
+    await apiCall('create_storage_root_api_system_storage_roots_post', {}, { body: rootForm, silent: true })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '新增存储根目录失败'))
+    return
+  }
   storageDialog.value = false
   rootForm.name = ''
   rootForm.path = ''
   rootForm.is_default = false
-  await loadRoots()
-}
+  try {
+    await loadRoots()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '刷新存储根目录失败'))
+  }
+})
 
 const rootTarget = ref<any>(null)
 
@@ -1295,31 +1350,42 @@ function delRoot(row: any) {
   rootTarget.value = row
 }
 
-async function doDelRoot() {
-  if (!rootTarget.value) return
+const { run: doDelRoot, loading: removingRoot } = useAction(async () => {
+  const target = rootTarget.value
+  if (!target) return
   try {
     await apiCall('delete_storage_root_api_system_storage_roots__root_id__delete', {
-      root_id: rootTarget.value.id,
-    })
-    ElMessage.success('已删除存储根')
-    rootTarget.value = null
+      root_id: target.id,
+    }, { silent: true })
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '删除存储根失败'))
+    return
+  }
+  ElMessage.success('已删除存储根')
+  rootTarget.value = null
+  try {
     await loadRoots()
-  } catch { /* axios 已提示引用数量/原因 */ }
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '刷新存储根目录失败'))
+  }
+})
+
+async function fetchDiag() {
+  checks.value = (await apiCall('diagnostics_api_system_diagnostics_get', {}, { silent: true })).checks
 }
 
-async function loadDiag() {
-  loadingDiag.value = true
+const { run: loadDiag, loading: loadingDiag } = useAction(async () => {
   try {
-    checks.value = (await apiCall('diagnostics_api_system_diagnostics_get')).checks
-  } finally {
-    loadingDiag.value = false
+    await fetchDiag()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '依赖诊断失败'))
   }
-}
+})
 
 async function loadVersion(): Promise<boolean> {
   try {
-    ver.value = await apiCall('get_version_api_system_version_get')
-    upgradeStatus.value = await apiCall('update_status_api_system_update_status_get')
+    ver.value = await apiCall('get_version_api_system_version_get', {}, { silent: true })
+    upgradeStatus.value = await apiCall('update_status_api_system_update_status_get', {}, { silent: true })
     return true
   } catch (e) {
     /* 版本信息获取失败不阻断设置页其它功能 */
@@ -1327,10 +1393,9 @@ async function loadVersion(): Promise<boolean> {
   }
 }
 
-async function checkUpdate() {
-  checkingUpdate.value = true
+const { run: checkUpdate, loading: checkingUpdate } = useAction(async () => {
   try {
-    const data = await apiCall('check_update_api_system_update_check_get')
+    const data = await apiCall('check_update_api_system_update_check_get', {}, { silent: true })
     if (data.ok === false) {
       // Keep the failure in the page instead of only showing a transient toast.
       // A rate-limited GitHub quota otherwise looks like the button did nothing.
@@ -1341,10 +1406,10 @@ async function checkUpdate() {
     update.value = { ...data, checkedAt: Date.now() }
     if (data.available) ElMessage.success(`发现新版本 ${data.latest}`)
     else ElMessage.success('已是最新版本')
-  } finally {
-    checkingUpdate.value = false
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '检查更新失败'))
   }
-}
+})
 
 function jobLabel(status: string) {
   return (
@@ -1373,68 +1438,39 @@ function jobActive(job: any) {
   return (job?.steps || []).filter((s: any) => s.status === 'ok').length
 }
 
-let pollTimer: number | null = null
-function stopPolling() {
-  if (pollTimer !== null) {
-    window.clearInterval(pollTimer)
-    pollTimer = null
+const upgradePolling = usePolling(async ({ signal }) => {
+  try {
+    const data = await apiCall('upgrade_status_api_system_upgrade_status_get', {}, { signal, silent: true })
+    if (data?.job) upgradeJob.value = data.job
+    const status = upgradeJob.value?.status
+    if (status && status !== 'running') {
+      upgradePolling.stop()
+      if (status === 'success') ElMessage.success('升级成功，服务已更新')
+      else if (status === 'rolled_back') ElMessage.warning('升级未成功，已自动回滚到原版本')
+      else if (status === 'partially_rolled_back') ElMessage.error('回滚不完整：数据库与旧版本已恢复，data 卷仍需按备份人工恢复')
+      else ElMessage.error('升级失败，请查看进度详情')
+      // 升级结束后刷新版本信息
+      await loadVersion()
+    }
+  } catch (e) {
+    if (isCanceledError(e)) return
+    /* 服务重启中，忽略，等待下次轮询 */
   }
-}
+}, { interval: 2500, silent: true, immediate: false, autoStart: false, backoff: 1, maxInterval: 2500, onError: () => {} })
 
 // 轮询升级进度。主 API 升级中会短暂不可达，此时保持上次状态、继续轮询。
 function startPolling() {
-  stopPolling()
-  pollTimer = window.setInterval(async () => {
-    try {
-      const data = await apiCall('upgrade_status_api_system_upgrade_status_get')
-      if (data?.job) upgradeJob.value = data.job
-      const status = upgradeJob.value?.status
-      if (status && status !== 'running') {
-        stopPolling()
-        if (status === 'success') ElMessage.success('升级成功，服务已更新')
-        else if (status === 'rolled_back') ElMessage.warning('升级未成功，已自动回滚到原版本')
-        else if (status === 'partially_rolled_back') ElMessage.error('回滚不完整：数据库与旧版本已恢复，data 卷仍需按备份人工恢复')
-        else ElMessage.error('升级失败，请查看进度详情')
-        // 升级结束后刷新版本信息
-        await loadVersion()
-      }
-    } catch {
-      /* 服务重启中，忽略，等待下次轮询 */
-    }
-  }, 2500)
+  upgradePolling.stop()
+  upgradePolling.start()
 }
 
-async function confirmUpgrade() {
-  const target = upgradeTarget.value
-  if (!target) return ElMessage.warning('没有可升级的新版本，请先点「检查更新」')
-  try {
-    await ElMessageBox.confirm(
-      `将升级到 ${target}${update.value.expected_commit ? `（提交 ${update.value.expected_commit.slice(0, 12)}）` : ''}。系统会先自动备份，然后拉取镜像并重建服务，期间服务短暂不可用；若新版本启动失败或提交不一致会自动回滚。是否继续？`,
-      '确认升级',
-      { type: 'warning', confirmButtonText: '开始升级', cancelButtonText: '取消' },
-    )
-  } catch {
-    return // 用户取消
+const { run: changePwd, loading: changingPwd } = useAction(async () => {
+  if (pwd.new_password.length < 6) {
+    ElMessage.warning('新密码至少 6 位')
+    return
   }
-  upgrading.value = true
   try {
-    await apiCall('trigger_upgrade_api_system_upgrade_post', {}, { body: {
-      version: target,
-      expected_commit: update.value.expected_commit || '',
-    } })
-    ElMessage.info('已开始升级，下方会显示进度')
-    startPolling()
-  } catch (e: any) {
-    ElMessage.error(e?.response?.data?.detail || '升级失败')
-  } finally {
-    upgrading.value = false
-  }
-}
-
-async function changePwd() {
-  if (pwd.new_password.length < 6) return ElMessage.warning('新密码至少 6 位')
-  try {
-    await apiCall('change_password_api_auth_change_password_post', {}, { body: pwd })
+    await apiCall('change_password_api_auth_change_password_post', {}, { body: pwd, silent: true })
     // The server invalidates every old session. Drop the local token before
     // navigating so the login page cannot mount with a dead credential.
     localStorage.removeItem('token')
@@ -1442,81 +1478,94 @@ async function changePwd() {
     pwd.new_password = ''
     ElMessage.success('密码已修改，请重新登录')
     router.push('/login')
-  } catch { /* axios 已提示 */ }
-}
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '修改密码失败'))
+  }
+})
 
 async function loadCommentSettings() {
-  Object.assign(commentSettings, await apiCall('get_comment_settings_api_api_system_comment_settings_get'))
+  Object.assign(commentSettings, await apiCall('get_comment_settings_api_api_system_comment_settings_get', {}, { silent: true }))
 }
 
-async function saveCommentSettings() {
-  await apiCall('update_comment_settings_api_api_system_comment_settings_put', {}, { body: commentSettings })
-  ElMessage.success('已保存')
-}
+const { run: saveCommentSettings, loading: savingComment } = useAction(async () => {
+  try {
+    await apiCall('update_comment_settings_api_api_system_comment_settings_put', {}, { body: commentSettings, silent: true })
+    ElMessage.success('已保存')
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
+  }
+})
 
 async function loadProcessSettings() {
-  const data = await apiCall('get_process_settings_api_api_system_process_settings_get')
+  const data = await apiCall('get_process_settings_api_api_system_process_settings_get', {}, { silent: true })
   Object.assign(proc, data, {
     taxonomyText: JSON.stringify(data.taxonomy ?? {}, null, 2),
     typePromptsText: JSON.stringify(data.type_prompts ?? {}, null, 2),
   })
 }
 
-async function saveProcessSettings() {
+const { run: saveProcessSettings, loading: savingProcess } = useAction(async () => {
   let taxonomy: any
   let type_prompts: any
   try {
     taxonomy = JSON.parse(proc.taxonomyText)
     type_prompts = JSON.parse(proc.typePromptsText)
   } catch (e: any) {
-    return ElMessage.error('JSON 解析失败：' + e.message)
+    ElMessage.error('JSON 解析失败：' + e.message)
+    return
   }
-  await apiCall('update_process_settings_api_api_system_process_settings_put', {}, { body: {
-    min_heat: proc.min_heat,
-    min_likes_floor: proc.min_likes_floor,
-    budget: proc.budget,
-    top_pct: proc.top_pct,
-    weight_like: proc.weight_like,
-    weight_comment: proc.weight_comment,
-    weight_play: proc.weight_play,
-    video_max_mb: proc.video_max_mb,
-    cover_max_mb: proc.cover_max_mb,
-    chunk_threshold_sec: proc.chunk_threshold_sec,
-    chunk_seconds: proc.chunk_seconds,
-    chunk_overlap_sec: proc.chunk_overlap_sec,
-    signals_enabled: proc.signals_enabled,
-    prefilter_enabled: proc.prefilter_enabled,
-    prefilter_min_chars: proc.prefilter_min_chars,
-    prefilter_timeout_sec: proc.prefilter_timeout_sec,
-    low_confidence_threshold: proc.low_confidence_threshold,
-    classify_enabled: proc.classify_enabled,
-    use_cover: proc.use_cover,
-    // auto_transcribe / auto_analyze 刻意不提交：它们已由「处理队列」页顶部持有。
-    // 这里一并提交会让用户改任何一个阈值时，把队列页刚设的值覆盖回本页缓存的旧值
-    // （PUT 是整批写入，前端缓存的是打开设置页那一刻的快照）。
-    taxonomy,
-    type_prompts,
-  } })
-  ElMessage.success('已保存')
-  await loadProcessSettings()
-}
+  try {
+    await apiCall('update_process_settings_api_api_system_process_settings_put', {}, { body: {
+      min_heat: proc.min_heat,
+      min_likes_floor: proc.min_likes_floor,
+      budget: proc.budget,
+      top_pct: proc.top_pct,
+      weight_like: proc.weight_like,
+      weight_comment: proc.weight_comment,
+      weight_play: proc.weight_play,
+      video_max_mb: proc.video_max_mb,
+      cover_max_mb: proc.cover_max_mb,
+      chunk_threshold_sec: proc.chunk_threshold_sec,
+      chunk_seconds: proc.chunk_seconds,
+      chunk_overlap_sec: proc.chunk_overlap_sec,
+      signals_enabled: proc.signals_enabled,
+      prefilter_enabled: proc.prefilter_enabled,
+      prefilter_min_chars: proc.prefilter_min_chars,
+      prefilter_timeout_sec: proc.prefilter_timeout_sec,
+      low_confidence_threshold: proc.low_confidence_threshold,
+      classify_enabled: proc.classify_enabled,
+      use_cover: proc.use_cover,
+      // auto_transcribe / auto_analyze 刻意不提交：它们已由「处理队列」页顶部持有。
+      // 这里一并提交会让用户改任何一个阈值时，把队列页刚设的值覆盖回本页缓存的旧值
+      // （PUT 是整批写入，前端缓存的是打开设置页那一刻的快照）。
+      taxonomy,
+      type_prompts,
+    }, silent: true })
+    ElMessage.success('已保存')
+    await loadProcessSettings()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
+  }
+})
 
 onMounted(async () => {
-  loadRoots()
-  loadDiag()
-  loadCommentSettings()
-  loadAiSchedule()
-  loadProcessSettings()
-  loadUnderstandSettings()
-  loadBreakdownSettings()
-  loadSyncSettings()
+  const results = await Promise.allSettled([
+    loadRoots(),
+    fetchDiag(),
+    loadCommentSettings(),
+    loadAiSchedule(),
+    loadProcessSettings(),
+    loadUnderstandSettings(),
+    loadBreakdownSettings(),
+    loadSyncSettings(),
+  ])
+  const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+  if (failed) ElMessage.error(apiErrorMessage(failed.reason, '部分设置加载失败'))
   const versionLoaded = await loadVersion()
   // The updater lives in a sidecar and keeps the last job.  Recover it on a
   // page reload instead of making a completed upgrade look like it vanished.
   if (versionLoaded && upgradeStatus.value.enabled) startPolling()
 })
-
-onUnmounted(stopPolling)
 </script>
 
 <style scoped>

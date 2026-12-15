@@ -208,13 +208,14 @@ mcp_remote_path = mount_remote_mcp(app)
 async def events_stream(request: Request):
     from fastapi.responses import StreamingResponse
 
+    from app.core.events import parse_cursor
+
     raw = request.headers.get("Last-Event-ID", "").strip()
     if not raw:
+        raw = request.query_params.get("after", "").strip()
+    if not raw:
         raw = request.query_params.get("last_event_id", "").strip()
-    try:
-        after_id = max(0, int(raw)) if raw else 0
-    except ValueError:
-        after_id = 0
+    after_id = parse_cursor(raw)
     return StreamingResponse(
         subscribe(after_id=after_id),
         media_type="text/event-stream",
