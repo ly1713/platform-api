@@ -260,11 +260,6 @@ class DashboardProcessing(DashboardJobStats):
     understood: int
 
 
-class DashboardMetricCoverage(BaseModel):
-    known: int
-    total: int
-
-
 class DashboardPlatform(BaseModel):
     platform: str
     total: int
@@ -274,7 +269,6 @@ class DashboardPlatform(BaseModel):
     like: int | None = None
     comment: int | None = None
     favorite: int | None = None
-    metric_coverage: dict[str, DashboardMetricCoverage] = {}
     transcribed: int
     categorized: int
 
@@ -329,7 +323,6 @@ class DashboardSummary(BaseModel):
     categories: list[DashboardCategory]
     processing: DashboardProcessing
     engagement: dict[str, int | None]
-    metric_coverage: dict[str, DashboardMetricCoverage]
     storage: DashboardStorage
     trend: list[DashboardTrendPoint]
     hot: list[DashboardHotItem]
@@ -1394,11 +1387,6 @@ class BreakdownDispatchOut(JobRefOut):
 
     executor: Literal["internal", "external"] = "internal"
     prerequisites: str | None = None
-
-
-class BulkRefreshOut(BaseModel):
-    matched: int = 0
-    job_ids: list[int] = []
 
 
 class ExportDoc(BaseModel):

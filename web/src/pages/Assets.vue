@@ -186,15 +186,6 @@
               </div>
               <div class="mrow"><span class="mk">发布</span><span class="mv">{{ fmtDate(a.published_at) }}</span></div>
               <div class="mrow"><span class="mk">同步</span><span class="mv">{{ fmtMinute(a.synced_at || a.created_at) }}</span></div>
-              <div class="mrow" v-if="playUnknown(a)">
-                <span class="mk">播放</span>
-                <span class="mv metric-unknown">
-                  未抓到
-                  <button class="ui-link-btn" title="从平台重新拉取播放与互动指标" @click="refreshMetrics(a.asset_id)">
-                    补抓
-                  </button>
-                </span>
-              </div>
               <div class="mrow" v-if="hasEngagement(a)">
                 <span class="mk">互动</span>
                 <span class="mv nums-inline">
@@ -854,12 +845,6 @@ function hasEngagement(a: AssetCard) {
 
 function hasMetric(v: any) {
   return v !== null && v !== undefined
-}
-
-// 视频的 play 为 null 表示平台没有给出播放数（不是实测 0）。文章/回答本来
-// 没有播放指标，不能显示成抓取失败。
-function playUnknown(a: AssetCard) {
-  return a.content_type === 'video' && (a.metrics?.play === null || a.metrics?.play === undefined)
 }
 
 const importDialog = ref(false)
@@ -2139,7 +2124,6 @@ onUnmounted(() => {
 .bd-block p { margin: 4px 0; font-size: 13px; }
 .bd-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 16px; font-size: 13px; }
 .bd-metric { display: flex; gap: 8px; }
-.metric-unknown { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
 .ui-link-btn { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
 .ui-link-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
 .bd-list { margin: 4px 0; padding-left: 20px; font-size: 13px; }

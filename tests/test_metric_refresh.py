@@ -124,68 +124,7 @@ def test_refresh_metrics_endpoint_enqueues_job(client, session):
     assert job.payload["content_id"] == c.id
 
 
-def test_bulk_refresh_targets_unknown_and_missing_latest_play(client, session):
-    from datetime import datetime
-
-    from app.models import ContentItem, ContentMetricSnapshot, JobQueue
-
-    known = ContentItem(account_id=1, platform="douyin", external_id="known", content_type="video")
-    unknown = ContentItem(account_id=1, platform="douyin", external_id="unknown", content_type="video")
-    no_snapshot = ContentItem(account_id=1, platform="douyin", external_id="nosnap", content_type="video")
-    session.add_all([known, unknown, no_snapshot])
-    session.flush()
-    old = datetime(2026, 10, 20, 12, 0, 0)
-    new = datetime(2026, 10, 21, 12, 0, 0)
-    session.add_all(
-        [
-            ContentMetricSnapshot(content_id=known.id, play=0, captured_at=old),
-            ContentMetricSnapshot(content_id=unknown.id, play=None, captured_at=new),
-        ]
-    )
-    session.commit()
-
-    resp = client.post("/api/assets/refresh-metrics/bulk", json={"platform": "douyin"})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["matched"] == 2
-    jobs = session.query(JobQueue).filter_by(job_type="refresh_metrics").all()
-    assert [j.payload["content_id"] for j in jobs] == [unknown.id, no_snapshot.id]
-
-    again = client.post("/api/assets/refresh-metrics/bulk", json={"platform": "douyin"})
-    assert again.status_code == 200, again.text
-    assert session.query(JobQueue).filter_by(job_type="refresh_metrics").count() == 2
-
-
-def test_bulk_refresh_excludes_content_without_a_play_metric(client, session):
-    """Articles and platforms without metric refresh must not create permanent failures."""
-    from app.models import ContentItem, JobQueue
-
-    video = ContentItem(
-        account_id=1, platform="douyin", external_id="video", content_type="video"
-    )
-    article = ContentItem(
-        account_id=1, platform="zhihu", external_id="answer", content_type="answer"
-    )
-    wechat = ContentItem(
-        account_id=1, platform="wechat_mp", external_id="article", content_type="article"
-    )
-    session.add_all([video, article, wechat])
-    session.commit()
-
+def test_bulk_refresh_endpoint_is_removed(client):
+    """播放指标覆盖率/批量补抓功能已下线，入口不再存在。"""
     resp = client.post("/api/assets/refresh-metrics/bulk", json={"limit": 500})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["matched"] == 1
-    jobs = session.query(JobQueue).filter_by(job_type="refresh_metrics").all()
-    assert [j.payload["content_id"] for j in jobs] == [video.id]
-
-
-def test_bulk_refresh_explicit_unsupported_platform_returns_empty(client, session):
-    from app.models import ContentItem, JobQueue
-
-    video = ContentItem(account_id=1, platform="douyin", external_id="video", content_type="video")
-    session.add(video)
-    session.commit()
-
-    resp = client.post("/api/assets/refresh-metrics/bulk", json={"platform": "wechat_mp"})
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {"matched": 0, "job_ids": []}
-    assert session.query(JobQueue).filter_by(job_type="refresh_metrics").count() == 0
+    assert resp.status_code == 404

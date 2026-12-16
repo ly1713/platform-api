@@ -81,19 +81,6 @@
     <div class="ov-sub">
       <span><b>{{ num(todayCrawled) }}</b> 今日入库</span>
       <span><b>{{ num(processing.understood) }}</b> 已视频理解</span>
-      <span class="ov-coverage" :class="{ partial: playCoverage.partial }">
-        播放指标
-        <b>{{ num(playCoverage.known) }}/{{ num(playCoverage.total) }}</b>
-        <button
-          v-if="playCoverage.partial"
-          class="ui-link-btn"
-          :disabled="metricBackfillBusy"
-          title="为最新快照仍缺播放的素材批量提交重抓；已排队任务会自动去重"
-          @click="backfillMetrics"
-        >
-          {{ metricBackfillBusy ? '提交中…' : '补抓缺失' }}
-        </button>
-      </span>
       <span><b>{{ num(storageRoots.length) }}</b> 存储根</span>
       <span class="ov-sub-root" :title="storageRootText">{{ storageRootText }}</span>
     </div>
@@ -333,8 +320,6 @@ const todayCrawled = ref(0)
 const weekCrawled = ref(0)
 const storageUsed = ref(0)
 const storageRoots = ref<DashboardStorageRoot[]>([])
-const metricCoverage = ref<DashboardSummary['metric_coverage']>({})
-const metricBackfillBusy = ref(false)
 const trendRange = ref<'14' | '7'>('14')
 
 const trendRanges = [
@@ -389,26 +374,6 @@ function dur(sec: number) {
   const m = Math.floor((s % 3600) / 60)
   if (h > 0) return `${h} 小时 ${m} 分`
   return `${m} 分 ${s % 60} 秒`
-}
-
-const playCoverage = computed(() => {
-  const play = metricCoverage.value.play || { known: 0, total: 0 }
-  const known = Number(play.known || 0)
-  const total = Number(play.total || 0)
-  return { known, total, partial: total > 0 && known < total }
-})
-async function backfillMetrics() {
-  metricBackfillBusy.value = true
-  try {
-    const data = await apiCall('enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post', {}, { body: {
-      account_id: accountId.value || undefined,
-      limit: 500,
-    } })
-    ElMessage.success(`已提交 ${data.matched} 条指标补抓`)
-    await load()
-  } finally {
-    metricBackfillBusy.value = false
-  }
 }
 
 const categorizedCount = computed(() => {
@@ -596,7 +561,6 @@ async function load(silent = false) {
     storageUsed.value = data.storage?.used_bytes || 0
     storageByPlatform.value = data.storage?.by_platform || {}
     storageRoots.value = data.storage?.roots || []
-    metricCoverage.value = data.metric_coverage || {}
     accountsStat.value = {
       total: data.accounts?.total || 0,
       abnormal: data.accounts?.abnormal || 0,
@@ -708,11 +672,6 @@ useLiveInvalidation(['asset', 'crawl_task', 'subscription', 'alert', 'pipeline']
   font-size: var(--fs-sm); color: var(--muted);
 }
 .ov-sub b { color: var(--ink); font-variant-numeric: tabular-nums; }
-.ov-coverage { display: inline-flex; align-items: center; gap: 5px; }
-.ov-coverage.partial { color: var(--warn-strong, var(--warn)); }
-.ov-coverage.partial b { color: inherit; }
-.ui-link-btn { border: 0; background: none; padding: 0; font: inherit; color: var(--accent); cursor: pointer; }
-.ui-link-btn:hover { text-decoration: underline; text-underline-offset: 2px; }
 .ov-sub-root { margin-left: auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .ui-cols { display: grid; grid-template-columns: 1.15fr 1fr; gap: var(--sp-4); }

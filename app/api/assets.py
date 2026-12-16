@@ -16,8 +16,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.responses import StreamingResponse
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, or_, select
+from pydantic import BaseModel, field_validator
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import security
@@ -130,14 +130,6 @@ class BreakdownRequest(BaseModel):
 
 class AssetDeleteRequest(BaseModel):
     reason: str = ""
-
-
-class BulkRefreshMetricsRequest(BaseModel):
-    """Backfill content whose latest play value is unknown or absent."""
-
-    account_id: int | None = None
-    platform: str | None = None
-    limit: int = Field(500, ge=1, le=2000)
 
 
 _VIDEO_TYPES = {
@@ -878,53 +870,6 @@ def enqueue_refresh_metrics(asset_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="素材内容不存在")
     job = enqueue(db, "refresh_metrics", {"content_id": content.id})
     return {"job_id": job.id}
-
-
-@router.post("/assets/refresh-metrics/bulk", response_model=schemas.BulkRefreshOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
-def enqueue_bulk_refresh_metrics(body: BulkRefreshMetricsRequest, db: Session = Depends(get_db)):
-    """Queue one refresh per content whose latest play value is unknown or absent.
-
-    The limit is deliberate: this is a backfill of a systematic data-quality
-    gap, not an unbounded crawl.  Existing queued/running jobs are absorbed by
-    queue deduplication, so repeated clicks are safe and report only new work.
-    Only content types and platforms that can actually produce a play counter
-    are eligible; otherwise articles would remain permanently "missing".
-    """
-    from app.domain.capabilities import supports_metric
-
-    if body.platform and not supports_metric(body.platform, "play"):
-        return {"matched": 0, "job_ids": []}
-    play_platforms = [
-        platform
-        for platform in db.scalars(select(ContentItem.platform).distinct()).all()
-        if supports_metric(platform, "play")
-    ]
-    if not play_platforms:
-        return {"matched": 0, "job_ids": []}
-    # 共享的「每个 content 恰好一条最新快照」子查询：必须带 rn==1 过滤，否则
-    # 旧的所有 NULL 快照都会通过 join，反复占满 limit。
-    latest = queries.latest_snapshot_subquery()
-    stmt = (
-        select(ContentItem.id)
-        .outerjoin(latest, latest.c.content_id == ContentItem.id)
-        .where(
-            ContentItem.content_type == "video",
-            ContentItem.platform.in_(play_platforms),
-            or_(latest.c.snapshot_id.is_(None), latest.c.play.is_(None)),
-        )
-    )
-    if body.account_id is not None:
-        stmt = stmt.where(ContentItem.account_id == body.account_id)
-    if body.platform:
-        stmt = stmt.where(ContentItem.platform == body.platform)
-    content_ids = list(db.scalars(stmt.order_by(ContentItem.id).limit(body.limit)).all())
-    job_ids: list[int] = []
-    for content_id in content_ids:
-        job = enqueue(db, "refresh_metrics", {"content_id": content_id}, commit=False)
-        if job.id not in job_ids:
-            job_ids.append(job.id)
-    db.commit()
-    return {"matched": len(content_ids), "job_ids": job_ids}
 
 
 @router.get("/assets/{asset_id}/understanding", response_model=schemas.UnderstandingOut, dependencies=[Depends(require(Action.ASSET_READ))])

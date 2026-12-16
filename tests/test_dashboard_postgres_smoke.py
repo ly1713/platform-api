@@ -116,9 +116,9 @@ def test_dashboard_aggregation_on_real_postgres(pg_smoke, monkeypatch):
     finally:
         app.dependency_overrides.clear()
 
-    assert body["metric_coverage"]["play"] == {"known": 1, "total": 2}
+    assert "metric_coverage" not in body
     assert body["engagement"]["play"] == 150
     assert body["hot"] == [{"title": "video", "platform": "douyin", "author": "a", "play": 150}]
     douyin = next(p for p in body["platforms"] if p["platform"] == "douyin")
-    assert douyin["metric_coverage"]["play"] == {"known": 1, "total": 2}
+    assert "metric_coverage" not in douyin
     assert douyin["play"] == 150

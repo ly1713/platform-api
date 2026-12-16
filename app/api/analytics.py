@@ -126,7 +126,6 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
             {
                 "platform": plat or "unknown", "total": 0, "video": 0, "article": 0,
                 "play": None, "like": None, "comment": None, "favorite": None,
-                "metric_coverage": {},
                 "transcribed": 0, "categorized": 0,
             },
         )
@@ -136,25 +135,8 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
         else:
             p["article"] += int(cnt)
 
-    # Coverage denominators follow the same capability manifest as bulk
-    # backfill.  A play counter on an article (or a platform without metric
-    # refresh) is not a missing value; it is not applicable at all.
-    metric_totals: dict[str, int] = {key: 0 for key in ("play", "like", "comment", "favorite")}
-    metric_platform_totals: dict[str, dict[str, int]] = {
-        key: {plat: 0 for plat in platforms}
-        for key in metric_totals
-    }
-    for plat, ctype, cnt in platform_rows:
-        platform = plat or "unknown"
-        for key in metric_totals:
-            if metric_applies_to(platform, str(ctype or "video"), key):
-                metric_totals[key] += int(cnt)
-                metric_platform_totals[key][platform] += int(cnt)
-
-    # Every metric field has its own denominator.  A sum over only the
-    # populated rows is useful, but presenting it as the total when half the
-    # library is unknown is misleading.  Return both the sum and coverage so
-    # callers can tell "measured total" from "partial sample".
+    # Every metric field has its own applicability rule.  A sum over only the
+    # populated rows is useful, but must not turn API-wide "unknown" into 0.
     latest = _latest_snapshot_subquery()
     metric_rows = db.execute(
         select(
@@ -164,11 +146,6 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
             func.sum(ContentMetricSnapshot.like),
             func.sum(ContentMetricSnapshot.comment),
             func.sum(ContentMetricSnapshot.favorite),
-            func.count(ContentMetricSnapshot.play),
-            func.count(ContentMetricSnapshot.like),
-            func.count(ContentMetricSnapshot.comment),
-            func.count(ContentMetricSnapshot.favorite),
-            func.count(ContentMetricSnapshot.id),
         )
         .select_from(latest)
         .join(ContentMetricSnapshot, ContentMetricSnapshot.id == latest.c.snapshot_id)
@@ -176,48 +153,21 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
         .where(*content_filter)
         .group_by(ContentItem.platform, ContentItem.content_type)
     ).all()
-    # A sum is unknown if every latest snapshot omitted the field; a measured
-    # zero still contributes zero.  Do not turn API-wide "unknown" into 0.
     totals: dict[str, int | None] = {"play": 0, "like": 0, "comment": 0, "favorite": 0}
     known = {"play": False, "like": False, "comment": False, "favorite": False}
-    coverage: dict[str, dict[str, int]] = {
-        key: {"known": 0, "total": metric_totals[key]} for key in totals
-    }
-    metric_platform_known: dict[str, dict[str, int]] = {
-        key: {plat: 0 for plat in platforms}
-        for key in totals
-    }
-    for plat, ctype, play, like, comment, fav, n_play, n_like, n_comment, n_fav, n_rows in metric_rows:
+    for plat, ctype, play, like, comment, fav in metric_rows:
         content_type = str(ctype or "video")
         p = platforms.setdefault(
             plat or "unknown",
             {
                 "platform": plat or "unknown", "total": 0, "video": 0, "article": 0,
                 "play": None, "like": None, "comment": None, "favorite": None,
-                "metric_coverage": {},
                 "transcribed": 0, "categorized": 0,
             },
         )
         raw_values = {"play": play, "like": like, "comment": comment, "favorite": fav}
-        raw_counts = {"play": n_play, "like": n_like, "comment": n_comment, "favorite": n_fav}
-        # Keep numerator and denominator on the same applicability rule.  An
-        # article may carry a stray play_count, but it must not make coverage
-        # report known > total or inflate the video-only total.
-        values = {
-            key: value
-            for key, value in raw_values.items()
-            if metric_applies_to(plat or "unknown", content_type, key)
-        }
-        counts = {
-            key: value
-            for key, value in raw_counts.items()
-            if metric_applies_to(plat or "unknown", content_type, key)
-        }
-        for key, count in counts.items():
-            metric_platform_known[key][plat or "unknown"] += int(count or 0)
-        for key, value in values.items():
-            coverage[key]["known"] += int(counts[key] or 0)
-            if value is None:
+        for key, value in raw_values.items():
+            if value is None or not metric_applies_to(plat or "unknown", content_type, key):
                 continue
             p[key] = int(p[key] or 0) + int(value)
             totals[key] = int(totals[key] or 0) + int(value)
@@ -225,14 +175,6 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
     for key in totals:
         if not known[key] and platforms:
             totals[key] = None
-    for plat, p in platforms.items():
-        p["metric_coverage"] = {
-            key: {
-                "known": metric_platform_known[key].get(plat, 0),
-                "total": metric_platform_totals[key].get(plat, 0),
-            }
-            for key in totals
-        }
 
     # 每平台加工进度：已转录（media_asset.transcribe_status=done）/ 已判类（auto_category 非空）。
     transcribed_rows = db.execute(
@@ -353,8 +295,8 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
     latest_hot = _latest_snapshot_subquery()
     hot_platforms = [
         platform
-        for platform, total in metric_platform_totals["play"].items()
-        if total > 0
+        for platform, info in platforms.items()
+        if info["video"] > 0 and metric_applies_to(platform, "video", "play")
     ]
     hot_rows = db.execute(
         select(
@@ -406,7 +348,6 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
             "failed": int(jobs_failed),
         },
         "engagement": totals,
-        "metric_coverage": coverage,
         "storage": {
             "used_bytes": used_bytes,
             "by_platform": storage_by_platform,

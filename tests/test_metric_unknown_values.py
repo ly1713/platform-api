@@ -170,7 +170,7 @@ def test_dashboard_counts_one_snapshot_when_timestamps_tie(client, session):
     assert body["hot"][0]["play"] == 99
 
 
-def test_dashboard_coverage_reports_partial_unknown_without_fake_total(client, session):
+def test_dashboard_engagement_reports_partial_unknown_without_fake_total(client, session):
     account = PlatformAccount(platform="douyin", display_name="partial", credential_kind="cookie", status="active")
     session.add(account)
     session.flush()
@@ -193,10 +193,12 @@ def test_dashboard_coverage_reports_partial_unknown_without_fake_total(client, s
 
     body = client.get("/api/dashboard/summary").json()
     assert body["engagement"]["play"] == 40
-    assert body["metric_coverage"]["play"] == {"known": 1, "total": 2}
-    assert body["metric_coverage"]["like"] == {"known": 2, "total": 2}
+    assert body["engagement"]["like"] == 10
+    assert "metric_coverage" not in body
     platform = next(p for p in body["platforms"] if p["platform"] == "douyin")
-    assert platform["metric_coverage"]["play"] == {"known": 1, "total": 2}
+    assert platform["play"] == 40
+    assert platform["like"] == 10
+    assert "metric_coverage" not in platform
 
 
 def test_dashboard_hot_uses_latest_snapshot_not_historical_maximum(client, session):
@@ -221,8 +223,8 @@ def test_dashboard_hot_uses_latest_snapshot_not_historical_maximum(client, sessi
     assert body["hot"][0]["play"] == 12
 
 
-def test_dashboard_coverage_excludes_metrics_that_cannot_apply(client, session):
-    """Articles must not make video-only play coverage look permanently broken."""
+def test_dashboard_engagement_excludes_metrics_that_cannot_apply(client, session):
+    """Articles must not contribute stray video-only play values to dashboard totals."""
     account = PlatformAccount(platform="douyin", display_name="scope", credential_kind="cookie", status="active")
     session.add(account)
     session.flush()
@@ -235,18 +237,17 @@ def test_dashboard_coverage_excludes_metrics_that_cannot_apply(client, session):
     session.add_all([video, article])
     session.flush()
     # Deliberately include a stray play value on the article.  It must not
-    # enter the video-only numerator or inflate the per-platform play sum.
+    # inflate the per-platform play sum or dashboard play total.
     session.add(ContentMetricSnapshot(content_id=article.id, like=5, play=999))
     session.commit()
 
     body = client.get("/api/dashboard/summary").json()
-    assert body["metric_coverage"]["play"] == {"known": 0, "total": 1}
-    assert body["metric_coverage"]["like"] == {"known": 1, "total": 2}
+    assert "metric_coverage" not in body
     douyin = next(p for p in body["platforms"] if p["platform"] == "douyin")
-    assert douyin["metric_coverage"]["play"] == {"known": 0, "total": 1}
-    assert douyin["metric_coverage"]["like"] == {"known": 1, "total": 2}
+    assert "metric_coverage" not in douyin
     assert douyin["play"] is None
     assert body["engagement"]["play"] is None
+    assert body["engagement"]["like"] == 5
 
 
 def test_dashboard_hot_excludes_non_video_play_values(client, session):

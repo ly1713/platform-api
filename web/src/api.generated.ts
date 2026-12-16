@@ -504,19 +504,6 @@ export interface BreakdownSettingsUpdateOut {
   "settings": BreakdownSettingsOut
 }
 
-/** BulkRefreshMetricsRequest */
-export interface BulkRefreshMetricsRequest {
-  "account_id"?: number | null
-  "platform"?: string | null
-  "limit"?: number
-}
-
-/** BulkRefreshOut */
-export interface BulkRefreshOut {
-  "matched"?: number
-  "job_ids"?: number[]
-}
-
 /** ChangePasswordRequest */
 export interface ChangePasswordRequest {
   "old_password": string
@@ -715,12 +702,6 @@ export interface DashboardJobStats {
   "failed": number
 }
 
-/** DashboardMetricCoverage */
-export interface DashboardMetricCoverage {
-  "known": number
-  "total": number
-}
-
 /** DashboardPlatform */
 export interface DashboardPlatform {
   "platform": string
@@ -731,7 +712,6 @@ export interface DashboardPlatform {
   "like"?: number | null
   "comment"?: number | null
   "favorite"?: number | null
-  "metric_coverage"?: Record<string, DashboardMetricCoverage>
   "transcribed": number
   "categorized": number
 }
@@ -779,7 +759,6 @@ export interface DashboardSummary {
   "categories": DashboardCategory[]
   "processing": DashboardProcessing
   "engagement": Record<string, number | null>
-  "metric_coverage": Record<string, DashboardMetricCoverage>
   "storage": DashboardStorage
   "trend": DashboardTrendPoint[]
   "hot": DashboardHotItem[]
@@ -2108,9 +2087,6 @@ export interface ApiPaths {
   "/api/assets/export": {
     "POST": "export_assets_api_assets_export_post"
   }
-  "/api/assets/refresh-metrics/bulk": {
-    "POST": "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post"
-  }
   "/api/assets/{asset_id}": {
     "GET": "get_asset_api_assets__asset_id__get"
     "DELETE": "delete_asset_api_assets__asset_id__delete"
@@ -2579,7 +2555,6 @@ export type analytics_creators_api_analytics_creators_getResponse = CreatorStatO
 export type analytics_keywords_api_analytics_keywords_getResponse = KeywordStatOut[]
 export type list_assets_api_assets_getResponse = AssetCard[]
 export type export_assets_api_assets_export_postResponse = ExportOut | ExportDoc[]
-export type enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_postResponse = BulkRefreshOut
 export type get_asset_api_assets_asset_id_getResponse = AssetDetail
 export type delete_asset_api_assets_asset_id_deleteResponse = AssetDeleteOut
 export type enqueue_analyze_api_assets_asset_id_analyze_postResponse = JobRefOut
@@ -2724,7 +2699,6 @@ export interface ApiResponses {
   "analytics_keywords_api_analytics_keywords_get": analytics_keywords_api_analytics_keywords_getResponse
   "list_assets_api_assets_get": list_assets_api_assets_getResponse
   "export_assets_api_assets_export_post": export_assets_api_assets_export_postResponse
-  "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post": enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_postResponse
   "get_asset_api_assets__asset_id__get": get_asset_api_assets_asset_id_getResponse
   "delete_asset_api_assets__asset_id__delete": delete_asset_api_assets_asset_id_deleteResponse
   "enqueue_analyze_api_assets__asset_id__analyze_post": enqueue_analyze_api_assets_asset_id_analyze_postResponse
@@ -2856,7 +2830,6 @@ export type release_api_agent_understanding_asset_id_release_postBody = ReleaseI
 export type submit_report_api_agent_understanding_asset_id_report_postBody = app__api__agent_understanding__ReportIn
 export type create_key_api_ai_keys_postBody = KeyCreate
 export type export_assets_api_assets_export_postBody = ExportRequest
-export type enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_postBody = BulkRefreshMetricsRequest
 export type delete_asset_api_assets_asset_id_deleteBody = AssetDeleteRequest | null
 export type enqueue_breakdown_api_assets_asset_id_breakdown_postBody = BreakdownRequest | null
 export type enqueue_process_api_assets_asset_id_process_postBody = ProcessRequest
@@ -2919,7 +2892,6 @@ export interface ApiRequestBodies {
   "submit_report_api_agent_understanding__asset_id__report_post": submit_report_api_agent_understanding_asset_id_report_postBody
   "create_key_api_ai_keys_post": create_key_api_ai_keys_postBody
   "export_assets_api_assets_export_post": export_assets_api_assets_export_postBody
-  "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post": enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_postBody
   "delete_asset_api_assets__asset_id__delete": delete_asset_api_assets_asset_id_deleteBody
   "enqueue_breakdown_api_assets__asset_id__breakdown_post": enqueue_breakdown_api_assets_asset_id_breakdown_postBody
   "enqueue_process_api_assets__asset_id__process_post": enqueue_process_api_assets_asset_id_process_postBody
@@ -2983,7 +2955,6 @@ export interface ApiRequiredBodyOperations {
   "submit_report_api_agent_understanding__asset_id__report_post": true
   "create_key_api_ai_keys_post": true
   "export_assets_api_assets_export_post": true
-  "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post": true
   "enqueue_process_api_assets__asset_id__process_post": true
   "change_password_api_auth_change_password_post": true
   "login_api_auth_login_post": true
@@ -3616,7 +3587,6 @@ export const apiRoutes = {
   "get_article_image_api_articles__asset_id__images__index__get": { method: "GET", path: "/api/articles/{asset_id}/images/{index}" },
   "list_assets_api_assets_get": { method: "GET", path: "/api/assets" },
   "export_assets_api_assets_export_post": { method: "POST", path: "/api/assets/export" },
-  "enqueue_bulk_refresh_metrics_api_assets_refresh_metrics_bulk_post": { method: "POST", path: "/api/assets/refresh-metrics/bulk" },
   "get_asset_api_assets__asset_id__get": { method: "GET", path: "/api/assets/{asset_id}" },
   "delete_asset_api_assets__asset_id__delete": { method: "DELETE", path: "/api/assets/{asset_id}" },
   "enqueue_analyze_api_assets__asset_id__analyze_post": { method: "POST", path: "/api/assets/{asset_id}/analyze" },

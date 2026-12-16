@@ -39,9 +39,9 @@ class PlatformCapability:
     keyword_crawl: bool = False
     comments: bool = False
     follow_import: bool = False
-    # Metrics the adapter can actually refresh for this platform.  Coverage and
-    # backfill must share this manifest; otherwise articles or platforms with no
-    # play counter become permanently "missing" and can never be completed.
+    # Metrics the adapter can actually refresh for this platform.  Dashboard
+    # aggregations follow this manifest so unsupported metrics are not treated
+    # as permanently missing.
     metrics: tuple[str, ...] = ()
 
     def source_options(self) -> list[dict[str, str]]:
