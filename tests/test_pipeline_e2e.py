@@ -180,6 +180,30 @@ def test_full_pipeline_download_transcribe_analyze(session, monkeypatch):
     assert an.summary == "这是摘要" and "科技" in an.tags
 
 
+def test_analyze_empty_transcript_is_non_retryable(session):
+    """空转录（纯音乐/无人声）不可重试：不占三次重试额度，不产生失败重试链。"""
+    from app.core import queue
+    from app.models import ContentItem, MediaAsset, Transcript
+    from app.workers import handlers
+
+    content = ContentItem(
+        account_id=1, platform="douyin", external_id="empty-tr", content_type="video",
+        title="纯音乐", url="https://d/empty-tr",
+    )
+    session.add(content)
+    session.flush()
+    asset = MediaAsset(
+        content_id=content.id, download_status="done", transcribe_status="done"
+    )
+    session.add(asset)
+    session.flush()
+    session.add(Transcript(asset_id=asset.id, full_text="  \n ", language="en", model="base"))
+    session.commit()
+
+    with pytest.raises(queue.NonRetryableJobError, match="转录文本"):
+        asyncio.run(handlers.handle_analyze(session, {"asset_id": asset.id}))
+
+
 def test_transcribe_blocked_before_download(session, monkeypatch):
     """未下载完成不允许转录（管线顺序约束）。"""
     from app.models import ContentItem, MediaAsset

@@ -433,9 +433,13 @@ def test_article_image_url_expired_or_tampered_signature_is_404(
     expired = urlunsplit(parts._replace(query=urlencode(expired_query)))
     assert client.get(expired).status_code == 404
 
-    # 篡改签名 → 404
+    # 篡改签名 → 404。末位原本就是 0 时再拼一个 0 等于没改，会随机假失败
+    # （完整跑测试时实测踩到：原 sig 以 0 结尾，bad_sig == src，返回 200）。
+    sig = query["sig"][0]
+    tampered_sig = sig[:-1] + ("1" if sig.endswith("0") else "0")
+    assert tampered_sig != sig
     bad_sig = urlunsplit(
-        parts._replace(query=urlencode({"sig": query["sig"][0][:-1] + "0", "exp": query["exp"][0]}))
+        parts._replace(query=urlencode({"sig": tampered_sig, "exp": query["exp"][0]}))
     )
     assert client.get(bad_sig).status_code == 404
 

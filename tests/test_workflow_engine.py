@@ -311,6 +311,51 @@ def test_skipped_understand_projects_to_asset_status(session):
     assert step.skip_reason
 
 
+def test_empty_transcript_skips_analyze_without_job(session):
+    """转录完成但文本为空（纯音乐/无人声）→ analyze 判成已跳过，不建任务不报错。
+
+    真实故障（2026-12-16 NAS）：VAD 把整段无人声音频滤光，transcribe 标 done、
+    full_text 为空；工作流照常放行 analyze，handler 抛错重试三次，14 条失败任务
+    点亮 15 条活跃告警。空转录是内容事实，不是运行故障，应显示「已跳过」。
+    """
+    from app.services import workflow_engine
+
+    seed_usable_models(session)
+    _content, asset = _asset(session)
+    asset.transcribe_status = "done"
+    asset.analyze_status = "error"  # 上一次失败留下的旧值，跳过必须把它收干净
+    session.add(Transcript(asset_id=asset.id, full_text="  \n ", language="en", model="base"))
+    session.commit()
+
+    workflow_engine.register_workflow(session, asset.id, ["analyze"], commit=True)
+
+    _run, steps = _steps(session, asset.id)
+    assert steps["transcribe"].status == "done"
+    assert steps["analyze"].status == "skipped"
+    assert steps["analyze"].skip_reason == "empty_transcript"
+    assert steps["analyze"].error == ""
+    assert session.query(JobQueue).filter_by(job_type="analyze").count() == 0
+    session.refresh(asset)
+    assert asset.analyze_status == "skipped"
+
+
+def test_non_empty_transcript_still_queues_analyze(session):
+    """有文字时闸门不能误伤：analyze 照常入队。"""
+    from app.services import workflow_engine
+
+    seed_usable_models(session)
+    _content, asset = _asset(session)
+    asset.transcribe_status = "done"
+    session.add(Transcript(asset_id=asset.id, full_text="有一句人话", language="zh", model="base"))
+    session.commit()
+
+    workflow_engine.register_workflow(session, asset.id, ["analyze"], commit=True)
+
+    _run, steps = _steps(session, asset.id)
+    assert steps["analyze"].status == "queued"
+    assert session.query(JobQueue).filter_by(job_type="analyze").count() == 1
+
+
 def test_public_status_explains_blockers(session):
     from app.services.workflow_engine import public_status, register_workflow
 

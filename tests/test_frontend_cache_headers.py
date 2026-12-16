@@ -85,6 +85,16 @@ def test_public_file_is_served_verbatim(tmp_path):
         assert "no-cache" in png.headers.get("cache-control", "")
 
 
+def test_unknown_api_path_returns_json_404(tmp_path):
+    """不存在的 /api/* 必须回 JSON 404，不能落进 index.html（200 text/html）。"""
+    with _client(tmp_path) as c:
+        for path in ("/api/does-not-exist", "/api", "/api/system/health"):
+            r = c.get(path)
+            assert r.status_code == 404, path
+            assert r.headers["content-type"].startswith("application/json"), path
+            assert r.json() == {"detail": "Not Found"}
+
+
 def test_unknown_path_still_falls_back_to_index(tmp_path):
     """不存在的路径仍然回 index.html（SPA 深链要靠它），不能变成 404。"""
     with _client(tmp_path) as c:

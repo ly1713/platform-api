@@ -503,8 +503,10 @@ async def handle_analyze(db: Session, payload: dict, job=None) -> None:
     if asset is None or asset.deleted_at is not None:
         return
     transcript = db.query(Transcript).filter(Transcript.asset_id == asset_id).first()
-    if transcript is None or not transcript.full_text:
-        raise ValueError("素材尚无转录文本，无法分析")
+    if transcript is None or not (transcript.full_text or "").strip():
+        # 没有可分析的文本是素材本身的内容事实（例如纯音乐/无人声），不是
+        # 可重试的运行故障；重试三次只会多出三条失败记录和一条告警。
+        raise queue.NonRetryableJobError("素材尚无转录文本，无法分析")
 
     asset.analyze_status = "analyzing"
     db.commit()

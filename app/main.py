@@ -204,7 +204,13 @@ from app.core.mcp_remote import mount_remote_mcp  # noqa: E402  (需在路由注
 mcp_remote_path = mount_remote_mcp(app)
 
 
-@app.get("/api/events/stream", include_in_schema=False, dependencies=[Depends(require(Action.EVENTS_READ))])
+# SSE 是长连接：鉴权依赖必须用完即关会话，不能把数据库事务挂在整条流上
+# （生产实测会话停在 idle in transaction 超过 4 分钟）。
+@app.get(
+    "/api/events/stream",
+    include_in_schema=False,
+    dependencies=[Depends(require(Action.EVENTS_READ, release_session=True))],
+)
 async def events_stream(request: Request):
     from fastapi.responses import StreamingResponse
 
@@ -274,6 +280,11 @@ def mount_frontend(target_app: FastAPI, static_dir: Path) -> None:
         # （/brand/*、favicon、site.webmanifest）全被回退成 index.html——状态码仍是
         # 200，页面也不报错，只有 content-type 会露馅。
         full_path = request.path_params.get("full_path", "")
+        # /api 下没有匹配到任何路由的请求必须回真正的 404，不能落进前端
+        # index.html（200 text/html）：否则调用方/探针会把不存在的接口当成
+        # 「服务正常但返回了一页 HTML」，排查时完全看不出是路径写错。
+        if full_path == "api" or full_path.startswith("api/"):
+            return JSONResponse(status_code=404, content={"detail": "Not Found"})
         # ``full_path`` is URL-decoded by Starlette.  A request like
         # ``/%2e%2e/secret`` therefore arrives as ``../secret`` and a plain
         # ``static_dir / full_path`` would serve files outside the build.

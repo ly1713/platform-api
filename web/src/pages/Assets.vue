@@ -993,6 +993,7 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   no_assignment: '没有分配模型',
   no_base_url: '模型供应商没填地址',
   model_unusable: '已分配的模型当前不可用',
+  empty_transcript: '转录结果为空（没有可分析的文字），这一步不运行',
 }
 const WORK_TYPE_LABELS: Record<string, string> = {
   text_analysis: '文字分析', cover_classify: '封面判类',
@@ -1216,6 +1217,7 @@ async function doImport() {
 
 const statusText: Record<string, string> = {
   pending: '待处理', downloading: '下载中', transcribing: '转录中', analyzing: '分析中', done: '完成', error: '失败',
+  skipped: '已跳过',
 }
 function s(v: string) { return statusText[v] ?? v }
 // 只有真正的失败才给红色。``skipped`` 落在默认的 info（中性灰）上——

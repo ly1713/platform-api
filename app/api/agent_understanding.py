@@ -260,7 +260,10 @@ def download_media(
     path = storage.resolve_asset_file(db, asset)
     if not path:
         raise HTTPException(status_code=404, detail="该素材没有可下载的视频文件")
-    return FileResponse(path, filename=asset.video_file or f"{asset_id}.mp4")
+    filename = asset.video_file or f"{asset_id}.mp4"
+    # 大文件下载可能持续数分钟：先释放查询事务再开始发送文件。
+    db.close()
+    return FileResponse(path, filename=filename)
 
 
 # ============================================================

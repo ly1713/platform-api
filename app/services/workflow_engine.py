@@ -334,6 +334,7 @@ def _mark_skipped(row: PipelineStep, reason: str) -> None:
 
 # 步骤名 → 素材上的状态列。跳过是有领域含义的「不做」，不是「没发生」。
 _SKIPPED_ASSET_COLUMN: dict[str, str] = {
+    "analyze": "analyze_status",
     "understand_video": "understand_status",
 }
 
@@ -472,6 +473,25 @@ def _apply_model_slot_gate(db: Session, row: PipelineStep) -> bool:
     return True
 
 
+def _apply_empty_transcript_gate(db: Session, run: PipelineRun, row: PipelineStep) -> bool:
+    """转录文本为空时跳过 ``analyze``，不建任务、不算失败。返回 True 表示这行走完了。
+
+    纯音乐/无人声素材经 VAD 过滤后 ``full_text`` 为空，转录本身仍算完成（没有
+    语音不是转录故障）；但下游分析拿不到任何文字，硬跑必然抛错、重试三次并点亮
+    一条活跃告警。素材没有可分析的文字是内容事实，不是运行故障——判成「已跳过」。
+    """
+    if row.step != "analyze":
+        return False
+    asset_id = run.asset_id
+    if asset_id is None:
+        return False
+    transcript = db.scalar(select(Transcript).where(Transcript.asset_id == asset_id))
+    if transcript is not None and (transcript.full_text or "").strip():
+        return False
+    _mark_skipped(row, "empty_transcript")
+    return True
+
+
 def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     queued: list[PipelineStep] = []
@@ -483,6 +503,9 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
             changed = True
             continue
         if _apply_model_slot_gate(db, row):
+            changed = True
+            continue
+        if _apply_empty_transcript_gate(db, run, row):
             changed = True
             continue
         spec = require_step(row.step)

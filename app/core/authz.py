@@ -156,23 +156,45 @@ def action_of(dep) -> Action | None:
     return action if isinstance(action, Action) else None
 
 
-def _make_admin_session_dep():
+def _make_admin_session_dep(*, release_session: bool = False):
     def dep(request: Request, db: Session = Depends(get_db)) -> str:
-        return security.require_admin(request, db)
+        try:
+            return security.require_admin(request, db)
+        finally:
+            if release_session:
+                # 长连接/流式路由（SSE、文件下载）：鉴权完立刻结束数据库事务。
+                # FastAPI 要等整个响应结束才执行 ``Depends(get_db)`` 的收尾，而 SSE
+                # 能挂几分钟，期间会话一直停在 ``idle in transaction``——占着连接、
+                # 压住 vacuum 水位，还会拿 ACCESS SHARE 锁挡住 admin_session 的 DDL。
+                # Session.close() 幂等，get_db 收尾时再关一次没有副作用。
+                db.close()
 
     return dep
 
 
-def require(action: Action):
-    """依赖工厂：按 :data:`POLICY` 校验 ``action`` 的访问者。"""
+def require(action: Action, *, release_session: bool = False):
+    """依赖工厂：按 :data:`POLICY` 校验 ``action`` 的访问者。
+
+    ``release_session=True`` 仅用于仅管理员会话的 Action，表示鉴权后立即把
+    请求级数据库会话关掉（长连接/流式响应路由用）。
+    """
     if action not in POLICY:
         raise ValueError(f"Action 未在 POLICY 中声明：{action}")
     policy = POLICY[action]
     if policy.admin_session and not policy.scopes:
-        dep = _make_admin_session_dep()
+        dep = _make_admin_session_dep(release_session=release_session)
     elif policy.admin_session:
+        if release_session:
+            raise ValueError(
+                f"release_session 仅支持仅管理员会话的 Action：{action.value} 还接受 API Key scope"
+            )
         dep = api_auth.require_admin_or_scope(*sorted(policy.scopes))
     else:
+        if release_session:
+            raise ValueError(
+                f"release_session 仅支持仅管理员会话的 Action：{action.value} 不接受管理员会话"
+            )
         dep = api_auth.require_scope(*sorted(policy.scopes))
     dep.__authz_action__ = action
+    dep.__release_session__ = release_session
     return dep

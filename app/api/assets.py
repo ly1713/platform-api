@@ -538,6 +538,9 @@ def stream_media(asset_id: int, request: Request, db: Session = Depends(get_db))
     if not path or not os.path.isfile(path):
         raise HTTPException(status_code=404, detail="本地没有可播放的视频文件")
     media_type = _guess_media_type(path)
+    # 视频流可能持续几分钟；先释放查询会话再返回，否则请求级会话的事务会一直
+    # 挂到流结束（idle in transaction）。
+    db.close()
     resp = _range_file_response(path, request, media_type)
     # 私有内容，禁止代理缓存
     resp.headers["Cache-Control"] = "private, max-age=3600"
@@ -1313,7 +1316,7 @@ def _export_breakdown_docs(body: ExportRequest, db: Session) -> JSONResponse:
 
 
 # ---------- 归档博主头像（本地缓存，来自抖小云 .actors） ----------
-@router.get("/archive/avatar/{name}", dependencies=[Depends(require(Action.MEDIA_READ))])
+@router.get("/archive/avatar/{name}", dependencies=[Depends(require(Action.MEDIA_READ, release_session=True))])
 def archive_avatar(name: str):
     """服务索引阶段从 .actors 复制出的博主头像；name 已做安全化，限制在本目录内。"""
     from app.config import settings
