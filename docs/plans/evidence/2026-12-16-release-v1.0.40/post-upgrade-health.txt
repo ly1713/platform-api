@@ -1,0 +1,87 @@
+captured_at=2026-12-16T18:39:02Z
+--- /api/system/version ---
+{
+    "app_version": "v1.0.40",
+    "git_commit": "2770aabc68d11f6d33cc48b188ef4e28f6942b80",
+    "build_time": "2026-12-16T18:14:06Z",
+    "version_source": "release_image",
+    "db_revision": "0044",
+    "db_head": "0044",
+    "db_in_sync": true
+}
+--- docker ps ---
+NAMES                                 IMAGE                                         STATUS                            PORTS
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.40   Up 4 seconds (health: starting)   9100/tcp
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.40           Up 4 seconds                      9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.40           Up 26 seconds (healthy)           0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 33 seconds (healthy)           5432/tcp
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.34           Up 7 days (healthy)               9100/tcp, 0.0.0.0:9101->9101/tcp
+--- image digests ---
+[ghcr.io/ly1713/platform-api:v1.0.40] ghcr.io/ly1713/platform-api@sha256:07a87101edaa573b70fe4619ac6c2cacb8a396608e332ed0e1938d72a0addafa
+[ghcr.io/ly1713/platform-api-updater:v1.0.40] ghcr.io/ly1713/platform-api-updater@sha256:ac381eacae09ad052ef1c098dd3164c63ca67616caa76931f8e7fcb63487200b
+--- api logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+[entrypoint] 执行数据库迁移：alembic upgrade head
+INFO:     127.0.0.1:51838 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58099 - "GET /api/events/stream?after=12122 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:45280 - "GET /api/system/version HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46864 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-16 18:39:01,177 INFO platform.startup 旧模型配置：未发现旧版 llm_* 配置
+2026-12-16 18:39:01,178 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:39:01,178 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:39:01,179 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:39:01,179 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:39:01,179 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:39:01,186 INFO apscheduler.scheduler Added job "check_all_accounts" to job store "default"
+2026-12-16 18:39:01,186 INFO apscheduler.scheduler Added job "enqueue_due_subscriptions" to job store "default"
+2026-12-16 18:39:01,187 INFO apscheduler.scheduler Added job "enqueue_due_crawl_tasks" to job store "default"
+2026-12-16 18:39:01,187 INFO apscheduler.scheduler Added job "cleanup_browser_sessions" to job store "default"
+2026-12-16 18:39:01,187 INFO apscheduler.scheduler Added job "cleanup_fetch_cache" to job store "default"
+2026-12-16 18:39:01,187 INFO apscheduler.scheduler Scheduler started
+2026-12-16 18:39:01,188 INFO platform.scheduler 调度器已启动，体检间隔 15 分钟
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:9100 (Press CTRL+C to quit)
+--- worker logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+[entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+--- updater logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+
+--- follow-up snapshot at 2026-12-16T18:42:42Z ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+--- docker ps ---
+NAMES                                 IMAGE                                         STATUS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.40           Up 38 seconds (healthy)
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.40   Up 3 minutes (healthy)
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.40           Up 3 minutes
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.40           Up 4 minutes (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up 4 minutes (healthy)
+--- /api/system/version ---
+{"app_version":"v1.0.40","git_commit":"2770aabc68d11f6d33cc48b188ef4e28f6942b80","build_time":"2026-12-16T18:14:06Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}
+--- logs error scan since upgrade (api/worker/updater) ---
+[platform-api-platform-api-1]
+[platform-api-platform-worker-1]
+[platform-api-platform-updater-1]
+--- updater logs tail 10 ---
+INFO:     127.0.0.1:40990 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55678 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34114 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50916 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57814 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42114 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:39102 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:48566 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42646 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60242 - "GET /health HTTP/1.1" 200 OK
+--- pg idle in transaction ---
+0
+--- error-line counts in last 10m logs at 2026-12-16T18:43Z ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0

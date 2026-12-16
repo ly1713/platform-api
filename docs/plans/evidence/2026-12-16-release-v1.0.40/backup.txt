@@ -1,0 +1,46 @@
+backup_started_at=2026-12-16T18:20:16Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+env_backup=.env.bak-v1.0.40-20261216T182021Z
+do_backup: {'ok': True, 'path': '/backups/backup-v1.0.39-20261216T182022Z.tar.gz'}
+--- latest backups ---
+total 6G     
+-rw-------    1 root     root      541.0M Dec 16 18:22 backup-v1.0.39-20261216T182022Z.tar.gz
+-rw-r--r--    1 root     root         105 Dec 16 18:22 backup-v1.0.39-20261216T182022Z.tar.gz.sha256
+-rw-rw-rw-    1 root     root      387.7M Dec  3 09:31 backup-v1.0.20-20261203T092836Z.tar.gz
+-rw-rw-rw-    1 root     root      387.7M Dec  3 08:19 backup-v1.0.19-20261203T081649Z.tar.gz
+-rw-rw-rw-    1 root     root      387.7M Dec  3 05:26 backup-v1.0.18-20261203T052410Z.tar.gz
+total 6G
+-rw-------    1 root     root      541.0M Dec 16 18:22 backup-v1.0.39-20261216T182022Z.tar.gz
+-rw-r--r--    1 root     root         105 Dec 16 18:22 backup-v1.0.39-20261216T182022Z.tar.gz.sha256
+-rw-rw-rw-    1 root     root      387.7M Dec  3 09:31 backup-v1.0.20-20261203T092836Z.tar.gz
+-rw-rw-rw-    1 root     root      387.7M Dec  3 08:19 backup-v1.0.19-20261203T081649Z.tar.gz
+-rw-rw-rw-    1 root     root      387.7M Dec  3 05:26 backup-v1.0.18-20261203T052410Z.tar.gz
+--- sha256 sidecar ---
+2920b91623a34719a0736bdfcd7e16b06cf6886c7c0b8252a280c924bfa6ab5d  backup-v1.0.39-20261216T182022Z.tar.gz
+--- verify ---
+backup-v1.0.39-20261216T182022Z.tar.gz: OK
+--- members ---
+manifest.json
+db.dump
+data.tar.gz
+--- manifest ---
+{
+  "version": "v1.0.39",
+  "created_at": "20261216T182022Z",
+  "database": "postgresql",
+  "db_file": "db.dump",
+  "includes": [
+    "db.dump",
+    "data.tar.gz"
+  ],
+  "checksums": {
+    "db.dump": "d02884d2809176cb1be67010d691aba941a3101b48bff31fe3d8649ab956cd39",
+    "data.tar.gz": "4d0cf9a0aecdd8b4fd1a547db46b4086a23c6f8d45a4ba80226c20f0d2d4f0be"
+  },
+  "members": [
+    "manifest.json",
+    "db.dump",
+    "data.tar.gz"
+  ]
+}

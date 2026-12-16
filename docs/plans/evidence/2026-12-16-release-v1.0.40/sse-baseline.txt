@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+  pid   | usename  |        state        |       age       |                                             q                                              
+--------+----------+---------------------+-----------------+--------------------------------------------------------------------------------------------
+ 889672 | platform | idle in transaction | 00:15:14.095621 | SELECT admin_session.token_hash AS admin_session_token_hash, admin_session.expires_at AS a
+(1 row)
+

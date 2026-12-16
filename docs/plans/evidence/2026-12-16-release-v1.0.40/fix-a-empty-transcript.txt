@@ -1,0 +1,133 @@
+captured_at=2026-12-16T18:40:05Z
+--- BEFORE: media_asset.analyze_status counts ---
+ analyze_status | count 
+----------------+-------
+ pending        | 10014
+ done           |   124
+ error          |    12
+(3 rows)
+
+--- BEFORE: empty transcripts among analyze_status=error ---
+ error_assets | empty_transcript 
+--------------+------------------
+           12 |               12
+(1 row)
+
+--- BEFORE: analyze jobs by status ---
+ status | count 
+--------+-------
+ done   |   124
+ error  |    14
+(2 rows)
+
+--- BEFORE: active alerts ---
+active_total= 15
+14 ('job_failed', 'analyze', 'active')
+1 ('job_failed', 'sync', 'active')
+
+--- TEST asset 10135: POST /api/assets/10135/analyze ---
+{"job_id":null,"status":null,"run_id":3133,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+http_code=200 content_type=application/json
+--- TEST asset 10135: GET /api/pipeline/assets/10135 ---
+run_status= done run_error= ''
+{'step': 'transcribe', 'status': 'done', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': ''}
+{'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+--- TEST asset 10135: GET /api/assets/10135 status ---
+status= {'download': 'done', 'transcribe': 'done', 'analyze': 'skipped', 'tier': 'basic', 'understand': 'pending', 'error': ''}
+transcript_keys= ['language', 'model', 'segments', 'full_text'] full_text_len= 0
+--- AFTER TEST: analyze jobs by status (expect unchanged) ---
+ status | count 
+--------+-------
+ done   |   124
+ error  |    14
+(2 rows)
+
+--- AFTER TEST: active alerts (expect unchanged) ---
+active_total= 15
+14 ('job_failed', 'analyze', 'active')
+1 ('job_failed', 'sync', 'active')
+
+captured_at=2026-12-16T18:40:10Z
+--- APPLY remaining 11 error assets ---
+### asset 9950
+{"job_id":null,"status":null,"run_id":3134,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 9986
+{"job_id":null,"status":null,"run_id":3135,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10016
+{"job_id":null,"status":null,"run_id":3136,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10017
+{"job_id":null,"status":null,"run_id":3137,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10067
+{"job_id":null,"status":null,"run_id":3138,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10073
+{"job_id":null,"status":null,"run_id":3139,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10074
+{"job_id":null,"status":null,"run_id":3140,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10075
+{"job_id":null,"status":null,"run_id":3141,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10105
+{"job_id":null,"status":null,"run_id":3142,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10115
+{"job_id":null,"status":null,"run_id":3143,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+### asset 10117
+{"job_id":null,"status":null,"run_id":3144,"tier":null,"ai_schedule_held":false,"ai_next_open_at":null,"skipped":null}
+run_status= done run_error= ''
+analyze_step= {'step': 'analyze', 'status': 'skipped', 'job_id': None, 'attempts': 0, 'error': '', 'skip_reason': 'empty_transcript'}
+--- AFTER ALL: analyze_status counts ---
+ analyze_status | count 
+----------------+-------
+ pending        | 10014
+ done           |   124
+ skipped        |    12
+(3 rows)
+
+--- AFTER ALL: the 12 previously-error assets ---
+  id   | analyze_status 
+-------+----------------
+  9950 | skipped
+  9986 | skipped
+ 10016 | skipped
+ 10017 | skipped
+ 10067 | skipped
+ 10073 | skipped
+ 10074 | skipped
+ 10075 | skipped
+ 10105 | skipped
+ 10115 | skipped
+ 10117 | skipped
+ 10135 | skipped
+(12 rows)
+
+--- AFTER ALL: analyze jobs by status (expect unchanged 124/14) ---
+ status | count 
+--------+-------
+ done   |   124
+ error  |    14
+(2 rows)
+
+--- RESOLVE stale analyze alerts: POST /api/pipeline/alerts/resolve-group?kind=job_failed&job_type=analyze ---
+{"changed":14}
+http_code=200 content_type=application/json
+--- ACTIVE alerts after resolve ---
+active_total= 1
+active_alert= {'id': 564, 'kind': 'job_failed', 'job_type': 'sync', 'severity': 'error', 'title': 'sync 任务失败', 'occurrences': 1, 'message': '拉取失败: [Errno -3] Temporary failure in name resolution'}

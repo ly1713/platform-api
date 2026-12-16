@@ -1,0 +1,26 @@
+captured_at=2026-12-16T18:10:57Z
+--- version ---
+{"app_version":"v1.0.39","git_commit":"398d862f5e6e0c42bc24f1c30b5001ef22230bdc","build_time":"2026-12-15T22:16:14Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}
+--- ps ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+NAMES                                 IMAGE                                         STATUS
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.39   Up 16 hours (healthy)
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.39           Up 16 hours
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.39           Up 16 hours (healthy)
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.34           Up 7 days (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up 7 days (healthy)
+--- env pins ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+9:PLATFORM_VERSION=v1.0.39
+23:PLATFORM_UPDATER_VERSION=v1.0.39
+--- latest backups ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+backup-v1.0.20-20261203T092836Z.tar.gz
+backup-v1.0.19-20261203T081649Z.tar.gz
+backup-v1.0.18-20261203T052410Z.tar.gz
+backup-v1.0.17-20261203T025612Z.tar.gz
+backup-v1.0.16-20261203T005013Z.tar.gz
+--- digests ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+[[ghcr.io/ly1713/platform-api:v1.0.39]] ghcr.io/ly1713/platform-api@sha256:b2cf88777b1baf3d130516ee44d861acf6d123d1a94cf38e1507dbaa4fcaaac9
+[[ghcr.io/ly1713/platform-api-updater:v1.0.39]] ghcr.io/ly1713/platform-api-updater@sha256:d8cfab7c1e1776738b2c43eb3352c28402a1ca5e1f8ad07634014ce5fe750870

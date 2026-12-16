@@ -1,0 +1,28 @@
+upgrade_started_at=2026-12-16T18:38:05Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+ Container platform-api-db-1  Recreate
+ Container platform-api-db-1  Recreated
+ Container platform-api-platform-api-1  Recreate
+ Container platform-api-platform-api-1  Recreated
+ Container platform-api-platform-updater-1  Recreate
+ Container platform-api-platform-worker-1  Recreate
+ Container platform-api-platform-updater-1  Recreated
+ Container platform-api-platform-worker-1  Recreated
+ Container platform-api-db-1  Starting
+ Container platform-api-db-1  Started
+ Container platform-api-db-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Starting
+ Container platform-api-platform-api-1  Started
+ Container platform-api-db-1  Waiting
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-worker-1  Starting
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-updater-1  Starting
+ Container platform-api-platform-worker-1  Started
+ Container platform-api-platform-updater-1  Started
+upgrade_rc=0
+upgrade_finished_at=2026-12-16T18:38:59Z

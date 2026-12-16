@@ -1,0 +1,88 @@
+mcp_upgrade_started_at=2026-12-16T18:41:45Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+--- BEFORE ---
+NAMES                                 IMAGE                                 STATUS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.34   Up 7 days (healthy)
+{"app_version":"v1.0.34","git_commit":"d093eda29deb9974bfbad3dbc148889aa97059cf","build_time":"2026-12-09T05:37:28Z","version_source":"release_image","db_revision":"0044","db_head":"0039","db_in_sync":false}
+--- related containers ---
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.34           Up 7 days (healthy)
+mcp-oauth-gateway                     mcp-oauth-gateway:local                       Up 12 days (healthy)
+--- backup .env ---
+env_backup=.env.bak-v1.0.40-20261216T184151Z
+--- .env version lines after edit ---
+3:PLATFORM_VERSION=v1.0.40
+-rwx------ 1 ztb Users 204 Dec 17 02:41 .env
+-rwx------ 1 ztb Users 204 Dec  9 14:05 .env.bak-v1.0.40-20261216T184151Z
+--- MCP pull/up started_at=2026-12-16T18:41:48Z ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+ platform-api-mcp Pulling 
+ platform-api-mcp Pulled 
+ Container platform-api-mcp-platform-api-mcp-1  Recreate
+ Container platform-api-mcp-platform-api-mcp-1  Recreated
+ Container platform-api-mcp-platform-api-mcp-1  Starting
+ Container platform-api-mcp-platform-api-mcp-1  Started
+mcp_compose_rc=0
+mcp_compose_finished_at=2026-12-16T18:42:03Z
+--- MCP POST-UPGRADE verification at 2026-12-16T18:42:37Z ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+--- docker ps ---
+NAMES                                 IMAGE                                 STATUS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.40   Up 34 seconds (healthy)
+mcp-oauth-gateway                     mcp-oauth-gateway:local                       Up 12 days (healthy)
+--- mcp image digest ---
+[ghcr.io/ly1713/platform-api:v1.0.40] ghcr.io/ly1713/platform-api@sha256:07a87101edaa573b70fe4619ac6c2cacb8a396608e332ed0e1938d72a0addafa
+--- /api/system/version ---
+{"app_version":"v1.0.40","git_commit":"2770aabc68d11f6d33cc48b188ef4e28f6942b80","build_time":"2026-12-16T18:14:06Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}
+--- /api/auth/status ---
+{"initialized":true}
+http_code=200 content_type=application/json
+--- /mcp endpoint reachability (no auth) ---
+host=mcp.xsai5.xyz http_code=401
+host=192.168.2.4:9101 http_code=401
+--- mcp logs tail 40 ---
+[entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+INFO:     127.0.0.1:38774 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58672 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58671 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58672 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58671 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58673 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58674 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58675 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58676 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58677 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58678 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35730 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     192.168.2.11:58731 - "POST /mcp HTTP/1.1" 200 OK
+INFO:     172.25.0.1:54594 - "GET /api/system/version HTTP/1.1" 200 OK
+INFO:     172.25.0.1:54604 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     172.25.0.1:54606 - "GET /mcp HTTP/1.1" 401 Unauthorized
+INFO:     172.25.0.1:54608 - "GET /mcp HTTP/1.1" 401 Unauthorized
+2026-12-16 18:42:19,781 INFO platform.mcp_remote 远程 MCP 端点已启用：/mcp（Host 白名单：['mcp.xsai5.xyz', 'mcp.xsai5.xyz:*', '192.168.2.4:9101']）
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-16 18:42:20,202 INFO platform.startup 旧模型配置：未发现旧版 llm_* 配置
+2026-12-16 18:42:20,203 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:42:20,203 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-16 18:42:20,204 INFO apscheduler.scheduler Added job "cleanup_browser_sessions" to job store "default"
+2026-12-16 18:42:20,204 INFO apscheduler.scheduler Added job "cleanup_fetch_cache" to job store "default"
+2026-12-16 18:42:20,204 INFO apscheduler.scheduler Scheduler started
+2026-12-16 18:42:20,204 INFO platform.scheduler 调度器已启动，体检间隔 0 分钟
+2026-12-16 18:42:20,365 INFO mcp.server.streamable_http_manager StreamableHTTP session manager started
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:9101 (Press CTRL+C to quit)
+--- mcp logs error scan since upgrade ---
+(no error/traceback lines)
+--- oauth gateway logs tail 10 ---
+INFO:     127.0.0.1:34192 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58778 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49960 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:33688 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58950 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:46800 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42856 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43756 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59592 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56544 - "GET /healthz HTTP/1.1" 200 OK
