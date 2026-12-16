@@ -1,0 +1,124 @@
+started_at=2026-12-16T20:12:50Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+ platform-updater Pulling 
+ 40748add9f4f Already exists 
+ 30cf67d7101c Already exists 
+ e3e428093f5e Already exists 
+ 286d8c291daa Already exists 
+ 4f4fb700ef54 Already exists 
+ 58d8f62247a4 Already exists 
+ ce9a3b6ba42d Already exists 
+ 472cfc89ee55 Already exists 
+ 500f77059224 Already exists 
+ 736daecad0a2 Already exists 
+ 87d5b86decd0 Already exists 
+ 8a4c92b9ae1d Already exists 
+ 6f9353a18f7c Already exists 
+ c5143d2bf904 Already exists 
+ 928742387ef5 Already exists 
+ 4f4fb700ef54 Already exists 
+ cbebbb92d637 Already exists 
+ 32362012006a Pulling fs layer 
+ 23225086a1c6 Pulling fs layer 
+ 32362012006a Downloading [>                                                  ]  200.4kB/18.85MB
+ 23225086a1c6 Downloading [>                                                  ]    426kB/41.14MB
+ 32362012006a Downloading [=>                                                 ]  390.7kB/18.85MB
+ 23225086a1c6 Downloading [=>                                                 ]  850.6kB/41.14MB
+ 32362012006a Downloading [==>                                                ]  783.9kB/18.85MB
+ 23225086a1c6 Downloading [==>                                                ]  1.696MB/41.14MB
+ 32362012006a Downloading [===>                                               ]  1.369MB/18.85MB
+ 23225086a1c6 Downloading [===>                                               ]  2.543MB/41.14MB
+ 32362012006a Downloading [=====>                                             ]  1.953MB/18.85MB
+ 23225086a1c6 Downloading [====>                                              ]  3.383MB/41.14MB
+ 32362012006a Downloading [======>                                            ]  2.546MB/18.85MB
+ 23225086a1c6 Downloading [=====>                                             ]  4.227MB/41.14MB
+ 32362012006a Downloading [========>                                          ]   3.13MB/18.85MB
+ 32362012006a Downloading [=========>                                         ]  3.715MB/18.85MB
+ 23225086a1c6 Downloading [======>                                            ]  5.066MB/41.14MB
+ 32362012006a Downloading [===========>                                       ]    4.3MB/18.85MB
+ 23225086a1c6 Downloading [=======>                                           ]  5.918MB/41.14MB
+ 23225086a1c6 Downloading [========>                                          ]  6.764MB/41.14MB
+ 32362012006a Downloading [=============>                                     ]  5.081MB/18.85MB
+ 32362012006a Downloading [===============>                                   ]  5.666MB/18.85MB
+ 23225086a1c6 Downloading [=========>                                         ]  7.607MB/41.14MB
+ 32362012006a Downloading [================>                                  ]  6.251MB/18.85MB
+ 23225086a1c6 Downloading [==========>                                        ]  8.454MB/41.14MB
+ 32362012006a Downloading [==================>                                ]  6.836MB/18.85MB
+ 23225086a1c6 Downloading [===========>                                       ]  9.298MB/41.14MB
+ 32362012006a Downloading [===================>                               ]  7.421MB/18.85MB
+ 23225086a1c6 Downloading [============>                                      ]  10.14MB/41.14MB
+ 32362012006a Downloading [=====================>                             ]  8.005MB/18.85MB
+ 23225086a1c6 Downloading [=============>                                     ]  10.99MB/41.14MB
+ 32362012006a Downloading [======================>                            ]  8.595MB/18.85MB
+ 32362012006a Downloading [========================>                          ]  9.372MB/18.85MB
+ 23225086a1c6 Downloading [==============>                                    ]  11.81MB/41.14MB
+ 32362012006a Downloading [==========================>                        ]  9.961MB/18.85MB
+ 23225086a1c6 Downloading [===============>                                   ]  13.07MB/41.14MB
+ 23225086a1c6 Downloading [================>                                  ]  13.93MB/41.14MB
+ 32362012006a Downloading [===========================>                       ]  10.53MB/18.85MB
+ 23225086a1c6 Downloading [=================>                                 ]  14.77MB/41.14MB
+ 32362012006a Downloading [============================>                      ]  10.92MB/18.85MB
+ 32362012006a Downloading [=============================>                     ]  11.31MB/18.85MB
+ 23225086a1c6 Downloading [===================>                               ]  16.03MB/41.14MB
+ 32362012006a Downloading [===============================>                   ]   11.7MB/18.85MB
+ 23225086a1c6 Downloading [=====================>                             ]   17.3MB/41.14MB
+ 32362012006a Downloading [================================>                  ]  12.29MB/18.85MB
+ 23225086a1c6 Downloading [======================>                            ]  18.15MB/41.14MB
+ 32362012006a Downloading [=================================>                 ]  12.68MB/18.85MB
+ 23225086a1c6 Downloading [=======================>                           ]  19.01MB/41.14MB
+ 32362012006a Downloading [===================================>               ]  13.26MB/18.85MB
+ 32362012006a Downloading [====================================>              ]  13.65MB/18.85MB
+ 23225086a1c6 Downloading [========================>                          ]  20.27MB/41.14MB
+ 32362012006a Downloading [======================================>            ]  14.44MB/18.85MB
+ 23225086a1c6 Downloading [==========================>                        ]  21.54MB/41.14MB
+ 32362012006a Downloading [=======================================>           ]  15.03MB/18.85MB
+ 23225086a1c6 Downloading [==========================>                        ]  21.97MB/41.14MB
+ 32362012006a Downloading [=========================================>         ]  15.61MB/18.85MB
+ 23225086a1c6 Downloading [============================>                      ]  23.24MB/41.14MB
+ 32362012006a Downloading [===========================================>       ]   16.4MB/18.85MB
+ 23225086a1c6 Downloading [=============================>                     ]  24.49MB/41.14MB
+ 32362012006a Downloading [=============================================>     ]  17.19MB/18.85MB
+ 23225086a1c6 Downloading [==============================>                    ]   24.9MB/41.14MB
+ 32362012006a Downloading [==============================================>    ]  17.58MB/18.85MB
+ 23225086a1c6 Downloading [===============================>                   ]  26.17MB/41.14MB
+ 32362012006a Downloading [================================================>  ]  18.36MB/18.85MB
+ 32362012006a Verifying Checksum 
+ 32362012006a Download complete 
+ 32362012006a Extracting [>                                                  ]  196.6kB/18.85MB
+ 23225086a1c6 Downloading [=================================>                 ]  27.43MB/41.14MB
+ 32362012006a Extracting [======>                                            ]  2.556MB/18.85MB
+ 23225086a1c6 Downloading [==================================>                ]  28.69MB/41.14MB
+ 32362012006a Extracting [=====================>                             ]  8.258MB/18.85MB
+ 23225086a1c6 Downloading [====================================>              ]  29.94MB/41.14MB
+ 32362012006a Extracting [==================================================>]  18.85MB/18.85MB
+ 23225086a1c6 Downloading [=====================================>             ]  31.18MB/41.14MB
+ 23225086a1c6 Downloading [=======================================>           ]  32.44MB/41.14MB
+ 23225086a1c6 Downloading [========================================>          ]  33.71MB/41.14MB
+ 23225086a1c6 Downloading [==========================================>        ]  34.98MB/41.14MB
+ 23225086a1c6 Downloading [============================================>      ]  36.26MB/41.14MB
+ 23225086a1c6 Downloading [=============================================>     ]  37.52MB/41.14MB
+ 23225086a1c6 Downloading [===============================================>   ]  38.76MB/41.14MB
+ 32362012006a Pull complete 
+ 23225086a1c6 Downloading [================================================>  ]  40.04MB/41.14MB
+ 23225086a1c6 Verifying Checksum 
+ 23225086a1c6 Download complete 
+ 23225086a1c6 Extracting [>                                                  ]    426kB/41.14MB
+ 23225086a1c6 Extracting [============>                                      ]  10.22MB/41.14MB
+ 23225086a1c6 Extracting [=======================>                           ]  19.17MB/41.14MB
+ 23225086a1c6 Extracting [==================================>                ]  28.54MB/41.14MB
+ 23225086a1c6 Extracting [=============================================>     ]  37.06MB/41.14MB
+ 23225086a1c6 Extracting [==================================================>]  41.14MB/41.14MB
+ 23225086a1c6 Pull complete 
+ platform-updater Pulled 
+ Container platform-api-platform-updater-1  Recreate
+ Container platform-api-platform-updater-1  Recreated
+ Container platform-api-platform-updater-1  Starting
+ Container platform-api-platform-updater-1  Started
+finished_at=2026-12-16T20:13:06Z
+== containers ==
+NAMES                                 IMAGE                                         STATUS
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.41   Up Less than a second (health: starting)
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.41           Up 42 seconds
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.41           Up 59 seconds (healthy)
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.40           Up 2 hours (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up 2 hours (healthy)

@@ -1,0 +1,35 @@
+captured_at=2026-12-16T20:15:17Z
+== backup file ==
+-rw------- 1 root root 543M Dec 17 04:10 /vol1/docker/volumes/platform-api_platform-backups/_data/backup-v1.0.41-20261216T200753Z.tar.gz
+-rw-r--r-- 1 root root  105 Dec 17 04:10 /vol1/docker/volumes/platform-api_platform-backups/_data/backup-v1.0.41-20261216T200753Z.tar.gz.sha256
+== sha256 sidecar ==
+ce6c96dced547c8f523170a1135e354bf27a77b8af2bee4da95a5e98c6cfb737  backup-v1.0.41-20261216T200753Z.tar.gz
+== verify ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+backup-v1.0.41-20261216T200753Z.tar.gz: OK
+== members ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+manifest.json
+db.dump
+data.tar.gz
+== manifest ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+{
+  "version": "v1.0.41",
+  "created_at": "20261216T200753Z",
+  "database": "postgresql",
+  "db_file": "db.dump",
+  "includes": [
+    "db.dump",
+    "data.tar.gz"
+  ],
+  "checksums": {
+    "db.dump": "40a2e4be8e93b730ad8ec1e4318b7ab419739b03bbfe26b64fa38bc42cc28684",
+    "data.tar.gz": "9f6ddb7eaf504692c2ad2e30091887b458cab7bf8b0cda63aacebd8bc865c949"
+  },
+  "members": [
+    "manifest.json",
+    "db.dump",
+    "data.tar.gz"
+  ]
+}

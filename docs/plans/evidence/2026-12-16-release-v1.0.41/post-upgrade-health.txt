@@ -1,0 +1,88 @@
+captured_at=2026-12-16T20:15:29Z
+--- /api/system/version ---
+{
+    "app_version": "v1.0.41",
+    "git_commit": "1c51168d065a992be2fca3fbc4ab4e642a022409",
+    "build_time": "2026-12-16T19:49:05Z",
+    "version_source": "release_image",
+    "db_revision": "0044",
+    "db_head": "0044",
+    "db_in_sync": true
+}
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS                        PORTS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.41           Up About a minute (healthy)   9100/tcp, 0.0.0.0:9101->9101/tcp
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.41   Up 2 minutes (healthy)        9100/tcp
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.41           Up 3 minutes                  9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.41           Up 3 minutes (healthy)        0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 2 hours (healthy)          5432/tcp
+--- image digests ---
+[[ghcr.io/ly1713/platform-api:v1.0.41]] [ghcr.io/ly1713/platform-api@sha256:5806ccbd40e837314589ebc5d4ac359304470474bef764c38fe16c47f7e82d97]
+[[ghcr.io/ly1713/platform-api-updater:v1.0.41]] [ghcr.io/ly1713/platform-api-updater@sha256:33c7557f1c903773c444fb19c5e838834533ab8a2132c2dab1a7d9feea635067]
+--- api logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+INFO:     192.168.2.7:35704 - "GET /api/media/avatars/742 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35696 - "GET /api/media/avatars/589 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35732 - "GET /api/media/avatars/570 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35720 - "GET /api/media/avatars/583 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35662 - "GET /api/media/avatars/712 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35732 - "GET /api/media/avatars/608 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35696 - "GET /api/media/avatars/687 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35720 - "GET /api/media/avatars/520 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35704 - "GET /api/media/avatars/629 HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35662 - "GET /api/assets/10154/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35720 - "GET /api/assets/10145/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35732 - "GET /api/assets/10150/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35696 - "GET /api/assets/10146/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35704 - "GET /api/assets/10155/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35732 - "GET /api/assets/10144/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35720 - "GET /api/assets/10148/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35696 - "GET /api/assets/10149/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35704 - "GET /api/assets/10152/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35662 - "GET /api/assets/10147/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35704 - "GET /api/assets/10158/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35720 - "GET /api/assets/10156/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35662 - "GET /api/assets/10157/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35732 - "GET /api/assets/10151/cover HTTP/1.1" 200 OK
+INFO:     192.168.2.7:35696 - "GET /api/assets/10143/cover HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56170 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58264 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58276 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37108 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     172.25.0.1:47100 - "GET /api/system/version HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37114 - "GET /api/auth/status HTTP/1.1" 200 OK
+--- worker logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+[entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+2026-12-16 20:12:36,325 INFO platform.worker worker 启动，车道：长任务 1 槽（transcribe, understand_video），短任务 3 槽（analyze, breakdown, crawl, delete_asset, download, embed_assets, fetch_comments, probe_model, refresh_metrics, sync）
+2026-12-16 20:12:37,176 INFO platform.worker 旧模型配置：未发现旧版 llm_* 配置
+/srv/app/workers/runner.py:333: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = datetime.utcnow().isoformat()
+/srv/app/workers/runner.py:278: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = _dt.utcnow().isoformat()
+--- updater logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+INFO:     127.0.0.1:43468 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34312 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34426 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47100 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:42216 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52990 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58980 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50108 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:41220 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:35838 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60636 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57436 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34854 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50076 - "GET /health HTTP/1.1" 200 OK
+INFO:     Uvicorn running on http://0.0.0.0:9200 (Press CTRL+C to quit)
+--- logs error scan since upgrade (api/worker/updater/mcp) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+--- mcp version endpoint ---
+{"app_version":"v1.0.41","git_commit":"1c51168d065a992be2fca3fbc4ab4e642a022409","build_time":"2026-12-16T19:49:05Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}
+--- pg idle in transaction ---
+0

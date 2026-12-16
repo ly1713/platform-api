@@ -1,0 +1,27 @@
+{
+  "checks": [
+    {
+      "page": "overview",
+      "ok": true,
+      "has_播放指标": false,
+      "has_补抓缺失": false,
+      "has_1,281/10,295": false,
+      "has_ov_coverage_element": 0
+    },
+    {
+      "page": "assets",
+      "ok": true,
+      "has_未抓到": false,
+      "has_补抓": false,
+      "has_刷新指标": true,
+      "metric_unknown_nodes": 0,
+      "refresh_buttons": 60
+    }
+  ],
+  "screenshots": [
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/ui-overview-no-play-coverage.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/ui-assets-no-play-backfill.png"
+  ],
+  "console_errors": [],
+  "passed": true
+}

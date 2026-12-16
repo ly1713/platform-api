@@ -1,0 +1,8 @@
+captured_at=2026-12-16T20:15:36Z
+--- POST /api/auth/logout ---
+{"ok":true}
+http_code=200 content_type=application/json
+--- token after logout: GET /api/pipeline/alerts (expect 401) ---
+{"detail":"未登录或会话已过期"}
+http_code=401 content_type=application/json
+temp_token_removed=yes

@@ -1,0 +1,25 @@
+== captured_at ==
+2026-12-16T20:00:38Z
+
+== /api/system/version ==
+{"app_version":"v1.0.40","git_commit":"2770aabc68d11f6d33cc48b188ef4e28f6942b80","build_time":"2026-12-16T18:14:06Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}
+
+== .env pins ==
+9:PLATFORM_VERSION=v1.0.40
+23:PLATFORM_UPDATER_VERSION=v1.0.40
+
+== containers ==
+NAMES                                 IMAGE                                         STATUS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.40           Up About an hour (healthy)
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.40   Up About an hour (healthy)
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.40           Up About an hour
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.40           Up About an hour (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up About an hour (healthy)
+
+== backups (latest 5) ==
+-rw-rw-rw- 1 root root 388M 2026-12-03 10:58 backup-v1.0.17-20261203T025612Z.tar.gz
+-rw-rw-rw- 1 root root 388M 2026-12-03 13:26 backup-v1.0.18-20261203T052410Z.tar.gz
+-rw-rw-rw- 1 root root 388M 2026-12-03 16:19 backup-v1.0.19-20261203T081649Z.tar.gz
+-rw-rw-rw- 1 root root 388M 2026-12-03 17:31 backup-v1.0.20-20261203T092836Z.tar.gz
+-rw------- 1 root root 541M 2026-12-17 02:22 backup-v1.0.39-20261216T182022Z.tar.gz
+-rw-r--r-- 1 root root  105 2026-12-17 02:22 backup-v1.0.39-20261216T182022Z.tar.gz.sha256

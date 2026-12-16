@@ -1,0 +1,10 @@
+version_status 200
+version {"app_version": "v1.0.41", "git_commit": "1c51168d065a992be2fca3fbc4ab4e642a022409", "db_revision": "0044", "db_head": "0044", "db_in_sync": true}
+dashboard_status 200
+dashboard_metric_coverage_absent_top True
+dashboard_metric_coverage_absent_platforms True platforms ['douyin']
+bulk_refresh_status 405 allow GET, HEAD body {"detail":"Method Not Allowed"}
+unknown_api_post_status_for_comparison 405 {"detail":"Method Not Allowed"}
+openapi /openapi.json status 200 bytes 238057
+openapi_bulk_absent True single_present True coverage_schema_absent True coverage_prop_absent True
+ALL_FEATURE_REMOVAL_API_CHECKS_PASSED

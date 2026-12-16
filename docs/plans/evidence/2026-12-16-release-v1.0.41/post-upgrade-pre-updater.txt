@@ -1,0 +1,13 @@
+captured_at=2026-12-16T20:12:47Z
+== .env pins ==
+9:PLATFORM_VERSION=v1.0.41
+23:PLATFORM_UPDATER_VERSION=v1.0.41
+== containers ==
+NAMES                                 IMAGE                                         STATUS
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.41           Up 23 seconds
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.41           Up 40 seconds (healthy)
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.40           Up 2 hours (healthy)
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.40   Up 2 hours (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up 2 hours (healthy)
+== /api/system/version ==
+{"app_version":"v1.0.41","git_commit":"1c51168d065a992be2fca3fbc4ab4e642a022409","build_time":"2026-12-16T19:49:05Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}

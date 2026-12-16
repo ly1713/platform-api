@@ -1,0 +1,2 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+-rwxr-xr-x 1 ztb Users 1439 Dec 17 02:35 .env.bak-v1.0.41-20261216T200743Z

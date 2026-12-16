@@ -1,0 +1,623 @@
+{
+  "passed": true,
+  "base": "http://192.168.2.4:9100",
+  "read_only": true,
+  "checks": [
+    {
+      "name": "版本接口 200 且 app_version = v1.0.41",
+      "ok": true,
+      "detail": [
+        200,
+        "v1.0.41"
+      ]
+    },
+    {
+      "name": "app_version 匹配",
+      "ok": true,
+      "detail": "v1.0.41"
+    },
+    {
+      "name": "git_commit 与发布 tag commit 一致",
+      "ok": true,
+      "detail": "1c51168d065a992be2fca3fbc4ab4e642a022409"
+    },
+    {
+      "name": "数据库版本是 0044 且 db_in_sync=true",
+      "ok": true,
+      "detail": {
+        "db_revision": "0044",
+        "db_head": "0044",
+        "db_in_sync": true
+      }
+    },
+    {
+      "name": "管理员已初始化（/api/auth/status 200）",
+      "ok": true,
+      "detail": [
+        200,
+        {
+          "initialized": true
+        }
+      ]
+    },
+    {
+      "name": "素材库列表接口 200（X-Total-Count）",
+      "ok": true,
+      "detail": [
+        200,
+        "10150",
+        1
+      ]
+    },
+    {
+      "name": "账号列表接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        2
+      ]
+    },
+    {
+      "name": "平台列表 200 且凭证字段用真实 label（FE14）",
+      "ok": true,
+      "detail": [
+        {
+          "sessdata": "SESSDATA",
+          "bili_jct": "bili_jct",
+          "buvid3": "buvid3",
+          "dedeuserid": "DedeUserID",
+          "ac_time_value": "ac_time_value (refresh_token)"
+        },
+        {
+          "cookie": "Cookie 字符串（整段粘贴）",
+          "sec_user_id": "SecUserId（主页地址 /user/ 后面那串）",
+          "my_user_id": "MyUserId"
+        },
+        13
+      ]
+    },
+    {
+      "name": "模型工作分配接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        6
+      ]
+    },
+    {
+      "name": "AI Key 列表接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        6
+      ]
+    },
+    {
+      "name": "调用日志接口 200 且带 X-Total-Count",
+      "ok": true,
+      "detail": [
+        200,
+        "498",
+        5
+      ]
+    },
+    {
+      "name": "语义检索状态接口 200（字段齐全）",
+      "ok": true,
+      "detail": [
+        200,
+        {
+          "model_key": "",
+          "ready": false,
+          "asset_total": 10150,
+          "indexed": 0,
+          "missing": 10150,
+          "rerank_model_key": "",
+          "reason": "还没有指定嵌入模型：去「模型接入 → 工作分配」给「语义检索」选一个，然后在素材库点「建立索引」",
+          "spec_id": null,
+          "dimensions": 0,
+          "needs_rebuild": false
+        }
+      ]
+    },
+    {
+      "name": "队列任务接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        "list"
+      ]
+    },
+    {
+      "name": "告警接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        "dict"
+      ]
+    },
+    {
+      "name": "订阅接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        428
+      ]
+    },
+    {
+      "name": "关注博主接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        427
+      ]
+    },
+    {
+      "name": "采集任务接口 200",
+      "ok": true,
+      "detail": [
+        200,
+        0
+      ]
+    },
+    {
+      "name": "采集内容接口 200（FE3 接线）",
+      "ok": true,
+      "detail": [
+        200,
+        [
+          "items",
+          "count",
+          "total"
+        ]
+      ]
+    },
+    {
+      "name": "页面 overview@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "overview",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "总览",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 accounts@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "accounts",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "账号中心",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 followed@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "followed",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "关注列表",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 crawl@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "crawl",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "关键词采集",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 assets@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "assets",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "素材库",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 pipeline@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "pipeline",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "处理队列",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 models@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "models",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "模型接入",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 ai@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "ai",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "AI 接入",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 settings@1440 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "settings",
+        "label": "1440",
+        "scrollWidth": 1440,
+        "innerWidth": 1440,
+        "h1": "系统设置",
+        "overflow": false
+      }
+    },
+    {
+      "name": "新建账号弹窗按平台展示真实凭证 label（FE14）",
+      "ok": true,
+      "detail": [
+        "平台",
+        "备注",
+        "录入方式",
+        "* SESSDATA",
+        "* bili_jct",
+        "buvid3",
+        "DedeUserID",
+        "ac_time_value (refresh_token)"
+      ]
+    },
+    {
+      "name": "素材库显示「按意思搜」入口",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "模型接入「工作分配」含「素材库检索」分组",
+      "ok": true,
+      "detail": 1
+    },
+    {
+      "name": "AI 接入 → 调用日志 渲染出真实行",
+      "ok": true,
+      "detail": 50
+    },
+    {
+      "name": "页面 overview@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "overview",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "总览",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 accounts@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "accounts",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "账号中心",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 followed@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "followed",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "关注列表",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 crawl@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "crawl",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "关键词采集",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 assets@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "assets",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "素材库",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 pipeline@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "pipeline",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "处理队列",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 models@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "models",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "模型接入",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 ai@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "ai",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "AI 接入",
+        "overflow": false
+      }
+    },
+    {
+      "name": "页面 settings@390 渲染且无横向溢出",
+      "ok": true,
+      "detail": {
+        "view": "settings",
+        "label": "390",
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "h1": "系统设置",
+        "overflow": false
+      }
+    },
+    {
+      "name": "新建账号弹窗按平台展示真实凭证 label（FE14）",
+      "ok": true,
+      "detail": [
+        "平台",
+        "备注",
+        "录入方式",
+        "* SESSDATA",
+        "* bili_jct",
+        "buvid3",
+        "DedeUserID",
+        "ac_time_value (refresh_token)"
+      ]
+    }
+  ],
+  "console_errors": [],
+  "known_avatar_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "screenshots": [
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-overview.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-accounts.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-followed.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-crawl.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-assets.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-pipeline.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-models.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-ai.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-settings.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-accounts-credential-labels.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-models-assignments.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/1440-ai-call-logs.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/390-overview.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/390-assets.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/390-models.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/390-ai.png",
+    "docs/plans/evidence/2026-12-16-release-v1.0.41/release/390-accounts-credential-labels.png"
+  ],
+  "version": {
+    "app_version": "v1.0.41",
+    "git_commit": "1c51168d065a992be2fca3fbc4ab4e642a022409",
+    "build_time": "2026-12-16T19:49:05Z",
+    "version_source": "release_image",
+    "db_revision": "0044",
+    "db_head": "0044",
+    "db_in_sync": true
+  },
+  "pages": [
+    {
+      "view": "overview",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "总览",
+      "overflow": false
+    },
+    {
+      "view": "accounts",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "账号中心",
+      "overflow": false
+    },
+    {
+      "view": "followed",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "关注列表",
+      "overflow": false
+    },
+    {
+      "view": "crawl",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "关键词采集",
+      "overflow": false
+    },
+    {
+      "view": "assets",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "素材库",
+      "overflow": false
+    },
+    {
+      "view": "pipeline",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "处理队列",
+      "overflow": false
+    },
+    {
+      "view": "models",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "模型接入",
+      "overflow": false
+    },
+    {
+      "view": "ai",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "AI 接入",
+      "overflow": false
+    },
+    {
+      "view": "settings",
+      "label": "1440",
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "h1": "系统设置",
+      "overflow": false
+    },
+    {
+      "view": "overview",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "总览",
+      "overflow": false
+    },
+    {
+      "view": "accounts",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "账号中心",
+      "overflow": false
+    },
+    {
+      "view": "followed",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "关注列表",
+      "overflow": false
+    },
+    {
+      "view": "crawl",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "关键词采集",
+      "overflow": false
+    },
+    {
+      "view": "assets",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "素材库",
+      "overflow": false
+    },
+    {
+      "view": "pipeline",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "处理队列",
+      "overflow": false
+    },
+    {
+      "view": "models",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "模型接入",
+      "overflow": false
+    },
+    {
+      "view": "ai",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "AI 接入",
+      "overflow": false
+    },
+    {
+      "view": "settings",
+      "label": "390",
+      "scrollWidth": 390,
+      "innerWidth": 390,
+      "h1": "系统设置",
+      "overflow": false
+    }
+  ],
+  "accounts_dialog_labels": [
+    "平台",
+    "备注",
+    "录入方式",
+    "* SESSDATA",
+    "* bili_jct",
+    "buvid3",
+    "DedeUserID",
+    "ac_time_value (refresh_token)"
+  ]
+}
