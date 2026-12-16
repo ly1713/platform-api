@@ -1,0 +1,29 @@
+
+============================================================
+PASS 版本接口可用且 app_version = v1.0.39
+PASS 数据库迁移已同步（db_in_sync=true）
+PASS 调用日志渲染出行
+PASS 折叠态每行 ≤ 90px
+PASS 结果列全是中文结果（成功/失败/被拒绝），不是 ok/error/denied
+PASS 「谁在调」不是裸数字 Key 编号
+PASS 主行参数没有 None 或 key=value 原始串
+PASS 耗时是人话（毫秒 / 秒 / 不到 1 毫秒）
+PASS 点行能展开详情
+PASS 展开行 ≤ 280px 且不超过视口三分之一
+PASS 展开区没有横向溢出
+PASS 展开区列出工具标识 / 原始参数 / 调用方 / 记录编号
+PASS 再点收起，详情行消失
+PASS 按 Key 筛选：只剩这把 Key 的记录
+PASS 点下拉框的清除按钮也能恢复
+PASS 390px 下整页没有横向溢出
+PASS 390px 下表格在自己的容器里横向滚动
+PASS 390px 下展开详情不横向溢出
+SKIP 带名字的 Key / 种子记录断言 — 只读模式未造数据
+SKIP 失败记录有解释 — 当前日志里没有失败记录
+SKIP 被拒绝记录有解释 — 当前日志里没有被拒绝记录
+SKIP 按结果筛选：只剩所选结果 — 当前日志只有一个结果或没有记录，无法筛出子集
+SKIP 筛选为空时给出空态说明和「清除筛选」 — 未应用结果筛选
+============================================================
+18/18 通过 · console_errors=0 page_errors=0 api_5xx=0
+证据：/www/wwwroot/xsai-workbench/platform-api/docs/plans/evidence/2026-12-16-release-v1.0.39/call-log/report.json
+ACCEPTANCE_RESULT=PASS

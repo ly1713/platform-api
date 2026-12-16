@@ -1,0 +1,15 @@
+backup=.env.bak-v1.0.39-20261216T015953Z
+--- version ---
+{"app_version":"v1.0.38","git_commit":"7c0e3627721dd9cfb508140d29c9b5c2089bdd99","build_time":"2026-12-15T16:36:03Z","version_source":"release_image","db_revision":"0040","db_head":"0040","db_in_sync":true}
+--- ps ---
+SERVICE            IMAGE                                         STATUS
+db                 postgres:17-alpine                            Up 7 days (healthy)
+platform-api       ghcr.io/ly1713/platform-api:v1.0.38           Up 9 hours (healthy)
+platform-updater   ghcr.io/ly1713/platform-api-updater:v1.0.38   Up 9 hours (healthy)
+platform-worker    ghcr.io/ly1713/platform-api:v1.0.38           Up 9 hours
+--- env pins ---
+PLATFORM_VERSION=v1.0.38
+PLATFORM_UPDATER_VERSION=v1.0.38
+--- image digests ---
+[ghcr.io/ly1713/platform-api:v1.0.38] sha256:532005a6cc8c845b8d76aa650fd3276a5a06ce37c08dc1bd899705dc7c9eef57
+[ghcr.io/ly1713/platform-api-updater:v1.0.38] sha256:20aa574f6dc4799ab7b2f2e8ab6c54fff169504f5d337c76160eac90033dfebb

@@ -1,0 +1,2 @@
+logout_status=200
+after_logout_accounts_status=401

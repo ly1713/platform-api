@@ -1,0 +1,58 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+{"app_version":"v1.0.39","git_commit":"398d862f5e6e0c42bc24f1c30b5001ef22230bdc","build_time":"2026-12-15T22:16:14Z","version_source":"release_image","db_revision":"0044","db_head":"0044","db_in_sync":true}
+
+--- ps ---
+NAME                              IMAGE                                         COMMAND                   SERVICE            CREATED              STATUS                    PORTS
+platform-api-db-1                 postgres:17-alpine                            "docker-entrypoint.s…"   db                 7 days ago           Up 7 days (healthy)       5432/tcp
+platform-api-platform-api-1       ghcr.io/ly1713/platform-api:v1.0.39           "./docker-entrypoint…"   platform-api       About a minute ago   Up 55 seconds (healthy)   0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-platform-updater-1   ghcr.io/ly1713/platform-api-updater:v1.0.39   "uvicorn app.updater…"   platform-updater   About a minute ago   Up 33 seconds (healthy)   9100/tcp
+platform-api-platform-worker-1    ghcr.io/ly1713/platform-api:v1.0.39           "./docker-entrypoint…"   platform-worker    About a minute ago   Up 33 seconds             9100/tcp
+--- api logs tail ---
+platform-api-1  | [entrypoint] 执行数据库迁移：alembic upgrade head
+platform-api-1  | INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+platform-api-1  | INFO  [alembic.runtime.migration] Will assume transactional DDL.
+platform-api-1  | INFO  [alembic.runtime.migration] Running upgrade 0040 -> 0041, 任务/工作流/告警的业务身份约束
+platform-api-1  | INFO  [alembic.runtime.migration] Running upgrade 0041 -> 0042, 星算供应商按外部账号身份唯一
+platform-api-1  | INFO  [alembic.runtime.migration] Running upgrade 0042 -> 0043, 视频理解置信度允许为空（外部回传未知 ≠ 0）
+platform-api-1  | INFO  [alembic.runtime.migration] Running upgrade 0043 -> 0044, 嵌入规格（EmbeddingSpec）+ 活动运行唯一约束
+platform-api-1  | INFO:     Started server process [1]
+platform-api-1  | INFO:     Waiting for application startup.
+platform-api-1  | 2026-12-16 02:13:04,666 INFO platform.startup 旧模型配置：未发现旧版 llm_* 配置
+platform-api-1  | 2026-12-16 02:13:04,685 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+platform-api-1  | 2026-12-16 02:13:04,685 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+platform-api-1  | 2026-12-16 02:13:04,685 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+platform-api-1  | 2026-12-16 02:13:04,685 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+platform-api-1  | 2026-12-16 02:13:04,685 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+platform-api-1  | 2026-12-16 02:13:04,687 INFO apscheduler.scheduler Added job "check_all_accounts" to job store "default"
+platform-api-1  | 2026-12-16 02:13:04,687 INFO apscheduler.scheduler Added job "enqueue_due_subscriptions" to job store "default"
+platform-api-1  | 2026-12-16 02:13:04,687 INFO apscheduler.scheduler Added job "enqueue_due_crawl_tasks" to job store "default"
+platform-api-1  | 2026-12-16 02:13:04,687 INFO apscheduler.scheduler Added job "cleanup_browser_sessions" to job store "default"
+platform-api-1  | 2026-12-16 02:13:04,687 INFO apscheduler.scheduler Added job "cleanup_fetch_cache" to job store "default"
+platform-api-1  | 2026-12-16 02:13:04,687 INFO apscheduler.scheduler Scheduler started
+platform-api-1  | 2026-12-16 02:13:04,687 INFO platform.scheduler 调度器已启动，体检间隔 15 分钟
+platform-api-1  | INFO:     Application startup complete.
+platform-api-1  | INFO:     Uvicorn running on http://0.0.0.0:9100 (Press CTRL+C to quit)
+platform-api-1  | INFO:     192.168.2.11:64877 - "GET /api/events/stream?last_event_id=11591 HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:34330 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:34342 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:55620 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:55630 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:49672 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:49688 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     127.0.0.1:57154 - "GET /api/auth/status HTTP/1.1" 200 OK
+platform-api-1  | INFO:     172.25.0.1:40208 - "GET /api/system/version HTTP/1.1" 200 OK
+--- worker logs tail ---
+platform-worker-1  | [entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+platform-worker-1  | 2026-12-16 02:13:19,149 INFO platform.worker worker 启动，车道：长任务 1 槽（transcribe, understand_video），短任务 3 槽（analyze, breakdown, crawl, delete_asset, download, embed_assets, fetch_comments, probe_model, refresh_metrics, sync）
+platform-worker-1  | 2026-12-16 02:13:20,128 INFO platform.worker 旧模型配置：未发现旧版 llm_* 配置
+platform-worker-1  | /srv/app/workers/runner.py:333: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+platform-worker-1  |   hb.value = datetime.utcnow().isoformat()
+platform-worker-1  | /srv/app/workers/runner.py:278: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+platform-worker-1  |   hb.value = _dt.utcnow().isoformat()
+--- updater logs tail ---
+platform-updater-1  | INFO:     Started server process [1]
+platform-updater-1  | INFO:     Waiting for application startup.
+platform-updater-1  | INFO:     Application startup complete.
+platform-updater-1  | INFO:     Uvicorn running on http://0.0.0.0:9200 (Press CTRL+C to quit)
+platform-updater-1  | INFO:     127.0.0.1:59412 - "GET /health HTTP/1.1" 200 OK
+platform-updater-1  | INFO:     127.0.0.1:32778 - "GET /health HTTP/1.1" 200 OK

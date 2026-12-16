@@ -1,0 +1,2 @@
+checks=29 failed=0 passed=True
+evidence: docs/plans/evidence/2026-12-16-release-v1.0.39/semantic

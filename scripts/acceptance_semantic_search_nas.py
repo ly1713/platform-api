@@ -35,6 +35,7 @@ CHROME = os.environ.get(
     "/home/ztb/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome",
 )
 EXPECTED_VERSION = os.environ.get("ACCEPTANCE_VERSION", "v1.0.37")
+EXPECTED_DB_REVISION = os.environ.get("ACCEPTANCE_EXPECT_DB_REVISION", "0040")
 
 
 async def _api(page, method: str, path: str, body: dict | None = None):
@@ -146,8 +147,10 @@ async def main() -> int:
             ver = (await _api(page, "GET", "/api/system/version"))["data"] or {}
             check(f"实例版本是 {EXPECTED_VERSION}",
                   ver.get("app_version") == EXPECTED_VERSION, ver.get("app_version"))
-            check("数据库与代码同版本（db_revision=0040）",
-                  ver.get("db_in_sync") is True and ver.get("db_revision") == "0040",
+            check(f"数据库与代码同版本（db_revision={EXPECTED_DB_REVISION}）",
+                  ver.get("db_in_sync") is True
+                  and ver.get("db_revision") == EXPECTED_DB_REVISION
+                  and ver.get("db_head") == EXPECTED_DB_REVISION,
                   {"db_in_sync": ver.get("db_in_sync"),
                    "db_revision": ver.get("db_revision"),
                    "db_head": ver.get("db_head")})

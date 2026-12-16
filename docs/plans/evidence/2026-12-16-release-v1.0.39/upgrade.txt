@@ -1,0 +1,31 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+9:PLATFORM_VERSION=v1.0.38
+23:PLATFORM_UPDATER_VERSION=v1.0.38
+--- after pin ---
+9:PLATFORM_VERSION=v1.0.39
+23:PLATFORM_UPDATER_VERSION=v1.0.39
+--- image digests ---
+[ghcr.io/ly1713/platform-api:v1.0.39] ghcr.io/ly1713/platform-api@sha256:b2cf88777b1baf3d130516ee44d861acf6d123d1a94cf38e1507dbaa4fcaaac9
+[ghcr.io/ly1713/platform-api-updater:v1.0.39] ghcr.io/ly1713/platform-api-updater@sha256:d8cfab7c1e1776738b2c43eb3352c28402a1ca5e1f8ad07634014ce5fe750870
+--- up -d ---
+ Container platform-api-db-1  Running
+ Container platform-api-platform-api-1  Recreate
+ Container platform-api-platform-api-1  Recreated
+ Container platform-api-platform-worker-1  Recreate
+ Container platform-api-platform-updater-1  Recreate
+ Container platform-api-platform-updater-1  Recreated
+ Container platform-api-platform-worker-1  Recreated
+ Container platform-api-db-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Starting
+ Container platform-api-platform-api-1  Started
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-db-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-worker-1  Starting
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-updater-1  Starting
+ Container platform-api-platform-worker-1  Started
+ Container platform-api-platform-updater-1  Started

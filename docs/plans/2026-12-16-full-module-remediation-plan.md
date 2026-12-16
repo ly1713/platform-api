@@ -350,7 +350,7 @@
 
 ## 四、发现到机制映射
 
-> **关闭状态（2026-12-16 Phase 8 本地验收）**：80 条唯一发现（`SEC1≡MOD1`、`SEC2≡MOD2`，表中 82 行为去重前映射）已逐条落地根因机制并补齐回归证据；证据列给出对应自动化测试。架构护栏 `tests/architecture` + `tests/test_egress_boundary.py` 共 `25 passed`，`baselines.py` 白名单全部为空。
+> **关闭状态（2026-12-16 本地验收 + 发布 v1.0.39 + fnOS NAS 真机验收通过）**：80 条唯一发现（`SEC1≡MOD1`、`SEC2≡MOD2`，表中 82 行为去重前映射）已逐条落地根因机制并补齐回归证据；证据列给出对应自动化测试。架构护栏 `tests/architecture` + `tests/test_egress_boundary.py` 共 `25 passed`，`baselines.py` 白名单全部为空。已发布 `v1.0.39`（CI run `49697115539` success），NAS 升级后 `/api/system/version` 为 `v1.0.39` / commit `398d862f5e6e0c42bc24f1c30b5001ef22230bdc` / `db_revision=0044` / `db_in_sync=true`；真机只读验收 `acceptance_release_nas.py` 41/41、`acceptance_call_log_readability.py` 18/18（只读模式 5 项 SKIP）、`acceptance_semantic_search_nas.py` 29/29，证据见 `docs/plans/evidence/2026-12-16-release-v1.0.39/`。生产 NAS 未执行故障回滚演练（避免影响线上数据，回滚路径由自动化测试覆盖）。
 
 
 ### 安全（M1）
@@ -531,14 +531,21 @@
 ### Phase 8：全量验收与发布
 - [已完成 · 本地验收] 跑全量 pytest、前端 check/lint/test、架构护栏清零。
 - [已完成 · 本地验收] 按根因逐条对照 80 条发现勾销，更新 known-issues 与本节映射表证据列。
-- [待用户明确确认] 发布新版本（按仓库规则，发布是用户授权动作，不自动执行）。
-- [发布后执行] 按 CLAUDE.md 在 fnOS NAS 更新并真机验收（版本、`db_in_sync`、关键端点和一次真实升级/回滚演练）。
+- [已完成 · 已发布] 用户确认后发布 `v1.0.39`（tag commit `398d862f5e6e0c42bc24f1c30b5001ef22230bdc`；GitHub Actions run `49697115539` success；Release https://github.com/ly1713/platform-api/releases/tag/v1.0.39）。
+- [已完成 · NAS 真机验收] 按 CLAUDE.md 在 fnOS NAS 升级到 `v1.0.39` 并真机验收（版本、`db_in_sync`、关键端点和真实浏览器事件）；真实升级已完成，生产 NAS 未执行故障回滚演练（避免破坏线上数据，回滚路径由自动化测试覆盖）。
 
 **本地验收结果（2026-12-16）**
 - 后端全量：`pytest tests/ -q` → **2135 passed, 2 skipped, 43 warnings in 282.85s**。
 - 架构护栏：`pytest tests/architecture tests/test_egress_boundary.py -q` → **25 passed**；`tests/architecture/baselines.py` 全部白名单为空。
 - 前端：`bun run check` 通过、`bun run lint` 通过、`bun test` → **10 pass / 0 fail / 56 expect() / 7 files**。
-- 说明：以上为本地自动化验收；真实浏览器/NAS 真机验收须在发布并确认版本后执行，当前不标记完成。
+- 说明：以上为本地自动化验收；发布后的 NAS 真机验收结果见下。
+
+**发布与 NAS 真机验收结果（2026-12-16）**
+- 发布版本：`v1.0.39`（按仓库规则取最高已发布 `v1.0.38` 的 patch + 1）；镜像 digest：`platform-api` `sha256:b2cf88777b1baf3d130516ee44d861acf6d123d1a94cf38e1507dbaa4fcaaac9`，`platform-api-updater` `sha256:d8cfab7c1e1776738b2c43eb3352c28402a1ca5e1f8ad07634014ce5fe750870`。
+- NAS：`.env` 已 pin `PLATFORM_VERSION=v1.0.39` / `PLATFORM_UPDATER_VERSION=v1.0.39`（备份 `.env.bak-v1.0.39-20261216T015953Z`）；`db`、`platform-api`、`platform-worker`、`platform-updater` 全部运行 `v1.0.39`，健康检查通过；启动日志完成 `0040 -> 0044` 迁移，无 ERROR/traceback。
+- 版本接口：`/api/system/version` → `app_version=v1.0.39`、`git_commit=398d862f5e6e0c42bc24f1c30b5001ef22230bdc`、`db_revision=0044`、`db_head=0044`、`db_in_sync=true`。
+- 真机只读验收：`acceptance_release_nas.py` **41/41**（9 页面 × 2 视口、17 张截图，console_errors/page_errors/api_5xx 均为 0，FE14 凭证 label 实测为 `SESSDATA` / `bili_jct`）；`acceptance_call_log_readability.py` **18/18**（只读模式 5 项 SKIP：未造种子数据/无失败或拒绝记录）；`acceptance_semantic_search_nas.py` **29/29**（生产未配置嵌入模型是既定状态：10123 条素材、未建索引；验证未配置态提示、409 文案与 390px 布局）。
+- 证据目录：`/www/wwwroot/xsai-workbench/platform-api/docs/plans/evidence/2026-12-16-release-v1.0.39/`（含 `pre-upgrade.txt`、`upgrade.txt`、`post-upgrade-health.txt`、`release-acceptance.txt`、`call-log-acceptance.txt`、`semantic-acceptance.txt`、`logout.txt` 及 `release/`、`call-log/`、`semantic/` 的 `report.json` 与截图）。
 
 ---
 
@@ -592,4 +599,4 @@
 3. 关键真机场景：operate Key 访问供应商凭证端点被拒；切换嵌入模型后语义搜索正确并显示需重建；stale 任务能关闭步骤；外部拆解停 parked 且人工触发可完成；重扫冲突返回 409 不破坏会话；升级失败自动回滚且服务在线；备份恢复中断不丢原数据。
 4. 发布后在 fnOS NAS 更新并用真实端点/真实数据/真实浏览器事件验收，记录命令输出与截图（是否发版由用户确认）。
 
-> **当前状态（2026-12-16）**：标准 1、2 已由本地自动化验收满足；标准 3 中可自动化的崩溃/冲突/回滚场景已由回归测试覆盖，真实浏览器与 NAS 真机场景以及标准 4 待用户确认发布后执行，执行前不标记为完成。
+> **当前状态（2026-12-16）**：标准 1、2 已由本地自动化验收满足；标准 3 中可自动化的崩溃/冲突/回滚场景已由回归测试覆盖；标准 4 已在发布 `v1.0.39` 后于 fnOS NAS 完成（`/api/system/version` 为 `v1.0.39` / `db_revision=0044` / `db_in_sync=true`；真机只读验收 release 41/41、call-log 18/18、semantic 29/29，无 console/page error/5xx）。生产 NAS 的故障回滚演练未执行（避免影响线上数据，回滚路径由自动化测试覆盖）。
