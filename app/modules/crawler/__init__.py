@@ -9,7 +9,7 @@ import logging
 from app.modules.crawler import client as _client
 
 # 已抽离为纯 Python 抓取的平台（现覆盖全部支持的采集平台）
-_NATIVE = {"bilibili", "douyin", "xhs", "kuaishou", "zhihu", "youtube", "x"}
+_NATIVE = {"bilibili", "douyin", "xhs", "kuaishou", "zhihu", "youtube", "x", "reddit"}
 
 _logger = logging.getLogger("platform.crawl")
 

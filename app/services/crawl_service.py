@@ -80,6 +80,14 @@ def _account_cookie(account: PlatformAccount | None) -> str:
     return cred.get("cookie", "")
 
 
+def _account_credential(account: PlatformAccount | None) -> dict:
+    """账号凭证明文 dict（供分字段凭证的平台使用，如 Reddit OAuth）；无凭证返回空 dict。"""
+    if account is None or account.credential is None:
+        return {}
+    cred = decrypt_credential(account.credential.ciphertext)
+    return cred if isinstance(cred, dict) else {}
+
+
 # ============================================================
 # 试搜（只读，不落库）
 # ============================================================
@@ -364,6 +372,7 @@ async def search_platform(
                     limit=limit,
                     with_comments=False,
                     cookie=_account_cookie(account),
+                    credential=_account_credential(account),
                 ),
                 timeout=timeout,
             )
@@ -590,6 +599,7 @@ async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None
             limit=task.limit_per_run,
             with_comments=False,
             cookie=cookie,
+            credential=_account_credential(account),
         )
     except PlatformAuthError as exc:
         account.status = "expired"

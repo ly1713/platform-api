@@ -85,7 +85,13 @@ async def fetch_douyin_metrics(aweme_id: str, cookie: str) -> dict | None:
     }
 
 
-async def fetch_metrics(platform: str, external_id: str, cookie: str, extra: dict | None = None) -> dict | None:
+async def fetch_metrics(
+    platform: str,
+    external_id: str,
+    cookie: str,
+    extra: dict | None = None,
+    credential: dict | None = None,
+) -> dict | None:
     """统一入口：不支持的平台返回 None。"""
     if platform == "bilibili":
         return await fetch_bilibili_metrics(external_id, _bili_credential(cookie))
@@ -107,6 +113,10 @@ async def fetch_metrics(platform: str, external_id: str, cookie: str, extra: dic
         from app.modules.x import fetch_metrics_x
 
         return await fetch_metrics_x(external_id, cookie, extra)
+    if platform == "reddit":
+        from app.modules.reddit import fetch_metrics_reddit
+
+        return await fetch_metrics_reddit(external_id, credential or {})
     return None
 
 

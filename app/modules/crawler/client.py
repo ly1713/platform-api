@@ -17,6 +17,7 @@ from app.modules.crawler.kuaishou import search_kuaishou
 from app.modules.crawler.zhihu import search_zhihu
 from app.modules.x import search_x
 from app.modules.youtube import search_youtube
+from app.modules.reddit import search_reddit
 from app.modules.platform_http import (
     PlatformApiError,
     PlatformAuthError,
@@ -216,6 +217,7 @@ _SEARCHERS = {
     "zhihu": search_zhihu,
     "youtube": search_youtube,
     "x": search_x,
+    "reddit": search_reddit,
 }
 
 # 这些平台的关键词搜索匿名可用，不强制要求 Cookie（有 Cookie 会一并带上）。
@@ -330,6 +332,15 @@ async def search(
     fn = _SEARCHERS.get(platform)
     if fn is None:
         raise ValueError(f"暂不支持纯 Python 抓取的平台: {platform}（可走 browser_runtime 兜底）")
+    if platform == "reddit":
+        # Reddit 走 OAuth 五字段凭证（credential dict），不使用整段 Cookie。
+        if not isinstance(credential, dict) or not credential:
+            raise PlatformAuthError(
+                "reddit 抓取需要有效的 Reddit OAuth 凭证"
+                "（client_id/client_secret/username/password）",
+                platform=platform,
+            )
+        return await fn(keyword, credential, limit, sort)
     if not cookie and platform not in _ANONYMOUS_SEARCH_PLATFORMS:
         raise PlatformAuthError(f"{platform} 抓取需要有效 Cookie，请先在账号中心登录该平台", platform=platform)
     return await fn(keyword, cookie, limit, sort)

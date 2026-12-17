@@ -69,7 +69,7 @@ def _follow_body(acc, **extra):
     return body
 
 
-@pytest.mark.parametrize("platform", ["bilibili", "douyin", "xhs", "zhihu", "youtube", "x"])
+@pytest.mark.parametrize("platform", ["bilibili", "douyin", "xhs", "zhihu", "youtube", "x", "reddit"])
 def test_follow_creator_accepts_all_creator_platforms(client, session, platform):
     acc = _account(session, platform=platform)
 

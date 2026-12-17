@@ -603,6 +603,17 @@ def _content_cookie(db: Session, content: ContentItem) -> str:
     return _account_cookie(account)
 
 
+def _content_credential(db: Session, content: ContentItem) -> dict:
+    """取内容所属账号的凭证明文 dict（分字段凭证平台用）；系统账号/无凭证返回空 dict。"""
+    from app.models import PlatformAccount
+    from app.services.crawl_service import _account_credential
+
+    account = db.get(PlatformAccount, content.account_id)
+    if account is None or account.is_system or account.status != "active":
+        return {}
+    return _account_credential(account)
+
+
 def _ts_to_dt(ts) -> datetime | None:
     try:
         return datetime.utcfromtimestamp(int(ts)) if ts else None
@@ -679,10 +690,15 @@ async def handle_refresh_metrics(db: Session, payload: dict) -> None:
     if content is None:
         return
     cookie = _content_cookie(db, content)
-    if not cookie:
+    credential = _content_credential(db, content)
+    if not cookie and not credential:
         raise ValueError(f"{content.platform} 无在线账号，无法刷新指标")
     metrics = await content_metrics.fetch_metrics(
-        content.platform, content.external_id, cookie, getattr(content, "extra", None)
+        content.platform,
+        content.external_id,
+        cookie,
+        getattr(content, "extra", None),
+        credential=credential,
     )
     if not metrics:
         raise ValueError(f"{content.platform} 暂不支持指标刷新或返回为空")

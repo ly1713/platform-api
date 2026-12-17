@@ -63,7 +63,7 @@ def _account_refresh_lock(account_id: int) -> asyncio.Lock:
     return lock
 
 
-_PLATFORMS = {"bilibili", "douyin", "youtube", "x"}
+_PLATFORMS = {"bilibili", "douyin", "youtube", "x", "reddit"}
 
 # 逐条补粉丝/获赞的上限（避免关注几百人时刷新过慢；超出留 0，UI 显示 —）
 #
