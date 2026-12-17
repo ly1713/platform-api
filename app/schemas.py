@@ -940,6 +940,9 @@ class KeywordSearchItem(BaseModel):
     cover_url: str = ""
     # 指标各家给的不全（抖音有收藏/分享、B站只有播放/点赞/评论），缺省即 None。
     metrics: dict = {}
+    # 该账号是否已把作者加入关注列表（按当前搜索账号判断；归档不算）。
+    followed: bool = False
+    followed_creator_id: int | None = None
 
 
 class KeywordSearchOut(BaseModel):
@@ -950,6 +953,10 @@ class KeywordSearchOut(BaseModel):
     account_name: str = ""
     count: int
     items: list[KeywordSearchItem]
+    # 搜索风控底座：是否命中缓存、本次预估消耗的上游页数、冷却/截断提示。
+    cached: bool = False
+    pages: int = 0
+    warning: str = ""
 
 
 class CrawledContentOut(BaseModel):

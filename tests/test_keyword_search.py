@@ -214,8 +214,8 @@ async def test_search_platform_rejects_blank_keyword(session, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_search_platform_turns_scrape_failure_into_502(session, monkeypatch):
-    """平台侧炸了（风控/签名/网络）要变成可读的 502，不是裸 500。"""
+async def test_search_platform_turns_scrape_failure_into_structured_error(session, monkeypatch):
+    """平台侧风控要变成带错误码/Retry-After 的 503，不是裸 500，也不是可立刻重试的 502。"""
     from app.modules import crawler
     from app.services.crawl_service import KeywordSearchError, search_platform
 
@@ -229,7 +229,10 @@ async def test_search_platform_turns_scrape_failure_into_502(session, monkeypatc
     with pytest.raises(KeywordSearchError) as exc:
         await search_platform(session, platform="bilibili", keyword="x")
 
-    assert exc.value.status_code == 502
+    assert exc.value.status_code == 503
+    assert exc.value.code == "PLATFORM_RISK_CONTROL"
+    assert exc.value.retryable is True
+    assert exc.value.retry_after_seconds and exc.value.retry_after_seconds > 0
     assert "-412" in str(exc.value)
 
 

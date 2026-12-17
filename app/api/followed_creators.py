@@ -13,6 +13,7 @@
 
 接口：
 - GET    /api/followed-creators            列出我关注的博主（``archived=true`` 列归档）
+- POST   /api/followed-creators            关注一个博主（可来自搜索结果；幂等，归档行会复原）
 - POST   /api/followed-creators/refresh    从平台拉关注列表并入库（带缓存 + 风控冷却）
 - PUT    /api/followed-creators/{id}       {sync_enabled, sync_videos, full_sync} → 写订阅
 - POST   /api/followed-creators/{id}/sync  立即同步
@@ -26,16 +27,20 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import schemas
 from app.core import fetch_cache, security
 from app.core.crypto import decrypt_credential
 from app.db import get_db
+from app.domain.capabilities import capability_for, supported_source_types
+from app.domain.subscription_switches import set_sync_intent
 from app.models import ContentSource, CreatorProfile, PlatformAccount, Subscription
 from app.modules import get_adapter
 from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
 from app.services.foundation import follower_count_of, upsert_creator
+from app.services.subscription_service import find_exact
 from app.application.commands.sync import SyncCommandError, enqueue_sync
 from app.core.authz import Action, require
 
@@ -180,6 +185,179 @@ def list_followed_creators(
 ):
     return list_followed_creators_projection(
         db, platform=platform, account_id=account_id, archived=archived
+    )
+
+
+class FollowCreatorIn(BaseModel):
+    platform: str
+    author_id: str
+    author_name: str = ""
+    # 不传/0 时自动选该平台一个可用账号；传入必须是同平台的 active 非系统账号。
+    account_id: int | None = None
+    # 默认只建立关注关系（不拉视频）；显式 true 才开启「同步并下载」，与页面开关语义一致。
+    sync_videos: bool = False
+
+
+def _resolve_follow_account(
+    db: Session, platform: str, account_id: int | None
+) -> PlatformAccount:
+    if account_id:
+        account = db.get(PlatformAccount, account_id)
+        if account is None:
+            raise HTTPException(status_code=404, detail="账号不存在")
+        if account.platform != platform:
+            raise HTTPException(
+                status_code=422,
+                detail=f"账号 #{account_id} 属于 {account.platform}，与要关注的平台 {platform} 不一致",
+            )
+        if account.is_system or account.status != "active":
+            raise HTTPException(status_code=422, detail="账号已停用、系统账号或不可用，无法关注博主")
+        return account
+    account = db.scalar(
+        select(PlatformAccount)
+        .where(
+            PlatformAccount.platform == platform,
+            PlatformAccount.status == "active",
+            PlatformAccount.is_system.is_(False),
+        )
+        .order_by(PlatformAccount.sync_enabled.desc(), PlatformAccount.id)
+    )
+    if account is None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"没有可用于关注博主的 {platform} 账号，请先在账号中心登录并保持账号在线",
+        )
+    return account
+
+
+def _reactivate_creator_sources(db: Session, subscription_id: int) -> None:
+    sources = db.scalars(
+        select(ContentSource).where(ContentSource.subscription_id == subscription_id)
+    ).all()
+    for source in sources:
+        source.active = True
+
+
+def follow_creator_projection(
+    db: Session,
+    *,
+    platform: str,
+    author_id: str,
+    author_name: str = "",
+    account_id: int | None = None,
+    sync_videos: bool = False,
+) -> dict:
+    """关注一个博主（搜索结果 → 关注列表/追更写路径的纯业务函数）。
+
+    - 只支持能力清单里具备 ``creator`` 来源的平台（B站/抖音/小红书/知乎）；
+      快手等只能关键词采集的平台返回可读 422，不静默建一条永远不会同步的订阅。
+    - ``(account_id, 'creator', author_id)`` 有唯一约束：已有活跃行直接复用并确保
+      ``enabled=True``，已归档行按用户显式关注意图复原（同时重新启用来源关系）；
+      重复调用幂等，不覆盖用户自定义标题，也不会把已开的视频同步关掉。
+    - 只有显式传 ``sync_videos=True`` 才调用 ``set_sync_intent`` 同时打开
+      ``sync_videos`` 与 ``auto_download``，避免只拉不下载的孤儿内容。
+    - 同时按 ``(platform, author_id)`` upsert ``creator_profile``，关注列表立刻有
+      昵称可显示；资料失败不影响订阅关系本身。
+    """
+    platform = (platform or "").strip().lower()
+    cap = capability_for(platform)
+    if cap is None:
+        raise HTTPException(
+            status_code=422,
+            detail=f"未知平台 {platform!r}，支持按博主关注的平台：bilibili / douyin / xhs / zhihu",
+        )
+    if "creator" not in supported_source_types(platform):
+        raise HTTPException(
+            status_code=422,
+            detail=f"{cap.label}暂不支持按博主关注/追更，只能在关键词采集里查看内容",
+        )
+    author_id = str(author_id or "").strip()
+    if not author_id:
+        raise HTTPException(
+            status_code=422, detail="author_id 不能为空（请使用搜索结果里的 author_id）"
+        )
+    if len(author_id) > 128:
+        raise HTTPException(status_code=422, detail="author_id 过长（最多 128 字符）")
+    author_name = str(author_name or "").strip()
+
+    account = _resolve_follow_account(db, platform, account_id)
+    account_pk = account.id
+
+    last_exc: IntegrityError | None = None
+    for attempt in range(2):
+        existing = find_exact(db, account_pk, "creator", author_id)
+        if existing is not None:
+            sub = existing
+            if sub.deleted_at is not None:
+                # 显式关注 = 用户主动要重新建立关系，归档行直接复原而不是报 409。
+                sub.deleted_at = None
+                _reactivate_creator_sources(db, sub.id)
+            sub.enabled = True
+            if author_name and (not sub.title or sub.title == sub.remote_id):
+                sub.title = author_name[:256]
+            if sync_videos:
+                set_sync_intent(sub, on=True)
+            profile = upsert_creator(db, platform, author_id, author_name=author_name)
+            try:
+                db.commit()
+            except IntegrityError as exc:
+                db.rollback()
+                last_exc = exc
+                if attempt == 0:
+                    continue
+                break
+            db.refresh(sub)
+            if profile is not None:
+                db.refresh(profile)
+            return _out(sub, profile)
+
+        sub = Subscription(
+            account_id=account_pk,
+            platform=platform,
+            source_type="creator",
+            remote_id=author_id,
+            title=(author_name or author_id)[:256],
+            enabled=True,
+        )
+        if sync_videos:
+            set_sync_intent(sub, on=True)
+        db.add(sub)
+        try:
+            db.flush()
+        except IntegrityError as exc:
+            # 并发：另一个请求刚插入同一 (account, 'creator', author_id)。
+            # 回滚后下一轮会读到那一行并复用，保持幂等。
+            db.rollback()
+            last_exc = exc
+            if attempt == 0:
+                continue
+            break
+        profile = upsert_creator(db, platform, author_id, author_name=author_name)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            last_exc = exc
+            if attempt == 0:
+                continue
+            break
+        db.refresh(sub)
+        if profile is not None:
+            db.refresh(profile)
+        return _out(sub, profile)
+
+    raise HTTPException(status_code=409, detail="关注创建冲突，请刷新后重试") from last_exc
+
+
+@router.post("", response_model=schemas.FollowedCreatorOut, dependencies=[Depends(require(Action.FOLLOWED_CREATOR_MANAGE))])
+def follow_creator(body: FollowCreatorIn, db: Session = Depends(get_db)):
+    return follow_creator_projection(
+        db,
+        platform=body.platform,
+        author_id=body.author_id,
+        author_name=body.author_name,
+        account_id=body.account_id,
+        sync_videos=body.sync_videos,
     )
 
 

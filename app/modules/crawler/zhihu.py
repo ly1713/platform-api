@@ -92,7 +92,9 @@ def _normalize_item(item: dict) -> dict | None:
         "content_type": _TYPE_MAP[content_type],
         "title": _clean(title),
         "author_name": author.get("name") or "",
-        "author_id": str(author.get("id") or author.get("url_token") or ""),
+        # 知乎按博主抓取用的是 /people/{url_token}，关注也复用同一个 id；
+        # 优先 url_token，避免搜索结果拿到内部 id 后订阅抓不到内容。
+        "author_id": str(author.get("url_token") or author.get("id") or ""),
         "url": url,
         "cover_url": cover_url,
         "metrics": metrics,

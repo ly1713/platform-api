@@ -186,6 +186,19 @@ def _raise_for_status(resp: httpx.Response) -> None:
             detail = str(body.get("detail") or body.get("message") or "")
     except ValueError:
         detail = resp.text.strip()[:300]
+    # 搜索风控底座会在错误响应头里带机器可读信息；把它们拼进 agent 能看到的话，
+    # 避免 agent 把「风控冷却 2 小时」当成普通失败立刻重试。
+    code = resp.headers.get("X-Search-Error-Code", "").strip()
+    retryable = resp.headers.get("X-Search-Retryable", "").strip().lower()
+    retry_after = resp.headers.get("Retry-After", "").strip()
+    extra = ""
+    if code:
+        extra += f" [code={code}]"
+    if retryable:
+        extra += f" [retryable={retryable}]"
+    if retry_after:
+        extra += f"；请至少等待 {retry_after} 秒后再试（Retry-After={retry_after}），不要立刻重试"
+
     if resp.status_code in (401, 403):
         raise BackendError(
             f"权限不足（HTTP {resp.status_code}）：{detail or '请检查 PLATFORM_API_KEY 的 scope'}",
@@ -194,8 +207,29 @@ def _raise_for_status(resp: httpx.Response) -> None:
     if resp.status_code == 404:
         raise BackendError(f"目标不存在（HTTP 404）：{detail or 'id 写错了？'}", resp.status_code)
     if resp.status_code == 409:
-        raise BackendError(f"冲突（HTTP 409）：{detail or '资源已被占用'}", resp.status_code)
-    raise BackendError(f"后端返回 HTTP {resp.status_code}：{detail or resp.text[:200]}", resp.status_code)
+        raise BackendError(
+            f"冲突/需要处理（HTTP 409）：{detail or '资源已被占用'}{extra}",
+            resp.status_code,
+        )
+    if resp.status_code == 429:
+        raise BackendError(
+            f"请求被限流（HTTP 429）：{detail or '请稍后再试'}{extra}",
+            resp.status_code,
+        )
+    if resp.status_code == 503:
+        raise BackendError(
+            f"平台暂不可用/风控冷却中（HTTP 503）：{detail or '请稍后再试'}{extra}",
+            resp.status_code,
+        )
+    if resp.status_code == 504:
+        raise BackendError(
+            f"上游搜索超时（HTTP 504）：{detail or '请稍后重试'}{extra}",
+            resp.status_code,
+        )
+    raise BackendError(
+        f"后端返回 HTTP {resp.status_code}：{detail or resp.text[:200]}{extra}",
+        resp.status_code,
+    )
 
 
 def _get(path: str, **params):
@@ -332,6 +366,9 @@ def search_platform(
     platform: bilibili / douyin / xhs / kuaishou / zhihu
     sort: popular（最热）或 latest（最新）
     account_id: 0 表示自动选一个在线账号；搜哪个平台就必须有该平台的登录账号
+
+    每条结果带 author_id、author_name 以及 followed（当前账号是否已关注该作者）；
+    想把结果里的博主加入关注/追更，把 platform + author_id + author_name 传给 follow_creator。
     """
     return _get(
         "/api/skills/crawl-tasks/search",
@@ -435,7 +472,7 @@ def trigger_sync(subscription_id: int) -> dict:
 
 @tool()
 def list_followed_creators(platform: str = "", account_id: int = 0) -> dict:
-    """列出已关注的博主及同步状态（platform: bilibili / douyin）。
+    """列出已关注的博主及同步状态（platform: bilibili / douyin / xhs / zhihu）。
     返回的 id 可直接传给 trigger_sync 触发该博主同步。"""
     params = {}
     if platform:
@@ -443,6 +480,35 @@ def list_followed_creators(platform: str = "", account_id: int = 0) -> dict:
     if account_id:
         params["account_id"] = account_id
     return _envelope("/api/skills/followed-creators", **params)
+
+
+@tool()
+def follow_creator(
+    platform: str,
+    author_id: str,
+    author_name: str = "",
+    account_id: int = 0,
+    sync_videos: bool = False,
+) -> dict:
+    """把平台上的一个博主加入关注/追更列表（通常直接传 search_platform 的返回）。
+
+    platform: bilibili / douyin / xhs / zhihu（快手暂不支持按博主关注）
+    author_id: 搜索结果里的 author_id
+    author_name: 搜索结果里的 author_name，仅用于显示
+    account_id: 0 = 自动使用该平台一个可用账号；也可传 search_platform 返回的 account_id
+    sync_videos: false（默认）= 只建立关注关系；true = 同时开启视频同步并下载
+
+    幂等：已关注时复用同一行；归档过的会恢复关注。返回的 id 可直接传给 trigger_sync。
+    """
+    body = {
+        "platform": platform,
+        "author_id": author_id,
+        "author_name": author_name,
+        "sync_videos": sync_videos,
+    }
+    if account_id:
+        body["account_id"] = account_id
+    return _post("/api/skills/followed-creators", body)
 
 
 # ---------- 素材/转录/分析/加工 ----------

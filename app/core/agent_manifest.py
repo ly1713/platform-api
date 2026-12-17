@@ -94,6 +94,13 @@ SKILL_TOOLS: tuple[dict, ...] = (
         "summary": "列出已关注博主及同步状态",
     },
     {
+        "name": "follow_creator",
+        "method": "POST",
+        "path": "/api/skills/followed-creators",
+        "scope": "operate",
+        "summary": "把搜索结果里的博主加入关注列表（platform + author_id）",
+    },
+    {
         "name": "search_assets",
         "method": "GET",
         "path": "/api/skills/assets",

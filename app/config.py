@@ -145,6 +145,27 @@ class Settings(BaseSettings):
     # 参考 bili-sync 默认 4 次/250ms(≈16/s)，但那是单人少量场景；我们多账号批量同步，
     # 取明显更保守的 12 次/分钟（≈5 秒一次），避免 WAF/412/封号。
     rate_limit_per_minute: int = 12
+    # --- 关键词搜索风控底座 -----------------------------------------------------
+    # 搜索结果缓存时长（秒）：同平台同关键词同排序在 TTL 内直接回缓存，不再打上游。
+    search_cache_ttl_seconds: int = 600
+    # 空结果缓存更短：避免「确实没搜到」被缓存太久，又挡住短时间内的重复空搜。
+    search_empty_cache_ttl_seconds: int = 120
+    # 跨进程 single-flight 占位租约（秒）与等待别人搜完的最长时间（秒）。
+    search_inflight_ttl_seconds: int = 120
+    search_singleflight_wait_seconds: int = 30
+    # 单次搜索最多返回多少条（限制隐藏的深翻页放大上游请求）。
+    search_max_limit: int = 50
+    # 共享搜索预算：每平台全局桶容量 / 每账号桶容量 / 每分钟补充数 / 最多等待秒数。
+    search_budget_capacity: int = 2
+    search_account_budget_capacity: int = 2
+    search_rate_limit_per_minute: int = 6
+    search_account_rate_limit_per_minute: int = 4
+    search_budget_wait_seconds: int = 10
+    # 单次搜索总超时（秒）：要短于 MCP 客户端默认 60s，避免客户端先超时、服务端还在等。
+    search_timeout_seconds: int = 40
+    # 风控 / 限流冷却时长（秒）：冷却期内直接拒绝或只回缓存，不换账号硬试。
+    search_risk_cooldown_seconds: int = 2 * 3600
+    search_rate_limit_cooldown_seconds: int = 30 * 60
     # 转录默认模型与设备（faster-whisper）
     # 出站代理（可选，默认关闭）：需要隔离出口 IP 时配置。
     # PLATFORM_OUTBOUND_PROXY 为全局代理；PLATFORM_PLATFORM_PROXIES 为按平台 JSON，

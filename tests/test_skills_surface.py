@@ -61,7 +61,7 @@ def test_mcp_tools_all_registered():
         "update_cookie", "create_crawl_task", "list_crawl_tasks", "run_crawl_task",
         "update_crawl_task", "delete_crawl_task", "list_crawl_runs",
         "list_subscriptions", "trigger_sync", "list_followed_creators",
-        "refresh_followed_creators", "update_followed_creator",
+        "follow_creator", "refresh_followed_creators", "update_followed_creator",
         "list_sync_switches", "update_sync_switch",
         "search_assets", "semantic_search_assets", "get_asset_detail", "get_transcript", "get_article",
         "get_asset_comments", "get_breakdown", "get_understanding",
@@ -94,6 +94,7 @@ def test_every_skill_route_reachable_with_key(client):
         ("GET", "/api/skills/subscriptions", None, None),
         ("POST", "/api/skills/subscriptions/1/sync", {}, None),
         ("GET", "/api/skills/followed-creators", None, None),
+        ("POST", "/api/skills/followed-creators", {"platform": "bilibili", "author_id": "u1"}, None),
         ("POST", "/api/skills/followed-creators/refresh", {"account_id": 1}, None),
         ("POST", "/api/skills/followed-creators/1/update", {"sync_enabled": True}, None),
         ("GET", "/api/skills/assets", None, {"limit": 5, "keyword": "test", "category": "tech", "author_id": "u1", "sort": "like_count"}),
@@ -134,6 +135,7 @@ def test_new_operate_skill_routes_enforce_scope(client):
     assert client.post("/api/skills/crawl-tasks/1/run", json={}, headers=H).status_code == 403
     assert client.post("/api/skills/crawl-tasks/1/update", json={"enabled": False}, headers=H).status_code == 403
     assert client.post("/api/skills/crawl-tasks/1/delete", json={"confirm": True}, headers=H).status_code == 403
+    assert client.post("/api/skills/followed-creators", json={"platform": "bilibili", "author_id": "u1"}, headers=H).status_code == 403
     assert client.post("/api/skills/followed-creators/refresh", json={"account_id": 1}, headers=H).status_code == 403
     assert client.post("/api/skills/followed-creators/1/update", json={"sync_enabled": True}, headers=H).status_code == 403
     assert client.post("/api/skills/accounts/1/sync-switches", json={"key": "account", "enabled": True}, headers=H).status_code == 403

@@ -51,6 +51,11 @@ def enable() -> None:
     _disabled = False
 
 
+def is_disabled() -> bool:
+    """当前是否处于测试关闭态（共享搜索预算等旁路判断用）。"""
+    return _disabled
+
+
 @dataclass
 class _Bucket:
     """按平台分桶的令牌桶。

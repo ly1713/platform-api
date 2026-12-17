@@ -810,6 +810,15 @@ export interface ExportRequest {
   "format"?: string
 }
 
+/** FollowCreatorIn */
+export interface FollowCreatorIn {
+  "platform": string
+  "author_id": string
+  "author_name"?: string
+  "account_id"?: number | null
+  "sync_videos"?: boolean
+}
+
 /** FollowedCreatorOut */
 export interface FollowedCreatorOut {
   "id": number
@@ -930,6 +939,8 @@ export interface KeywordSearchItem {
   "url"?: string
   "cover_url"?: string
   "metrics"?: Record<string, unknown>
+  "followed"?: boolean
+  "followed_creator_id"?: number | null
 }
 
 /** KeywordSearchOut */
@@ -941,6 +952,9 @@ export interface KeywordSearchOut {
   "account_name"?: string
   "count": number
   "items": KeywordSearchItem[]
+  "cached"?: boolean
+  "pages"?: number
+  "warning"?: string
 }
 
 /** KeywordStatOut */
@@ -1577,6 +1591,15 @@ export interface SkillCrawlTaskUpdateBody {
   "enabled"?: boolean | null
 }
 
+/** SkillFollowCreatorBody */
+export interface SkillFollowCreatorBody {
+  "platform": string
+  "author_id": string
+  "author_name"?: string
+  "account_id"?: number | null
+  "sync_videos"?: boolean
+}
+
 /** SkillFollowedCreatorToggleBody */
 export interface SkillFollowedCreatorToggleBody {
   "sync_enabled"?: boolean | null
@@ -2171,6 +2194,7 @@ export interface ApiPaths {
   }
   "/api/followed-creators": {
     "GET": "list_followed_creators_api_followed_creators_get"
+    "POST": "follow_creator_api_followed_creators_post"
   }
   "/api/followed-creators/refresh": {
     "POST": "refresh_api_followed_creators_refresh_post"
@@ -2409,6 +2433,7 @@ export interface ApiPaths {
   }
   "/api/skills/followed-creators": {
     "GET": "skill_list_followed_creators_api_skills_followed_creators_get"
+    "POST": "skill_follow_creator_api_skills_followed_creators_post"
   }
   "/api/skills/followed-creators/refresh": {
     "POST": "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post"
@@ -2584,6 +2609,7 @@ export type run_task_api_crawl_tasks_task_id_run_postResponse = JobRefOut
 export type list_runs_api_crawl_tasks_task_id_runs_getResponse = CrawlRunOut[]
 export type dashboard_summary_api_dashboard_summary_getResponse = DashboardSummary
 export type list_followed_creators_api_followed_creators_getResponse = FollowedCreatorOut[]
+export type follow_creator_api_followed_creators_postResponse = FollowedCreatorOut
 export type refresh_api_followed_creators_refresh_postResponse = FollowedRefreshOut
 export type update_followed_creator_api_followed_creators_fc_id_putResponse = FollowedCreatorOut
 export type unfollow_api_followed_creators_fc_id_deleteResponse = UnfollowOut
@@ -2728,6 +2754,7 @@ export interface ApiResponses {
   "list_runs_api_crawl_tasks__task_id__runs_get": list_runs_api_crawl_tasks_task_id_runs_getResponse
   "dashboard_summary_api_dashboard_summary_get": dashboard_summary_api_dashboard_summary_getResponse
   "list_followed_creators_api_followed_creators_get": list_followed_creators_api_followed_creators_getResponse
+  "follow_creator_api_followed_creators_post": follow_creator_api_followed_creators_postResponse
   "refresh_api_followed_creators_refresh_post": refresh_api_followed_creators_refresh_postResponse
   "update_followed_creator_api_followed_creators__fc_id__put": update_followed_creator_api_followed_creators_fc_id_putResponse
   "unfollow_api_followed_creators__fc_id__delete": unfollow_api_followed_creators_fc_id_deleteResponse
@@ -2839,6 +2866,7 @@ export type login_api_auth_login_postBody = LoginRequest
 export type setup_api_auth_setup_postBody = SetupRequest
 export type create_task_api_crawl_tasks_postBody = CrawlTaskIn
 export type update_task_api_crawl_tasks_task_id_putBody = CrawlTaskIn
+export type follow_creator_api_followed_creators_postBody = FollowCreatorIn
 export type refresh_api_followed_creators_refresh_postBody = RefreshIn
 export type update_followed_creator_api_followed_creators_fc_id_putBody = ToggleIn
 export type import_article_api_imports_wechat_article_postBody = ArticleImportIn
@@ -2863,6 +2891,7 @@ export type skill_process_asset_api_skills_assets_asset_id_process_postBody = Sk
 export type skill_create_crawl_task_api_skills_crawl_tasks_postBody = CrawlTaskCommand
 export type skill_delete_crawl_task_api_skills_crawl_tasks_task_id_delete_postBody = Record<string, unknown>
 export type skill_update_crawl_task_api_skills_crawl_tasks_task_id_update_postBody = SkillCrawlTaskUpdateBody
+export type skill_follow_creator_api_skills_followed_creators_postBody = SkillFollowCreatorBody
 export type skill_refresh_followed_creators_api_skills_followed_creators_refresh_postBody = SkillRefreshFollowsBody
 export type skill_update_followed_creator_api_skills_followed_creators_fc_id_update_postBody = SkillFollowedCreatorToggleBody
 export type skill_import_article_api_skills_import_article_postBody = Record<string, unknown>
@@ -2901,6 +2930,7 @@ export interface ApiRequestBodies {
   "setup_api_auth_setup_post": setup_api_auth_setup_postBody
   "create_task_api_crawl_tasks_post": create_task_api_crawl_tasks_postBody
   "update_task_api_crawl_tasks__task_id__put": update_task_api_crawl_tasks_task_id_putBody
+  "follow_creator_api_followed_creators_post": follow_creator_api_followed_creators_postBody
   "refresh_api_followed_creators_refresh_post": refresh_api_followed_creators_refresh_postBody
   "update_followed_creator_api_followed_creators__fc_id__put": update_followed_creator_api_followed_creators_fc_id_putBody
   "import_article_api_imports_wechat_article_post": import_article_api_imports_wechat_article_postBody
@@ -2925,6 +2955,7 @@ export interface ApiRequestBodies {
   "skill_create_crawl_task_api_skills_crawl_tasks_post": skill_create_crawl_task_api_skills_crawl_tasks_postBody
   "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": skill_delete_crawl_task_api_skills_crawl_tasks_task_id_delete_postBody
   "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": skill_update_crawl_task_api_skills_crawl_tasks_task_id_update_postBody
+  "skill_follow_creator_api_skills_followed_creators_post": skill_follow_creator_api_skills_followed_creators_postBody
   "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": skill_refresh_followed_creators_api_skills_followed_creators_refresh_postBody
   "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": skill_update_followed_creator_api_skills_followed_creators_fc_id_update_postBody
   "skill_import_article_api_skills_import_article_post": skill_import_article_api_skills_import_article_postBody
@@ -2961,6 +2992,7 @@ export interface ApiRequiredBodyOperations {
   "setup_api_auth_setup_post": true
   "create_task_api_crawl_tasks_post": true
   "update_task_api_crawl_tasks__task_id__put": true
+  "follow_creator_api_followed_creators_post": true
   "refresh_api_followed_creators_refresh_post": true
   "update_followed_creator_api_followed_creators__fc_id__put": true
   "import_article_api_imports_wechat_article_post": true
@@ -2983,6 +3015,7 @@ export interface ApiRequiredBodyOperations {
   "skill_create_crawl_task_api_skills_crawl_tasks_post": true
   "skill_delete_crawl_task_api_skills_crawl_tasks__task_id__delete_post": true
   "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": true
+  "skill_follow_creator_api_skills_followed_creators_post": true
   "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": true
   "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": true
   "skill_import_article_api_skills_import_article_post": true
@@ -3618,6 +3651,7 @@ export const apiRoutes = {
   "list_runs_api_crawl_tasks__task_id__runs_get": { method: "GET", path: "/api/crawl-tasks/{task_id}/runs" },
   "dashboard_summary_api_dashboard_summary_get": { method: "GET", path: "/api/dashboard/summary" },
   "list_followed_creators_api_followed_creators_get": { method: "GET", path: "/api/followed-creators" },
+  "follow_creator_api_followed_creators_post": { method: "POST", path: "/api/followed-creators" },
   "refresh_api_followed_creators_refresh_post": { method: "POST", path: "/api/followed-creators/refresh" },
   "update_followed_creator_api_followed_creators__fc_id__put": { method: "PUT", path: "/api/followed-creators/{fc_id}" },
   "unfollow_api_followed_creators__fc_id__delete": { method: "DELETE", path: "/api/followed-creators/{fc_id}" },
@@ -3702,6 +3736,7 @@ export const apiRoutes = {
   "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": { method: "GET", path: "/api/skills/crawl-tasks/{task_id}/runs" },
   "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/update" },
   "skill_list_followed_creators_api_skills_followed_creators_get": { method: "GET", path: "/api/skills/followed-creators" },
+  "skill_follow_creator_api_skills_followed_creators_post": { method: "POST", path: "/api/skills/followed-creators" },
   "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": { method: "POST", path: "/api/skills/followed-creators/refresh" },
   "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": { method: "POST", path: "/api/skills/followed-creators/{fc_id}/update" },
   "skill_import_article_api_skills_import_article_post": { method: "POST", path: "/api/skills/import-article" },

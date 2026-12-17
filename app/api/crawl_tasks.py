@@ -146,7 +146,11 @@ async def search_platform(
             db, platform=platform, keyword=keyword, sort=sort, limit=limit, account_id=account_id
         )
     except KeywordSearchError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
+            headers=exc.headers(),
+        ) from exc
 
 
 @router.get("/contents", response_model=schemas.CrawledContentListOut, dependencies=[Depends(require(Action.CRAWL_TASK_READ))])

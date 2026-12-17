@@ -60,7 +60,7 @@ def _normalize_zhihu(obj: dict, content_kind: str, fallback_author_id: str) -> d
     author = obj.get("author") if isinstance(obj.get("author"), dict) else {}
     if not author.get("id") and isinstance(author.get("member"), dict):
         author = author["member"]
-    author_id = str(author.get("id") or author.get("url_token") or fallback_author_id or "")
+    author_id = str(author.get("url_token") or author.get("id") or fallback_author_id or "")
     metrics = {
         "like": _to_int(obj.get("voteup_count")),
         "comment": _to_int(obj.get("comment_count")),

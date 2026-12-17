@@ -1192,6 +1192,30 @@ class DeletionAudit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class RateLimitBucket(Base):
+    """跨进程共享令牌桶（搜索风控底座用）。
+
+    原 ``app.core.rate_limit`` 是进程内桶，API / worker 多进程会各自乘以进程数。
+    这里把搜索预算落到 DB，按 ``key``（平台全局桶 / 账号桶）存剩余令牌与更新时间。
+    """
+
+    __tablename__ = "rate_limit_bucket"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tokens: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
+class SearchInflight(Base):
+    """跨进程 single-flight 占位：同 key 只允许一个请求真正打上游。"""
+
+    __tablename__ = "search_inflight"
+
+    key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    owner: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+
+
 class FetchCache(Base):
     """通用抓取缓存：把平台读操作的结果按 TTL 缓存，避免频繁拉取触发风控。
 

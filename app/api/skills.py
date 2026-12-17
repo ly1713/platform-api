@@ -257,12 +257,18 @@ async def skill_search_platform(
         )
     except KeywordSearchError as exc:
         _log(
-            db, key.id, "search_platform", f"{platform}:{keyword}", "error",
+            db, key.id, "search_platform", f"{platform}:{keyword} code={exc.code}", "error",
             int((time.time() - t0) * 1000),
         )
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
+            headers=exc.headers(),
+        ) from exc
     _log(
-        db, key.id, "search_platform", f"{platform}:{keyword} n={data['count']}", "ok",
+        db, key.id, "search_platform",
+        f"{platform}:{keyword} n={data['count']} cached={data.get('cached')} pages={data.get('pages')}",
+        "ok",
         int((time.time() - t0) * 1000),
     )
     return data
@@ -1025,6 +1031,48 @@ def skill_list_crawl_runs(
     rows = list_runs(task_id, db=db, limit=limit)
     _log(db, key.id, "list_crawl_runs", f"task={task_id}", "ok", int((time.time() - t0) * 1000))
     return rows
+
+
+class SkillFollowCreatorBody(BaseModel):
+    platform: str
+    author_id: str
+    author_name: str = ""
+    account_id: int | None = None
+    sync_videos: bool = False
+
+
+@router.post("/followed-creators")
+def skill_follow_creator(
+    body: SkillFollowCreatorBody,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require(Action.SKILLS_WRITE)),
+):
+    """关注一个博主（通常来自 search_platform 返回的 platform + author_id）。
+
+    幂等：已关注时复用同一行；归档过的会恢复关注；默认只建立关注关系，
+    ``sync_videos=true`` 才同时开启视频同步并下载。
+    """
+    from app.api.followed_creators import follow_creator_projection
+
+    t0 = time.time()
+    summary = f"{body.platform}:{body.author_id}"
+    try:
+        result = follow_creator_projection(
+            db,
+            platform=body.platform,
+            author_id=body.author_id,
+            author_name=body.author_name,
+            account_id=body.account_id,
+            sync_videos=body.sync_videos,
+        )
+    except HTTPException:
+        _log(db, key.id, "follow_creator", summary, "error", int((time.time() - t0) * 1000))
+        raise
+    _log(
+        db, key.id, "follow_creator", f"{summary} fc={result['id']}", "ok",
+        int((time.time() - t0) * 1000),
+    )
+    return result
 
 
 class SkillRefreshFollowsBody(BaseModel):

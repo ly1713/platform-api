@@ -3,6 +3,23 @@
 import pytest
 
 
+def test_zhihu_creator_author_id_prefers_url_token():
+    """关注/按博主抓取都走 /people/{url_token}，不能拿内部 id 当 remote_id。"""
+    from app.modules import creator_fetch
+
+    item = creator_fetch._normalize_zhihu(
+        {
+            "id": "a1",
+            "author": {"id": "u1", "name": "张三", "url_token": "zs"},
+            "question": {"id": "q1", "title": "露营"},
+        },
+        "answer",
+        "fallback",
+    )
+    assert item is not None
+    assert item["author_id"] == "zs"
+
+
 @pytest.mark.asyncio
 async def test_zhihu_creator_answers(monkeypatch):
     from app.modules import creator_fetch, browser_fetch

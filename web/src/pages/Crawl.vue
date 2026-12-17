@@ -172,6 +172,17 @@
                   <span v-if="metricLabel(item.metrics, 'comment')">评论 {{ metricLabel(item.metrics, 'comment') }}</span>
                 </div>
               </div>
+              <div v-if="canFollowAuthor(item)" class="trial-act">
+                <span v-if="item.followed" class="ui-badge ok">已关注</span>
+                <button
+                  v-else
+                  type="button"
+                  class="ui-btn sm"
+                  :disabled="followingAuthor !== null"
+                  :aria-busy="followingAuthor === followKey(item)"
+                  @click="followAuthor(item)"
+                >{{ followingAuthor === followKey(item) ? '关注中…' : '关注博主' }}</button>
+              </div>
             </article>
           </div>
         </template>
@@ -258,7 +269,13 @@ import { usePolling } from '../composables/usePolling'
 import { safeExternalUrl } from '../utils/safeUrl'
 import { runStatusText, runStatusType } from '../utils/runStatus'
 import { formatDateTime } from '../utils/time'
-import type { CrawlRunOut, CrawlTaskOut, CrawledContentOut, KeywordSearchOut } from '../api.generated'
+import type {
+  CrawlRunOut,
+  CrawlTaskOut,
+  CrawledContentOut,
+  KeywordSearchItem,
+  KeywordSearchOut,
+} from '../api.generated'
 
 const platformInfo = ref<PlatformInfo[]>([])
 const platforms = computed(() => platformInfo.value
@@ -285,6 +302,7 @@ const trialLoading = ref(false)
 const trialTask = ref<CrawlTaskOut | null>(null)
 const trialResult = ref<KeywordSearchOut | null>(null)
 const trialError = ref('')
+const followingAuthor = ref<string | null>(null)
 
 const form = reactive({
   platform: 'xhs',
@@ -300,7 +318,7 @@ const form = reactive({
 })
 
 function platformLabel(v: string) {
-  return platforms.find((p) => p.value === v)?.label ?? v
+  return platforms.value.find((p) => p.value === v)?.label ?? v
 }
 function accountLabel(accountId: number | null) {
   if (!accountId) return '未指定'
@@ -501,6 +519,48 @@ async function execTrial() {
   }
 }
 
+function canFollowAuthor(item: KeywordSearchItem) {
+  const platform = trialResult.value?.platform
+  if (!platform || !item.author_id) return false
+  const info = platformInfo.value.find((p) => p.platform === platform)
+  return Boolean(info?.source_types?.some((s) => s.value === 'creator'))
+}
+
+function followKey(item: KeywordSearchItem) {
+  return `${trialResult.value?.platform || ''}:${item.author_id || ''}`
+}
+
+async function followAuthor(item: KeywordSearchItem) {
+  const result = trialResult.value
+  if (!result || !item.author_id || followingAuthor.value) return
+  const key = followKey(item)
+  followingAuthor.value = key
+  try {
+    const data = await apiCall('follow_creator_api_followed_creators_post', {}, {
+      body: {
+        platform: result.platform,
+        author_id: item.author_id,
+        author_name: item.author_name || '',
+        account_id: result.account_id ?? trialTask.value?.account_id ?? undefined,
+        sync_videos: false,
+      },
+      silent: true,
+    })
+    for (const row of result.items) {
+      if (row.author_id === item.author_id) {
+        row.followed = true
+        row.followed_creator_id = data.id
+      }
+    }
+    const name = data.author_name || item.author_name || item.author_id
+    ElMessage.success(`已关注 ${name}，可在「关注列表」开启视频同步`)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '关注失败'))
+  } finally {
+    followingAuthor.value = null
+  }
+}
+
 function metricNumber(metrics: Record<string, unknown> | undefined, key: string): number | null {
   const raw = metrics?.[key]
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw
@@ -668,9 +728,10 @@ onMounted(async () => {
 .trial-list { display: flex; flex-direction: column; gap: 10px; }
 .trial-item { display: flex; gap: 12px; padding: 8px; border: 1px solid var(--line-soft); background: var(--surface); }
 .trial-cover { width: 96px; height: 60px; object-fit: cover; flex: none; background: var(--surface-2); }
-.trial-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.trial-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
 .trial-title { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 a.trial-title:hover { color: var(--accent); text-decoration: underline; }
 .trial-meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: var(--fs-xs); color: var(--muted); }
+.trial-act { flex: none; align-self: center; display: flex; align-items: center; }
 .ui-switch[disabled] { opacity: .5; cursor: wait; }
 </style>

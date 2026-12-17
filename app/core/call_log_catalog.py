@@ -33,6 +33,7 @@ _TOOL_LABELS: dict[str, str] = {
     "list_crawl_tasks": "查看采集任务",
     "trigger_sync": "触发订阅同步",
     "list_followed_creators": "查看关注博主",
+    "follow_creator": "关注博主",
     "search_assets": "搜索素材库",
     "semantic_search": "按意思搜素材",
     "get_transcript": "查看转录文字",

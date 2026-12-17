@@ -252,7 +252,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 
 ---
 
-## 可用工具清单（52 个工具 + 5 个 Resource）
+## 可用工具清单（53 个工具 + 5 个 Resource）
 
 > 完整清单以平台实时接口 `GET /api/agent/manifest` 或 `--self-check` 输出为准（前端「AI 接入」页也直接读取同一清单）。
 > `--self-check` 同时验工具通道与 resource 通道：只数工具数会漏掉「resource 全废」这种情况。
@@ -260,7 +260,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 > 下表的「权限」列是工具**最低需要**的 Key scope。走远程 `/mcp` 通道时，`operate`
 > 那批工具还额外要求服务端打开 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE`，否则会被拒。
 
-### 平台能力（41 个）
+### 平台能力（42 个）
 
 | 工具 | 权限 | 用途 |
 |------|------|------|
@@ -273,10 +273,11 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 | `update_sync_switch` | operate | 切换账号沉默期总开关或收藏/稍后再看/关注同步开关 |
 | `list_subscriptions` | read | 列出所有订阅源（收藏夹/点赞/合集/关注）及同步状态 |
 | `list_followed_creators` | read | 列出关注博主及同步状态 |
+| `follow_creator` | operate | 把搜索结果里的博主加入关注列表（platform + author_id） |
 | `refresh_followed_creators` | operate | 从平台刷新账号的关注博主列表 |
 | `update_followed_creator` | operate | 切换单个关注博主的跟踪/视频同步/全量同步开关 |
 | `trigger_sync` | operate | 触发订阅/博主同步 |
-| `search_platform` | read | 试搜平台关键词，**直接返回结果**（不落库、不建任务、不下载） |
+| `search_platform` | read | 试搜平台关键词，**直接返回结果**（不落库、不建任务、不下载；结果带 `author_id` 与 `followed`，可再接 `follow_creator`） |
 | `list_crawled_contents` | read | 列出已采集入库的内容，没有素材行也能查到 |
 | `create_crawl_task` | operate | 建关键词采集任务 |
 | `list_crawl_tasks` | read | 列出采集任务 |

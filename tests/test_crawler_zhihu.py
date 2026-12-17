@@ -92,7 +92,7 @@ async def test_search_zhihu_uses_browser_self_signed_response(monkeypatch):
     assert a["external_id"] == "a1"
     assert a["title"] == "露营装备清单"
     assert a["author_name"] == "张三"
-    assert a["author_id"] == "u1"
+    assert a["author_id"] == "zs"
     assert a["url"] == "https://www.zhihu.com/question/q1/answer/a1"
     assert a["metrics"] == {"like": 42, "comment": 7, "play": None}
 

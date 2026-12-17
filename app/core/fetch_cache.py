@@ -58,7 +58,12 @@ def set_cache(db: Session, key: str, value: dict, ttl_seconds: int) -> None:
 
 def purge_expired(db: Session) -> int:
     """删除所有过期行，返回删除条数（调度器周期调用）。"""
-    result = db.execute(delete(FetchCache).where(FetchCache.expires_at <= datetime.utcnow()))
+    from app.models import SearchInflight
+
+    now = datetime.utcnow()
+    result = db.execute(delete(FetchCache).where(FetchCache.expires_at <= now))
+    # 悬挂的 single-flight 占位也一起清掉（正常 release 会删，这里兜底进程崩溃）。
+    db.execute(delete(SearchInflight).where(SearchInflight.expires_at <= now))
     db.flush()
     return int(result.rowcount or 0)
 
