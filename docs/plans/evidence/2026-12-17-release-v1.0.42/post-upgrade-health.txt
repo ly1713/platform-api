@@ -1,0 +1,74 @@
+captured_at=2026-12-17T07:04:33Z
+--- /api/system/version ---
+{
+    "app_version": "v1.0.42",
+    "git_commit": "cd259ff1d09c80e56878a302c0fbd1004ab890b8",
+    "build_time": "2026-12-17T06:40:15Z",
+    "version_source": "release_image",
+    "db_revision": "0045",
+    "db_head": "0045",
+    "db_in_sync": true
+}
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS                        PORTS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.42           Up 18 seconds (healthy)       9100/tcp, 0.0.0.0:9101->9101/tcp
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.42   Up 45 seconds (healthy)       9100/tcp
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.42           Up About a minute             9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.42           Up About a minute (healthy)   0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 12 hours (healthy)         5432/tcp
+--- image digests ---
+[[[ghcr.io/ly1713/platform-api:v1.0.42]] [ghcr.io/ly1713/platform-api@sha256:f69bf2a12a8278f778dbe52aa94f2467ea05830f84d3a983650a4c1d617fa349]]
+[[[ghcr.io/ly1713/platform-api-updater:v1.0.42]] [ghcr.io/ly1713/platform-api-updater@sha256:c3e5ea6b25d89aea6c056d338b12b47449510f75a4bcda48274f5e4d80fe8d6e]]
+--- api logs tail ---
+INFO:     127.0.0.1:39620 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     <client-ip>:56244 - "GET /api/system/upgrade/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37580 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     <client-ip>:56248 - "GET /api/system/version HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37588 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51282 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51284 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51018 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51032 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57914 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57928 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49838 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49846 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38052 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:38058 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43194 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43210 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:34678 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     <client-ip>:60040 - "GET /api/system/version HTTP/1.1" 200 OK
+2026-12-17 07:03:24,880 INFO httpx HTTP Request: GET http://platform-updater:9200/upgrade/status "HTTP/1.1 200 OK"
+--- worker logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+[entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+2026-12-17 07:03:13,415 INFO platform.worker worker 启动，车道：长任务 1 槽（transcribe, understand_video），短任务 3 槽（analyze, breakdown, crawl, delete_asset, download, embed_assets, fetch_comments, probe_model, refresh_metrics, sync）
+2026-12-17 07:03:13,887 INFO platform.worker 旧模型配置：未发现旧版 llm_* 配置
+/srv/app/workers/runner.py:333: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = datetime.utcnow().isoformat()
+2026-12-17 07:03:15,022 INFO platform.worker 处理任务 #5772 sync (第 1 次)
+2026-12-17 07:03:15,473 INFO platform.worker 处理任务 #5773 sync (第 1 次)
+/srv/app/workers/runner.py:278: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = _dt.utcnow().isoformat()
+2026-12-17 07:03:16,694 INFO httpx HTTP Request: GET https://www.douyin.com/aweme/v1/web/aweme/post?<query-redacted> "HTTP/1.1 200 OK"
+2026-12-17 07:03:21,618 INFO httpx HTTP Request: GET https://www.douyin.com/aweme/v1/web/aweme/post?<query-redacted> "HTTP/1.1 200 OK"
+--- updater logs tail ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+INFO:     127.0.0.1:45070 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44690 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49848 - "GET /health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:37460 - "GET /health HTTP/1.1" 200 OK
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:9200 (Press CTRL+C to quit)
+--- logs error scan since upgrade (api/worker/updater/mcp) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+--- mcp version endpoint ---
+{"app_version":"v1.0.42","git_commit":"cd259ff1d09c80e56878a302c0fbd1004ab890b8","build_time":"2026-12-17T06:40:15Z","version_source":"release_image","db_revision":"0045","db_head":"0045","db_in_sync":true}
+--- pg idle in transaction ---
+0

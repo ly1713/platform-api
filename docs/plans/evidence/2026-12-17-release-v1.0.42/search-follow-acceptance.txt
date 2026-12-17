@@ -1,0 +1,6 @@
+{
+  "passed": true,
+  "checks": "22/22",
+  "task_platform": "bilibili",
+  "details": []
+}

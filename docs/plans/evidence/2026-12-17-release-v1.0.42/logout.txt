@@ -1,0 +1,6 @@
+at=2026-12-17T07:10:09Z
+POST /api/auth/logout
+{"ok":true}
+HTTP 200
+GET /api/pipeline/alerts with logged-out token
+HTTP 401

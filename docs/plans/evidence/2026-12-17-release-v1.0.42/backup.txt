@@ -1,0 +1,32 @@
+captured_at=2026-12-17T07:04:49Z
+== backup file ==
+-rw------- 1 root root 548M Dec 17 15:00 <backup-dir>/backup-v1.0.42-20261217T065803Z.tar.gz
+-rw-r--r-- 1 root root  105 Dec 17 15:00 <backup-dir>/backup-v1.0.42-20261217T065803Z.tar.gz.sha256
+== sha256 sidecar ==
+414d75adc774228bd2a2badd0ff64ccaf1c12e085fd6af11fc49048f7391196b  backup-v1.0.42-20261217T065803Z.tar.gz
+== verify ==
+backup-v1.0.42-20261217T065803Z.tar.gz: OK
+== members ==
+manifest.json
+db.dump
+data.tar.gz
+== manifest ==
+{
+  "version": "v1.0.42",
+  "created_at": "20261217T065803Z",
+  "database": "postgresql",
+  "db_file": "db.dump",
+  "includes": [
+    "db.dump",
+    "data.tar.gz"
+  ],
+  "checksums": {
+    "db.dump": "b8bbba63aec942f71f9374de4037f7357f54d455c167ce1efdf2e3cc9c7ebcba",
+    "data.tar.gz": "08fb4f605878f76c57e0b7188378b10d924b862edc79670412850752b0c0c781"
+  },
+  "members": [
+    "manifest.json",
+    "db.dump",
+    "data.tar.gz"
+  ]
+}

@@ -1,0 +1,9 @@
+at=2026-12-17T07:10:09Z
+DELETE /api/ai/keys/9
+{"ok":true}
+HTTP 200
+GET /api/ai/keys (revoke is soft: row remains, id 9 still listed)
+count= 7 id9_present= True
+GET /api/skills/followed-creators with revoked key
+HTTP 401
+DB check: api_key id=9 enabled=False scopes=['read', 'operate']

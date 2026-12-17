@@ -1,0 +1,21 @@
+captured_at=2026-12-17T07:11:01Z
+== containers ==
+platform-api-mcp-platform-api-mcp-1 ghcr.io/ly1713/platform-api:v1.0.42 Up 6 minutes (healthy)
+platform-api-platform-updater-1 ghcr.io/ly1713/platform-api-updater:v1.0.42 Up 7 minutes (healthy)
+platform-api-platform-worker-1 ghcr.io/ly1713/platform-api:v1.0.42 Up 8 minutes
+platform-api-platform-api-1 ghcr.io/ly1713/platform-api:v1.0.42 Up 8 minutes (healthy)
+platform-api-db-1 postgres:17-alpine Up 13 hours (healthy)
+== db state ==
+search_inflight 0
+rate_limit_bucket 2
+crawl_task 0
+alembic 0045
+api_key_id9_enabled False
+idle_in_tx 0
+== recent error scan (platform-api containers, since 30m) ==
+-- platform-api-platform-api-1
+-- platform-api-platform-worker-1
+-- platform-api-platform-updater-1
+-- platform-api-mcp-platform-api-mcp-1
+2026-12-17 07:08:00,752 INFO mcp.server.mcpserver.server Tool 'search_platform' failed: "Error executing tool search_platform: 后端返回 HTTP 400：平台 '__invalid__' 不支持关键词搜索（支持的平台：['bilibili', 'douyin', 'kuaishou', 'xhs', 'zhihu']） [code=UNSUPPORTED_PLATFORM] [retryable=false]"
+2026-12-17 07:09:40,450 INFO mcp.server.mcpserver.server Tool 'search_platform' failed: "Error executing tool search_platform: 后端返回 HTTP 400：平台 '__invalid__' 不支持关键词搜索（支持的平台：['bilibili', 'douyin', 'kuaishou', 'xhs', 'zhihu']） [code=UNSUPPORTED_PLATFORM] [retryable=false]"

@@ -1,0 +1,21 @@
+captured_at=2026-12-17T07:03:25Z
+--- /api/system/version ---
+{
+    "app_version": "v1.0.42",
+    "git_commit": "cd259ff1d09c80e56878a302c0fbd1004ab890b8",
+    "build_time": "2026-12-17T06:40:15Z",
+    "version_source": "release_image",
+    "db_revision": "0045",
+    "db_head": "0045",
+    "db_in_sync": true
+}
+--- .env pins ---
+9:PLATFORM_VERSION=v1.0.42
+23:PLATFORM_UPDATER_VERSION=v1.0.42
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS                    PORTS
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.42           Up 25 seconds             9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.42           Up 47 seconds (healthy)   0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.41           Up 11 hours (healthy)     9100/tcp, 0.0.0.0:9101->9101/tcp
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.41   Up 11 hours (healthy)     9100/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 12 hours (healthy)     5432/tcp

@@ -1,0 +1,538 @@
+{
+  "passed": true,
+  "captured_at": "2026-12-17T07:09:24Z",
+  "checks": [
+    {
+      "name": "版本接口：v1.0.42 / commit / db 0044→0045 同步",
+      "ok": true,
+      "detail": {
+        "app_version": "v1.0.42",
+        "git_commit": "cd259ff1d09c80e56878a302c0fbd1004ab890b8",
+        "build_time": "2026-12-17T06:40:15Z",
+        "version_source": "release_image",
+        "db_revision": "0045",
+        "db_head": "0045",
+        "db_in_sync": true
+      }
+    },
+    {
+      "name": "工具清单：53 个工具且 follow_creator 为 operate POST /api/skills/followed-creators",
+      "ok": true,
+      "detail": {
+        "tool_count": 53,
+        "follow_creator": {
+          "name": "follow_creator",
+          "method": "POST",
+          "path": "/api/skills/followed-creators",
+          "scope": "operate",
+          "summary": "把搜索结果里的博主加入关注列表（platform + author_id）",
+          "group": "platform"
+        }
+      }
+    },
+    {
+      "name": "OpenAPI：新增关注接口与搜索缓存/关注字段齐全",
+      "ok": true,
+      "detail": {
+        "post_followed_creators": true,
+        "search_fields": [
+          "cached",
+          "pages",
+          "warning"
+        ],
+        "item_fields": [
+          "followed",
+          "followed_creator_id"
+        ]
+      }
+    },
+    {
+      "name": "有可用于试搜的平台 active 账号（无任务时已创建临时禁用任务）",
+      "ok": true,
+      "detail": {
+        "platforms": [
+          "bilibili",
+          "douyin"
+        ],
+        "candidates": 1,
+        "temp_task_id": 17
+      }
+    },
+    {
+      "name": "真实试搜：返回真实条目且每条带 followed / followed_creator_id",
+      "ok": true,
+      "detail": {
+        "count": 20,
+        "followed_count": 0,
+        "followed_creator_id_count": 0,
+        "all_items_have_follow_fields": true
+      }
+    },
+    {
+      "name": "搜索风控：首次真实搜索 cached=false 且 pages>=1（或已提前命中共有缓存）",
+      "ok": true,
+      "detail": {
+        "cached": false,
+        "pages": 1
+      }
+    },
+    {
+      "name": "搜索风控：同参数第二次调用命中缓存（cached=true / pages=0 / 条目一致）",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "cached": true,
+        "pages": 0,
+        "count": 20,
+        "same_external_ids": true,
+        "warning": ""
+      }
+    },
+    {
+      "name": "搜索错误响应：非法平台 400 + X-Search-Error-Code=UNSUPPORTED_PLATFORM / Retryable=false",
+      "ok": true,
+      "detail": {
+        "status": 400,
+        "x_search_error_code": "UNSUPPORTED_PLATFORM",
+        "x_search_retryable": "false",
+        "retry_after": null,
+        "detail": "平台 '__invalid__' 不支持关键词搜索（支持的平台：['bilibili', 'douyin', 'kuaishou', 'xhs', 'zhihu']）"
+      }
+    },
+    {
+      "name": "关注列表：可读取且存在可用于幂等验证的已关注博主",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "total": 427,
+        "chosen": {
+          "id": 1,
+          "platform": "douyin",
+          "account_id": 1,
+          "author_id_masked": "MS4w…g8",
+          "sync_enabled": true,
+          "sync_videos": true
+        }
+      }
+    },
+    {
+      "name": "Web 关注接口：重复关注幂等复用同一行、总数不变、同步开关不被误改",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "returned_id": 1,
+        "returned_platform": "douyin",
+        "total_before": 427,
+        "total_after": 427,
+        "sync_flags_unchanged": true
+      }
+    },
+    {
+      "name": "关注接口：快手等无 creator 能力平台被 422 拒绝（不建空订阅）",
+      "ok": true,
+      "detail": {
+        "status": 422,
+        "detail": "快手暂不支持按博主关注/追更，只能在关键词采集里查看内容"
+      }
+    },
+    {
+      "name": "Skills API（API Key）：关注列表/试搜缓存命中/幂等关注均正常",
+      "ok": true,
+      "detail": {
+        "list_status": 200,
+        "list_count": 427,
+        "list_matches_admin_count": true,
+        "search_status": 200,
+        "search_cached": true,
+        "search_pages": 0,
+        "search_count": 20,
+        "search_followed_field_present": true,
+        "follow_status": 200,
+        "follow_returned_id": 1
+      }
+    },
+    {
+      "name": "调用日志：临时 Key 的 search_platform / list_followed_creators / follow_creator 均落审计且中文动作=关注博主",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "total": "10",
+        "tools_seen": [
+          "follow_creator",
+          "list_followed_creators",
+          "search_platform"
+        ],
+        "follow_creator_ok_count": 3,
+        "follow_creator_actions": [
+          "关注博主"
+        ]
+      }
+    },
+    {
+      "name": "MCP：工具数 53 且含 follow_creator / search_platform / list_followed_creators",
+      "ok": true,
+      "detail": {
+        "count": 53,
+        "has": {
+          "follow_creator": true,
+          "search_platform": true,
+          "list_followed_creators": true
+        }
+      }
+    },
+    {
+      "name": "MCP search_platform：同参数命中缓存（cached=true/pages=0）且条目带 followed 字段",
+      "ok": true,
+      "detail": {
+        "is_error": false,
+        "count": 20,
+        "cached": true,
+        "pages": 0,
+        "warning": "",
+        "followed_field_present_on_all": true
+      }
+    },
+    {
+      "name": "MCP follow_creator：幂等返回既有 fc id",
+      "ok": true,
+      "detail": {
+        "is_error": false,
+        "id": 1,
+        "platform": "douyin"
+      }
+    },
+    {
+      "name": "MCP list_followed_creators：返回列表包含既有 fc id",
+      "ok": true,
+      "detail": {
+        "is_error": false,
+        "count": 427,
+        "contains_row_id": true
+      }
+    },
+    {
+      "name": "MCP 错误透出：非法平台返回 isError 且含 UNSUPPORTED_PLATFORM/可读原因",
+      "ok": true,
+      "detail": {
+        "is_error": true,
+        "mentions_code_or_message": true,
+        "text": "Error executing tool search_platform: 后端返回 HTTP 400：平台 '__invalid__' 不支持关键词搜索（支持的平台：['bilibili', 'douyin', 'kuaishou', 'xhs', 'zhihu']） [code=UNSUPPORTED_PLATFORM] [retryable=false]"
+      }
+    },
+    {
+      "name": "UI：试搜弹窗渲染结果（标题正确/条数一致/无 platforms.find 崩溃）",
+      "ok": true,
+      "detail": {
+        "item_count": 20,
+        "expected_count": 20,
+        "hint_has_platform_label": true,
+        "hint_has_count": true
+      }
+    },
+    {
+      "name": "UI：搜索结果带关注操作区（已关注 badge 或 关注博主 按钮）",
+      "ok": true,
+      "detail": {
+        "trial_act_count": 20,
+        "followed_badge_count": 0,
+        "follow_button_count": 20
+      }
+    },
+    {
+      "name": "UI：无 pageerror / 无 /api 4xx+5xx / 无 platforms.find 报错",
+      "ok": true,
+      "detail": {
+        "console": [],
+        "page": [],
+        "api": [],
+        "external_resource_errors": 20
+      }
+    },
+    {
+      "name": "临时验收任务已硬删除且采集任务数恢复原值",
+      "ok": true,
+      "detail": {
+        "cleanup": {
+          "id": 17,
+          "status": 200,
+          "body": {
+            "ok": true
+          }
+        },
+        "after": {
+          "status": 200,
+          "count": 0
+        },
+        "before": 0
+      }
+    }
+  ],
+  "version": {
+    "app_version": "v1.0.42",
+    "git_commit": "cd259ff1d09c80e56878a302c0fbd1004ab890b8",
+    "build_time": "2026-12-17T06:40:15Z",
+    "version_source": "release_image",
+    "db_revision": "0045",
+    "db_head": "0045",
+    "db_in_sync": true
+  },
+  "manifest": {
+    "tool_count": 53,
+    "follow_creator": {
+      "name": "follow_creator",
+      "method": "POST",
+      "path": "/api/skills/followed-creators",
+      "scope": "operate",
+      "summary": "把搜索结果里的博主加入关注列表（platform + author_id）",
+      "group": "platform"
+    }
+  },
+  "temp_task": {
+    "create_status": 200,
+    "platform": "bilibili",
+    "account_id": 2,
+    "keyword": "露营装备",
+    "enabled": false,
+    "id": 17
+  },
+  "temp_task_cleanup": {
+    "id": 17,
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "candidate_tasks": [
+    {
+      "id": 17,
+      "platform": "bilibili",
+      "keyword": "露营装备",
+      "sort": "popular",
+      "account_id": 2,
+      "enabled": false
+    }
+  ],
+  "task_selection": [
+    {
+      "task_id": 17,
+      "status": 200,
+      "error_code": null,
+      "detail": null
+    }
+  ],
+  "search": {
+    "request": {
+      "platform": "bilibili",
+      "keyword": "露营装备",
+      "sort": "popular",
+      "limit": 20
+    },
+    "account_id": 2,
+    "count": 20,
+    "cached": false,
+    "pages": 1,
+    "warning": "",
+    "followed_count": 0,
+    "followed_creator_id_count": 0,
+    "sample_titles": [
+      "新手小白第一次露营要买什么装备？看这个视频，看完保证马上退坑 👍",
+      "买错最贵？盘点那些年，吃灰闲置率最高的露营装备",
+      "这才是土豪公子哥，载着几十万的奢华露营装备，在暴雪中极度享受"
+    ],
+    "all_items_have_follow_fields": true
+  },
+  "search_cached": {
+    "status": 200,
+    "cached": true,
+    "pages": 0,
+    "count": 20,
+    "same_external_ids": true,
+    "warning": ""
+  },
+  "search_error_headers": {
+    "status": 400,
+    "x_search_error_code": "UNSUPPORTED_PLATFORM",
+    "x_search_retryable": "false",
+    "retry_after": null,
+    "detail": "平台 '__invalid__' 不支持关键词搜索（支持的平台：['bilibili', 'douyin', 'kuaishou', 'xhs', 'zhihu']）"
+  },
+  "followed_before": {
+    "status": 200,
+    "total": 427,
+    "chosen": {
+      "id": 1,
+      "platform": "douyin",
+      "account_id": 1,
+      "author_id_masked": "MS4w…g8",
+      "sync_enabled": true,
+      "sync_videos": true
+    }
+  },
+  "follow_web_idempotent": {
+    "status": 200,
+    "returned_id": 1,
+    "returned_platform": "douyin",
+    "total_before": 427,
+    "total_after": 427,
+    "sync_flags_unchanged": true
+  },
+  "follow_unsupported_platform": {
+    "status": 422,
+    "detail": "快手暂不支持按博主关注/追更，只能在关键词采集里查看内容"
+  },
+  "skills": {
+    "list_status": 200,
+    "list_count": 427,
+    "list_matches_admin_count": true,
+    "search_status": 200,
+    "search_cached": true,
+    "search_pages": 0,
+    "search_count": 20,
+    "search_followed_field_present": true,
+    "follow_status": 200,
+    "follow_returned_id": 1
+  },
+  "call_logs": {
+    "status": 200,
+    "total": "10",
+    "tools_seen": [
+      "follow_creator",
+      "list_followed_creators",
+      "search_platform"
+    ],
+    "follow_creator_ok_count": 3,
+    "follow_creator_actions": [
+      "关注博主"
+    ]
+  },
+  "mcp": {
+    "tool_count": 53,
+    "checks": [],
+    "search": {
+      "is_error": false,
+      "count": 20,
+      "cached": true,
+      "pages": 0,
+      "warning": "",
+      "followed_field_present_on_all": true
+    },
+    "follow": {
+      "is_error": false,
+      "id": 1,
+      "platform": "douyin"
+    },
+    "list": {
+      "is_error": false,
+      "count": 427,
+      "contains_row_id": true
+    },
+    "invalid_platform": {
+      "is_error": true,
+      "mentions_code_or_message": true,
+      "text": "Error executing tool search_platform: 后端返回 HTTP 400：平台 '__invalid__' 不支持关键词搜索（支持的平台：['bilibili', 'douyin', 'kuaishou', 'xhs', 'zhihu']） [code=UNSUPPORTED_PLATFORM] [retryable=false]"
+    }
+  },
+  "ui": {
+    "console_errors": [],
+    "external_resource_errors": [
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i0.hdslb.com/bfs/archive/04c0b893a2a459e8c495bce60dcfb2c2a79f72b4.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i0.hdslb.com/bfs/archive/7468f336741e59b0df66efde13bf1e501f574aeb.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/095b379201d81c13adc2eb35e278efb8156a5e8a.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/ad375c0d0257b7945f3b23c7dd8fbc3da670b9d3.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/7de73dd5ed730ca597a525eba8ff767b44b8b64c.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/fee4191aec96906c4cf8f31ec86c8150441349fd.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/d4e373f1b2eaaf2a46a450b40b50e34b4c6b7245.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i0.hdslb.com/bfs/archive/568e5afd6e490997776ccef5a4d5f0fa97998eb8.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/f11dc9c9f2b8c88b198b04c233c7c265e5a28516.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/9ba7ae714c85f9297ff5559acdbed41eb0426739.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i0.hdslb.com/bfs/archive/791b8051007716d645881030179593f9057a5b49.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/b70e8303006d2754841aa2a05f9f8623ab63447a.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/03c149b118885f2db21986537c2e30e5e07f076d.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i0.hdslb.com/bfs/archive/b766032c68900a6b6c2a022f8e54e4e69ed3b4bd.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i2.hdslb.com/bfs/archive/d4721dc90f939fb7f208535cc88f539a2eb3ce51.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/5d67be8283fc0be1d9cf2ac8b614ad2f55bce16d.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/764a4037f9e3027a8cf3a0d9e859228336e2b4c9.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i0.hdslb.com/bfs/archive/9cf274b63f76860f5a71d1df6c7973e44b6769b3.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/9c6b3ae007b9a9bdfd318a3fba1fb4b76f44cc0e.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      },
+      {
+        "url": "http://<nas-api>/#/crawl",
+        "text": "Loading the image 'https://i1.hdslb.com/bfs/archive/3f4885af0f72dd72675a258c36746fa8249b304d.jpg' violates the following Content Security Policy directive: \"img-src 'self' data: blob:\". The action has"
+      }
+    ],
+    "page_errors": [],
+    "api_errors": [],
+    "screenshots": [
+      "docs/plans/evidence/2026-12-17-release-v1.0.42/ui-search-trial.png"
+    ],
+    "card_found": true,
+    "item_count": 20,
+    "expected_count": 20,
+    "hint_has_platform_label": true,
+    "hint_has_count": true,
+    "trial_act_count": 20,
+    "followed_badge_count": 0,
+    "follow_button_count": 20,
+    "body_head": "B站 · 露营装备 · 共 20 条 · 账号 众推帮\n\n新手小白第一次露营要买什么装备？看这个视频，看完保证马上退坑 👍\n卡叔叔的日常\n播放 50.2万\n点赞 8829\n评论 655\n关注博主\n买错最贵？盘点那些年，吃灰闲置率最高的露营装备\n老印露游记\n播放 15.0万\n点赞 3165\n评论 432\n关注博主\n这才是土豪公子哥，载着几十万的奢华露营装备，在暴雪中极度享受\n别利切夫在极地\n播放 4"
+  },
+  "crawl_tasks_after": {
+    "status": 200,
+    "count": 0
+  }
+}
