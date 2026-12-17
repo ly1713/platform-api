@@ -20,6 +20,7 @@
 | beautifulsoup4 | HTML 解析 | MIT |
 | qrcode | 二维码生成 | BSD |
 | yt-dlp | 通用媒体下载 | Unlicense |
+| yt-dlp-ejs | YouTube JS 挑战求解器（yt-dlp 运行时依赖） | Unlicense AND MIT AND ISC |
 | twscrape | X（Twitter）抓取（搜索/书签/关注/指标） | MIT |
 | xhshow | 小红书请求签名 | MIT |
 | playwright | 受管浏览器（可选 extra: browser） | Apache-2.0 |
