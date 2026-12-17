@@ -293,16 +293,55 @@ async def test_youtube_list_followings_requires_cookie():
         await get_adapter("youtube").list_followings({"cookie": ""})
 
 
+def test_parse_subscriber_text_supports_locales_and_units():
+    assert yt._parse_subscriber_text("5.31亿位订阅者、1023 个视频") == 531_000_000
+    assert yt._parse_subscriber_text("7.73万位订阅者") == 77_300
+    assert yt._parse_subscriber_text("1.2K subscribers") == 1_200
+    assert yt._parse_subscriber_text("3,400 Subscribers") == 3_400
+    assert yt._parse_subscriber_text("暂无数据") == 0
+
+
 @pytest.mark.asyncio
-async def test_youtube_fetch_follower_count(monkeypatch):
+async def test_youtube_fetch_follower_count_reads_channel_page_label(monkeypatch):
     from app.modules import get_adapter
 
-    async def fake_extract(url, **kwargs):
-        assert url == "https://www.youtube.com/channel/UC123/videos"
-        return {"channel_follower_count": 999}
+    class Resp:
+        status_code = 200
+        text = '{"accessibilityLabel":"1.5万位订阅者、10 个视频"}'
 
-    monkeypatch.setattr(yt.ytdlp_util, "extract", fake_extract)
-    assert await get_adapter("youtube").fetch_follower_count({"cookie": "SID=x"}, "UC123") == 999
+    class Client:
+        async def get(self, target, **kwargs):
+            assert target == "https://www.youtube.com/channel/UC123/videos"
+            return Resp()
+
+    @contextlib.asynccontextmanager
+    async def fake_http(platform, **kwargs):
+        assert platform == "youtube"
+        assert "Cookie" in (kwargs.get("headers") or {})
+        yield Client()
+
+    monkeypatch.setattr(yt.rate_limit, "http_client", fake_http)
+    assert await get_adapter("youtube").fetch_follower_count({"cookie": "SID=x"}, "UC123") == 15_000
+
+
+@pytest.mark.asyncio
+async def test_youtube_fetch_follower_count_returns_zero_on_failure(monkeypatch):
+    from app.modules import get_adapter
+
+    class Resp:
+        status_code = 403
+        text = ""
+
+    class Client:
+        async def get(self, target, **kwargs):
+            return Resp()
+
+    @contextlib.asynccontextmanager
+    async def fake_http(platform, **kwargs):
+        yield Client()
+
+    monkeypatch.setattr(yt.rate_limit, "http_client", fake_http)
+    assert await get_adapter("youtube").fetch_follower_count({"cookie": "SID=x"}, "UC123") == 0
 
 
 @pytest.mark.asyncio

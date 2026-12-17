@@ -72,6 +72,42 @@ def _channel_url(remote_id: str) -> str:
     return f"https://www.youtube.com/@{rid}/videos"
 
 
+_SUBSCRIBER_LABEL_RE = re.compile(
+    r'"accessibilityLabel":"([^"]{0,160}(?:subscribers?|位订阅者|订阅者|訂閱者|登録者|구독자|'
+    r'abonnés|Abonnenten|подписчик\w*|suscriptores|iscritti|inscritos|subskrybent\w*|'
+    r'abone|subskrybenci|pelanggan|người đăng ký|ผู้ติดตาม)[^"]{0,60})"',
+    re.IGNORECASE,
+)
+
+_SUBSCRIBER_COUNT_RE = re.compile(
+    r"([0-9][0-9,]*(?:\.[0-9]+)?)\s*(亿|万|萬|千|[KkMmBb])?"
+)
+
+_COUNT_MULTIPLIERS = {
+    "": 1,
+    "千": 1_000,
+    "k": 1_000,
+    "万": 10_000,
+    "萬": 10_000,
+    "m": 1_000_000,
+    "b": 1_000_000_000,
+    "亿": 100_000_000,
+}
+
+
+def _parse_subscriber_text(text: str) -> int:
+    """从频道页的订阅者文案（如「5.31亿位订阅者」「1.2K subscribers」）解析数量。"""
+    match = _SUBSCRIBER_COUNT_RE.search(text or "")
+    if not match:
+        return 0
+    number = match.group(1).replace(",", "")
+    unit = (match.group(2) or "").lower()
+    try:
+        return int(round(float(number) * _COUNT_MULTIPLIERS.get(unit, 1)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _parse_channel_rss(xml_text: str) -> dict[str, dict]:
     """解析频道 Atom feed，返回 video_id → 发布/播放/点赞/封面。"""
     out: dict[str, dict] = {}
@@ -399,16 +435,23 @@ class YouTubeAdapter:
 
     async def fetch_follower_count(self, credential: dict, remote_id: str) -> int:
         cookie = str((credential or {}).get("cookie") or "")
-        info = await ytdlp_util.extract(
-            _channel_url(remote_id),
-            platform="youtube",
-            flat=True,
-            limit=1,
-            cookie=cookie,
-        )
-        if not isinstance(info, dict):
+        headers = {"User-Agent": _UA, "Accept-Language": "en-US,en;q=0.9"}
+        if cookie:
+            headers["Cookie"] = cookie
+        try:
+            async with rate_limit.http_client(
+                "youtube", headers=headers, timeout=20, follow_redirects=True
+            ) as client:
+                resp = await client.get(_channel_url(remote_id))
+        except httpx.HTTPError:
             return 0
-        return _to_int(info.get("channel_follower_count")) or 0
+        if getattr(resp, "status_code", 0) != 200:
+            return 0
+        text = str(getattr(resp, "text", "") or "")
+        match = _SUBSCRIBER_LABEL_RE.search(text)
+        if match:
+            return _parse_subscriber_text(match.group(1))
+        return 0
 
 
 register(YouTubeAdapter())
