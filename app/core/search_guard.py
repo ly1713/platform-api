@@ -37,6 +37,8 @@ _PAGE_SIZES: dict[str, int] = {
     "xhs": 20,
     "zhihu": 20,
     "kuaishou": 10,
+    "youtube": 20,
+    "x": 20,
 }
 _DEFAULT_PAGE_SIZE = 20
 

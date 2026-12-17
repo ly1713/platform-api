@@ -15,6 +15,8 @@ import httpx
 from app.modules.crawler import bili_sign, xhs_sign
 from app.modules.crawler.kuaishou import search_kuaishou
 from app.modules.crawler.zhihu import search_zhihu
+from app.modules.x import search_x
+from app.modules.youtube import search_youtube
 from app.modules.platform_http import (
     PlatformApiError,
     PlatformAuthError,
@@ -212,7 +214,12 @@ _SEARCHERS = {
     "xhs": search_xhs,
     "kuaishou": search_kuaishou,
     "zhihu": search_zhihu,
+    "youtube": search_youtube,
+    "x": search_x,
 }
+
+# 这些平台的关键词搜索匿名可用，不强制要求 Cookie（有 Cookie 会一并带上）。
+_ANONYMOUS_SEARCH_PLATFORMS = frozenset({"youtube"})
 
 
 # ---------------- 抖音评论 ----------------
@@ -310,11 +317,19 @@ async def _fetch_douyin_sub_comments(
     return out
 
 
-async def search(*, platform: str, keyword: str, cookie: str, limit: int = 50, sort: str = "popular") -> list[dict]:
-    """统一抓取入口。platform 支持 bilibili/douyin/xhs/kuaishou/zhihu（纯 Python）。"""
+async def search(
+    *,
+    platform: str,
+    keyword: str,
+    cookie: str,
+    limit: int = 50,
+    sort: str = "popular",
+    credential: dict | None = None,
+) -> list[dict]:
+    """统一抓取入口。platform 支持 bilibili/douyin/xhs/kuaishou/zhihu/youtube（纯 Python）。"""
     fn = _SEARCHERS.get(platform)
     if fn is None:
         raise ValueError(f"暂不支持纯 Python 抓取的平台: {platform}（可走 browser_runtime 兜底）")
-    if not cookie:
+    if not cookie and platform not in _ANONYMOUS_SEARCH_PLATFORMS:
         raise PlatformAuthError(f"{platform} 抓取需要有效 Cookie，请先在账号中心登录该平台", platform=platform)
     return await fn(keyword, cookie, limit, sort)

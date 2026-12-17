@@ -63,7 +63,7 @@ def _account_refresh_lock(account_id: int) -> asyncio.Lock:
     return lock
 
 
-_PLATFORMS = {"bilibili", "douyin"}
+_PLATFORMS = {"bilibili", "douyin", "youtube", "x"}
 
 # 逐条补粉丝/获赞的上限（避免关注几百人时刷新过慢；超出留 0，UI 显示 —）
 #
@@ -262,9 +262,14 @@ def follow_creator_projection(
     platform = (platform or "").strip().lower()
     cap = capability_for(platform)
     if cap is None:
+        from app.domain.capabilities import CAPABILITIES
+
+        known = " / ".join(
+            p for p, c in CAPABILITIES.items() if "creator" in c.source_types
+        )
         raise HTTPException(
             status_code=422,
-            detail=f"未知平台 {platform!r}，支持按博主关注的平台：bilibili / douyin / xhs / zhihu",
+            detail=f"未知平台 {platform!r}，支持按博主关注的平台：{known}",
         )
     if "creator" not in supported_source_types(platform):
         raise HTTPException(

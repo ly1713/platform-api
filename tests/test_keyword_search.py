@@ -195,7 +195,7 @@ async def test_search_platform_rejects_unknown_platform(session, monkeypatch):
     _stub_search(monkeypatch, [])
 
     with pytest.raises(KeywordSearchError) as exc:
-        await search_platform(session, platform="youtube", keyword="x")
+        await search_platform(session, platform="myspace", keyword="x")
 
     assert exc.value.status_code == 400
 

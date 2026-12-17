@@ -164,6 +164,16 @@ async def _download_content(content: ContentItem, target_dir, cookie: str, polic
             kwargs["max_height"] = policy.max_height
         return await media_download.download(content.url, target_dir, **kwargs)
 
+    # 其它平台（YouTube / X / Reddit 等）：统一走 yt-dlp，按平台选代理与 Cookie。
+    kwargs = {
+        "audio_only": policy.audio_only,
+        "cookie": cookie,
+        "platform": content.platform,
+    }
+    if policy.max_height is not None:
+        kwargs["max_height"] = policy.max_height
+    return await media_download.download(content.url, target_dir, **kwargs)
+
 
 async def _download_bili_pages(content: ContentItem, cookie: str, resolved: dict, target_dir) -> object:
     """按分P下载：单P行为不变；多P每集单独命名 + 各自字幕/弹幕/NFO。

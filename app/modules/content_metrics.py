@@ -99,6 +99,14 @@ async def fetch_metrics(platform: str, external_id: str, cookie: str, extra: dic
         from app.modules import zhihu_metrics
 
         return await zhihu_metrics.fetch_metrics(external_id, cookie, extra)
+    if platform == "youtube":
+        from app.modules.youtube import fetch_youtube_metrics
+
+        return await fetch_youtube_metrics(external_id, cookie, extra)
+    if platform == "x":
+        from app.modules.x import fetch_metrics_x
+
+        return await fetch_metrics_x(external_id, cookie, extra)
     return None
 
 
