@@ -478,6 +478,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import Avatar from '../components/Avatar.vue'
 import DownloadScopeSwitch from '../components/DownloadScopeSwitch.vue'
 import PlatformMark from '../components/PlatformMark.vue'
+import { platformLabel } from '../brand/platforms'
 import { apiCall, apiErrorMessage, type Account, type PlatformInfo } from '../api'
 import { useLiveInvalidation } from '../composables/useLiveInvalidation'
 import { usePolling } from '../composables/usePolling'
@@ -549,10 +550,6 @@ interface SyncRunRow {
   queued?: number
 }
 
-const PLATFORM_LABELS: Record<string, string> = {
-  douyin: '抖音', bilibili: 'B站', xhs: '小红书', zhihu: '知乎',
-}
-const SUPPORTED = ['douyin', 'bilibili', 'xhs', 'zhihu']
 const SOURCE_TYPES: Record<string, string> = {
   favorite: '收藏', collect_folder: '收藏夹', collection: '合集',
   series: '短剧', creator: '博主',
@@ -638,11 +635,25 @@ const form = reactive({
 
 const storageRoots = ref<Array<{ id: number; name: string; path: string }>>([])
 
-const platformsWithAccounts = computed(() =>
-  SUPPORTED.filter((p) => accounts.value.some((a) => a.platform === p)).map((p) => ({
-    platform: p, label: PLATFORM_LABELS[p] ?? p,
-  })),
-)
+// tab 只列出「真有账号」的平台，顺序跟平台能力清单一致；
+// 能力清单里没登记但账号已存在的平台也兜底列出，避免账号“消失”。
+const platformsWithAccounts = computed(() => {
+  const seen = new Set<string>()
+  const out: Array<{ platform: string; label: string }> = []
+  for (const p of platformInfo.value) {
+    if (accounts.value.some((a) => a.platform === p.platform)) {
+      seen.add(p.platform)
+      out.push({ platform: p.platform, label: platformLabel(p.platform) })
+    }
+  }
+  for (const a of accounts.value) {
+    if (a.platform && !seen.has(a.platform)) {
+      seen.add(a.platform)
+      out.push({ platform: a.platform, label: platformLabel(a.platform) })
+    }
+  }
+  return out
+})
 const accountsForPlatform = computed(() =>
   accounts.value.filter((a) => a.platform === activePlatform.value),
 )
@@ -652,15 +663,26 @@ const currentAccount = computed(() =>
 const currentFormPlatform = computed(() =>
   accounts.value.find((a) => a.id === form.account_id)?.platform || activePlatform.value,
 )
-const currentFormPlatformLabel = computed(() => PLATFORM_LABELS[currentFormPlatform.value] || currentFormPlatform.value)
+const currentFormPlatformLabel = computed(() => platformLabel(currentFormPlatform.value))
 const manualSourceOnly = computed(() => !(currentCapability.value?.follow_import ?? false))
 const canImportFollowings = computed(() =>
   Boolean(currentAccount.value && platformInfo.value.find((p) => p.platform === currentAccount.value?.platform)?.follow_import),
 )
 const manualSourcePlaceholder = computed(() => {
-  if (currentFormPlatform.value === 'xhs') return '小红书博主 user_id（主页链接 /user/profile/ 后的 ID）'
-  if (currentFormPlatform.value === 'zhihu') return '知乎博主 url_token（主页链接 /people/ 后的 ID）'
-  return '收藏夹ID / 合集ID / UP主mid / 博主sec_uid'
+  switch (currentFormPlatform.value) {
+    case 'xhs':
+      return '小红书博主 user_id（主页链接 /user/profile/ 后的 ID）'
+    case 'zhihu':
+      return '知乎博主 url_token（主页链接 /people/ 后的 ID）'
+    case 'youtube':
+      return 'YouTube 频道 @handle 或频道 ID（主页链接 /@handle 或 /channel/ 后的部分）'
+    case 'x':
+      return 'X 用户名 @handle 或数字用户 ID（主页链接 x.com/ 后的名字）'
+    case 'reddit':
+      return '社区名（如 rust）或用户 u/name（也支持 /r/… 与 u/… 写法）'
+    default:
+      return '收藏夹ID / 合集ID / UP主mid / 博主sec_uid'
+  }
 })
 
 /** 表单当前账号：新建时按 form.account_id，编辑时按行归属。 */

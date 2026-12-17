@@ -284,6 +284,7 @@ import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import PlatformMark from '../components/PlatformMark.vue'
+import { platformLabel } from '../brand/platforms'
 import { apiCall, apiErrorMessage } from '../api'
 import { useLiveInvalidation } from '../composables/useLiveInvalidation'
 import { safeExternalUrl } from '../utils/safeUrl'
@@ -326,18 +327,6 @@ const trendRanges = [
   { k: '14', label: '近 14 天' },
   { k: '7', label: '近 7 天' },
 ]
-
-const PLATFORM_LABELS: Record<string, string> = {
-  douyin: '抖音',
-  bilibili: 'B站',
-  kuaishou: '快手',
-  zhihu: '知乎',
-  xhs: '小红书',
-  wechat_mp: '微信公众号',
-}
-function platformLabel(p: string) {
-  return PLATFORM_LABELS[p] || p || '未知'
-}
 
 function num(v: any) {
   return Number(v || 0).toLocaleString('zh-CN')

@@ -81,12 +81,7 @@
         <el-option v-for="t in contentTypes" :key="t.value" :label="t.label" :value="t.value" />
       </el-select>
       <el-select v-model="filters.platform" placeholder="平台" clearable size="small" style="width: 130px" @change="reloadFromFirstPage">
-        <el-option label="B站" value="bilibili" />
-        <el-option label="抖音" value="douyin" />
-        <el-option label="快手" value="kuaishou" />
-        <el-option label="知乎" value="zhihu" />
-        <el-option label="小红书" value="xhs" />
-        <el-option label="微信公众号" value="wechat_mp" />
+        <el-option v-for="p in platformOptions" :key="p.platform" :label="platformLabel(p.platform)" :value="p.platform" />
       </el-select>
       <el-select v-model="filters.account_id" placeholder="账号" clearable size="small" style="width: 170px" @change="reloadFromFirstPage">
         <el-option
@@ -708,12 +703,13 @@ import { useRoute, useRouter } from 'vue-router'
 import PlatformMark from '../components/PlatformMark.vue'
 import PagedBar from '../components/PagedBar.vue'
 import SafeHtml from '../components/SafeHtml.vue'
+import { platformLabel } from '../brand/platforms'
 import { apiCall, apiCallWithMeta } from '../api'
 import { useLiveInvalidation } from '../composables/useLiveInvalidation'
 import { formatDate, formatDateTime, formatMonthDayTime } from '../utils/time'
 import { safeExternalUrl } from '../utils/safeUrl'
 import { DEMO_MODE, coverSrc, localAssetUrl, mediaSrc } from '../demo/runtime'
-import type { AssetCard, AssetCommentPage, AssetDetail, SemanticStatusOut } from '../api.generated'
+import type { AssetCard, AssetCommentPage, AssetDetail, PlatformInfo, SemanticStatusOut } from '../api.generated'
 
 const route = useRoute()
 const router = useRouter()
@@ -755,6 +751,7 @@ const filters = reactive({
   sort: 'published_at',
 })
 const accounts = ref<Array<{ id: number; platform: string; display_name: string }>>([])
+const platformOptions = ref<PlatformInfo[]>([])
 const filteredAccounts = computed(() =>
   accounts.value.filter((a) => !filters.platform || a.platform === filters.platform),
 )
@@ -765,6 +762,14 @@ async function loadAccounts() {
     accounts.value = data
   } catch {
     // 账号筛选属于增强项；加载失败时保留“全部账号”而不是让整页初始化中断。
+  }
+}
+
+async function loadPlatforms() {
+  try {
+    platformOptions.value = await apiCall('list_platforms_api_platforms_get', {}, { silent: true })
+  } catch {
+    // 平台筛选属于增强项；加载失败时保留空选项，不中断页面初始化。
   }
 }
 
@@ -1210,13 +1215,6 @@ function s(v: string) { return statusText[v] ?? v }
 function t(v: string) { return ({ done: 'success', error: 'danger' } as Record<string, string>)[v] ?? 'info' }
 
 // 卡片展示用格式化
-const PLATFORM_LABELS: Record<string, string> = {
-  douyin: '抖音', bilibili: 'B站', kuaishou: '快手', zhihu: '知乎',
-  xhs: '小红书', wechat_mp: '微信公众号',
-}
-function platformLabel(p: string) {
-  return PLATFORM_LABELS[p] || p || '未知'
-}
 const TYPE_LABELS: Record<string, string> = { video: '视频', article: '文章', answer: '回答', image: '图文' }
 function typeLabel(t: string) {
   return TYPE_LABELS[t] || t || '内容'
@@ -1705,6 +1703,7 @@ onMounted(() => {
   applyRouteQuery()
   appliedQueryKey = routeQueryKey()
   void loadAccounts()
+  void loadPlatforms()
   void loadTaxonomy()
   void loadSemStatus()
   void load()
