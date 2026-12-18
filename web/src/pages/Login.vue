@@ -97,7 +97,10 @@ const { run: submit, loading } = useAction(async () => {
       ? await apiCall('setup_api_auth_setup_post', {}, { body: { password: password.value } })
       : await apiCall('login_api_auth_login_post', {}, { body: { password: password.value } })
     localStorage.setItem('token', data.token)
-    router.push('/overview')
+    const id = router.currentRoute.value.query.asset_id
+    router.replace(typeof id === 'string' && /^[1-9]\d{0,14}$/.test(id)
+      ? { path: '/assets', query: { asset_id: id } }
+      : '/overview')
   } catch {
     // The shared axios interceptor already presents the actionable message
     // (401/429/network). Keep the rejection handled so the browser console does

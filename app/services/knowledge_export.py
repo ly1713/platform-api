@@ -75,7 +75,9 @@ def _public_link(raw: str) -> str:
 
 _LINK = re.compile(r"""(?i)(?:https?|file)://[^\s<>"'，。；]+""")
 _CREDENTIAL = re.compile(
-    r"""(?i)(?:bearer\s+|(?:authorization|cookie|access[_ -]?key|api[_ -]?key|secret|password|token|密钥|密码|令牌)["']?\s*[:=：]\s*)[^\r\n]*"""
+    r"""(?i)(?:cookie["']?\s*[:=：][^\r\n]*|"""
+    r"""(?:bearer\s+|(?:authorization|access[_ -]?key|api[_ -]?key|secret|password|token|密钥|密码|令牌)["']?\s*[:=：]\s*(?:(?:basic|bearer)\s+)?)"""
+    r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s，。；]+))"""
 )
 
 

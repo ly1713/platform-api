@@ -54,5 +54,10 @@ router.beforeEach((to) => {
   if (import.meta.env.DEV && to.path === DEV_DESIGN_PREVIEW_PATH) return true
   if (DEMO_MODE && to.path === '/login') return '/overview'
   if (DEMO_MODE) return true
-  if (to.path !== '/login' && !localStorage.getItem('token')) return '/login'
+  if (to.path !== '/login' && !localStorage.getItem('token')) {
+    const id = to.query.asset_id
+    if (to.path === '/assets' && typeof id === 'string' && /^[1-9]\d{0,14}$/.test(id))
+      return { path: '/login', query: { asset_id: id } }
+    return '/login'
+  }
 })

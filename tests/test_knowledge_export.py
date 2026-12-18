@@ -219,7 +219,7 @@ def test_snapshot_not_shared_between_items():
 def test_nested_credentials_and_evidence():
     b = sample()
     b.content.title = "标题 https://host.test/a?token=NOT_PUBLIC"
-    b.transcript.full_text = "口述 Authorization: Bearer NOT_PUBLIC"
+    b.transcript.full_text = "口述 Authorization: Bearer NOT_PUBLIC 后续口述"
     b.understanding.dimensions = {
         "条目": [
             {
@@ -243,6 +243,7 @@ def test_nested_credentials_and_evidence():
     assert "NOT_PUBLIC" not in text and "TESTONLY" not in text
     for value in [
         "保留我",
+        "后续口述",
         "判断依据",
         "0.72",
         "peak",

@@ -798,6 +798,12 @@ export interface ExportDoc {
   "tags": string[]
 }
 
+/** ExportIssue */
+export interface ExportIssue {
+  "asset_id": number
+  "message": string
+}
+
 /** ExportOut */
 export interface ExportOut {
   "format": string
@@ -817,7 +823,7 @@ export interface ExportSummary {
   "scanned": number
   "changed": number
   "failed": number
-  "issues": string[]
+  "issues": ExportIssue[]
 }
 
 /** FollowCreatorIn */
@@ -984,6 +990,7 @@ export interface KnowledgeCapabilities {
 
 /** KnowledgeEntryOut */
 export interface KnowledgeEntryOut {
+  "view_path": string
   "item": string
   "kind": "document" | "metrics" | "error"
   "size": number

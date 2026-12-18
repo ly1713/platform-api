@@ -387,6 +387,9 @@
 
         <!-- Tab: 文件 / 链接 -->
         <section v-show="detailTab === 'files'" class="dt-pane">
+          <video v-if="drawer && detailTab === 'files' && detail.file?.video_file"
+            controls playsinline preload="none" :src="mediaSrc(detail.asset_id)"
+            style="width:100%;max-height:40vh" />
           <div class="dt-field">
             <span class="dt-k">相对目录</span>
             <code class="dt-dir" :title="detail.file?.relative_path || ''">{{ detail.file?.relative_path || '—' }}</code>
@@ -1678,6 +1681,16 @@ async function exportSel(format: string) {
 // 抽成函数：首屏与 keep-alive 复用（onActivated）都要用；否则组件被缓存后
 // 再次带 query 进入，老实例不会重新读参数，筛选会失灵。
 // 用「路由签名」而非本地 filters 判断是否需要重查——页内手动改的筛选不该被当成路由变化。
+watch(() => route.path === '/assets' ? route.query.asset_id : null, async id => {
+  if (typeof id !== 'string' || !/^[1-9]\d{0,14}$/.test(id)) return
+  drawer.value = false
+  try {
+    await openDetail(Number(id))
+  } catch {
+    ElMessage.warning('无法完整加载来源资料，请检查素材是否仍可访问')
+  }
+}, { immediate: true })
+
 let appliedQueryKey = ''
 function routeQueryKey() {
   return `${route.query.platform || ''}|${route.query.account_id || ''}|${route.query.category || ''}`

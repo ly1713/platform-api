@@ -46,6 +46,7 @@ class KnowledgeProgress(BaseModel):
 
 
 class KnowledgeEntryOut(BaseModel):
+    view_path: str
     item: str
     kind: Literal["document", "metrics", "error"]
     size: int
@@ -204,6 +205,7 @@ def page(
         result.entries.append(
             KnowledgeEntryOut(
                 item=f"asset{row.asset_id}",
+                view_path=f"/#/assets?asset_id={row.asset_id}",
                 kind=row.kind,
                 size=row.size,
                 sha256=row.sha256,
@@ -238,13 +240,18 @@ def document(token: Token, item: str, db: DB, key: Key) -> Response:
     )
 
 
+class ExportIssue(BaseModel):
+    asset_id: int
+    message: str
+
+
 class ExportSummary(BaseModel):
     revision: int
     status: str
     scanned: int
     changed: int
     failed: int
-    issues: list[str]
+    issues: list[ExportIssue]
 
 
 @router.get("/history/{key_id}", dependencies=[Depends(require(Action.AI_ACCESS_READ))])
@@ -279,7 +286,7 @@ def export_history(key_id: int, db: DB) -> list[ExportSummary]:
                 .order_by(KnowledgeEntry.asset_id)
                 .limit(5)
             ):
-                issues.append(f"资料 #{aid} · {reasons.get(code, '请检查资料格式')}")
+                issues.append(ExportIssue(asset_id=aid, message=reasons.get(code, "请检查资料格式")))
         result.append(
             ExportSummary(
                 revision=batch.id,

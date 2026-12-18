@@ -91,6 +91,7 @@ async def test_export_round_trip(client, session, monkeypatch):
     first = client.get(path + "?limit=1&inline=true", headers=auth).json()
     assert first["source"] == source and first["checkpoint"] is None
     entry = first["entries"][0]
+    assert entry["view_path"] == "/#/assets?asset_id=" + entry["item"][5:]
     item = path + "/items/" + entry["item"]
     raw = client.get(item, headers=auth)
     assert raw.headers["cache-control"] == "private, no-store"
@@ -380,5 +381,5 @@ async def test_knowledge_history_is_admin_only_and_safe(client, session):
     response = client.get(url)
     assert response.status_code == 200
     row = response.json()[0]
-    assert row["failed"] == 1 and "转录冲突" in row["issues"][0]
+    assert row["failed"] == 1 and "转录冲突" in row["issues"][0]["message"]
     assert batch.token not in response.text and "全文" not in response.text
