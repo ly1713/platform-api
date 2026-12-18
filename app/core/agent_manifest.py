@@ -413,6 +413,7 @@ RESOURCES: tuple[dict, ...] = (
 )
 
 SCOPES: dict[str, str] = {
+    "knowledge": "只读导出全部素材的知识资料和最新指标",
     "read": "查询类（含取拆解/理解料包）",
     BREAKDOWN_SCOPE: "认领拆解任务并回传报告",
     UNDERSTAND_SCOPE: "认领视频理解任务并回传结果",

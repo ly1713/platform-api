@@ -979,7 +979,15 @@ async def handle_delete_asset(db: Session, payload: dict, job=None) -> JobOutcom
     return JobOutcome.success()
 
 
+async def handle_knowledge_export(db: Session, payload: dict) -> JobOutcome:
+    from app.services.knowledge_snapshot import build_page
+
+    build_page(db, payload["export_id"], payload["cursor"])
+    return JobOutcome.success()
+
+
 HANDLERS = {
+    "knowledge_export": handle_knowledge_export,
     "download": handle_download,
     "transcribe": handle_transcribe,
     "analyze": handle_analyze,

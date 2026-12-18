@@ -964,6 +964,58 @@ export interface KeywordStatOut {
   "runs"?: number
 }
 
+/** KnowledgeCapabilities */
+export interface KnowledgeCapabilities {
+  "source": string
+  "versions": number[]
+  "page_size": number
+  "ttl_seconds": number
+}
+
+/** KnowledgeEntryOut */
+export interface KnowledgeEntryOut {
+  "item": string
+  "kind": "document" | "metrics" | "error"
+  "size": number
+  "sha256": string | null
+  "metrics": Record<string, unknown> | null
+  "body"?: string | null
+}
+
+/** KnowledgePage */
+export interface KnowledgePage {
+  "export_id": string
+  "source": string
+  "revision": number
+  "status": "building" | "ready" | "failed" | "expired"
+  "expires_at": string
+  "scanned": number
+  "changed": number
+  "failed": number
+  "version"?: number
+  "entries": KnowledgeEntryOut[]
+  "next_cursor": number | null
+  "checkpoint": string | null
+}
+
+/** KnowledgeProgress */
+export interface KnowledgeProgress {
+  "export_id": string
+  "source": string
+  "revision": number
+  "status": "building" | "ready" | "failed" | "expired"
+  "expires_at": string
+  "scanned": number
+  "changed": number
+  "failed": number
+}
+
+/** KnowledgeStart */
+export interface KnowledgeStart {
+  "version": 1
+  "checkpoint"?: string | null
+}
+
 /** LegacyMigrationOut */
 export interface LegacyMigrationOut {
   "detected"?: boolean
@@ -2212,6 +2264,18 @@ export interface ApiPaths {
   "/api/imports/wechat-article": {
     "POST": "import_article_api_imports_wechat_article_post"
   }
+  "/api/knowledge/capabilities": {
+    "GET": "capabilities_api_knowledge_capabilities_get"
+  }
+  "/api/knowledge/exports": {
+    "POST": "start_api_knowledge_exports_post"
+  }
+  "/api/knowledge/exports/{token}": {
+    "GET": "page_api_knowledge_exports__token__get"
+  }
+  "/api/knowledge/exports/{token}/items/{item}": {
+    "GET": "document_api_knowledge_exports__token__items__item__get"
+  }
   "/api/media/avatars/{profile_id}": {
     "GET": "get_avatar_api_media_avatars__profile_id__get"
   }
@@ -2616,6 +2680,9 @@ export type unfollow_api_followed_creators_fc_id_deleteResponse = UnfollowOut
 export type restore_api_followed_creators_fc_id_restore_postResponse = FollowedCreatorOut
 export type sync_now_api_followed_creators_fc_id_sync_postResponse = JobRefOut
 export type import_article_api_imports_wechat_article_postResponse = ArticleImportOut
+export type capabilities_api_knowledge_capabilities_getResponse = KnowledgeCapabilities
+export type start_api_knowledge_exports_postResponse = KnowledgeProgress
+export type page_api_knowledge_exports_token_getResponse = KnowledgePage
 export type list_assignments_api_model_access_assignments_getResponse = AssignmentListOut
 export type recommend_assignments_api_model_access_assignments_recommend_postResponse = OkOut
 export type update_assignment_api_model_access_assignments_work_type_putResponse = OkOut
@@ -2761,6 +2828,9 @@ export interface ApiResponses {
   "restore_api_followed_creators__fc_id__restore_post": restore_api_followed_creators_fc_id_restore_postResponse
   "sync_now_api_followed_creators__fc_id__sync_post": sync_now_api_followed_creators_fc_id_sync_postResponse
   "import_article_api_imports_wechat_article_post": import_article_api_imports_wechat_article_postResponse
+  "capabilities_api_knowledge_capabilities_get": capabilities_api_knowledge_capabilities_getResponse
+  "start_api_knowledge_exports_post": start_api_knowledge_exports_postResponse
+  "page_api_knowledge_exports__token__get": page_api_knowledge_exports_token_getResponse
   "list_assignments_api_model_access_assignments_get": list_assignments_api_model_access_assignments_getResponse
   "recommend_assignments_api_model_access_assignments_recommend_post": recommend_assignments_api_model_access_assignments_recommend_postResponse
   "update_assignment_api_model_access_assignments__work_type__put": update_assignment_api_model_access_assignments_work_type_putResponse
@@ -2870,6 +2940,7 @@ export type follow_creator_api_followed_creators_postBody = FollowCreatorIn
 export type refresh_api_followed_creators_refresh_postBody = RefreshIn
 export type update_followed_creator_api_followed_creators_fc_id_putBody = ToggleIn
 export type import_article_api_imports_wechat_article_postBody = ArticleImportIn
+export type start_api_knowledge_exports_postBody = KnowledgeStart
 export type update_assignment_api_model_access_assignments_work_type_putBody = AssignmentBody
 export type import_models_api_model_access_models_import_postBody = ModelImportBody
 export type patch_model_api_model_access_models_model_id_patchBody = ModelPatch
@@ -2934,6 +3005,7 @@ export interface ApiRequestBodies {
   "refresh_api_followed_creators_refresh_post": refresh_api_followed_creators_refresh_postBody
   "update_followed_creator_api_followed_creators__fc_id__put": update_followed_creator_api_followed_creators_fc_id_putBody
   "import_article_api_imports_wechat_article_post": import_article_api_imports_wechat_article_postBody
+  "start_api_knowledge_exports_post": start_api_knowledge_exports_postBody
   "update_assignment_api_model_access_assignments__work_type__put": update_assignment_api_model_access_assignments_work_type_putBody
   "import_models_api_model_access_models_import_post": import_models_api_model_access_models_import_postBody
   "patch_model_api_model_access_models__model_id__patch": patch_model_api_model_access_models_model_id_patchBody
@@ -2996,6 +3068,7 @@ export interface ApiRequiredBodyOperations {
   "refresh_api_followed_creators_refresh_post": true
   "update_followed_creator_api_followed_creators__fc_id__put": true
   "import_article_api_imports_wechat_article_post": true
+  "start_api_knowledge_exports_post": true
   "update_assignment_api_model_access_assignments__work_type__put": true
   "import_models_api_model_access_models_import_post": true
   "patch_model_api_model_access_models__model_id__patch": true
@@ -3185,6 +3258,13 @@ export interface ApiPathParams {
 }
   "sync_now_api_followed_creators__fc_id__sync_post": {
   "fc_id": number
+}
+  "page_api_knowledge_exports__token__get": {
+  "token": string
+}
+  "document_api_knowledge_exports__token__items__item__get": {
+  "token": string
+  "item": string
 }
   "get_avatar_api_media_avatars__profile_id__get": {
   "profile_id": number
@@ -3437,6 +3517,11 @@ export interface ApiQueryParams {
   "account_id"?: number | null
   "archived"?: boolean
 }
+  "page_api_knowledge_exports__token__get": {
+  "cursor"?: number
+  "limit"?: number
+  "inline"?: boolean
+}
   "list_calls_api_model_access_calls_get": {
   "work_type"?: string | null
   "model_id"?: number | null
@@ -3658,6 +3743,10 @@ export const apiRoutes = {
   "restore_api_followed_creators__fc_id__restore_post": { method: "POST", path: "/api/followed-creators/{fc_id}/restore" },
   "sync_now_api_followed_creators__fc_id__sync_post": { method: "POST", path: "/api/followed-creators/{fc_id}/sync" },
   "import_article_api_imports_wechat_article_post": { method: "POST", path: "/api/imports/wechat-article" },
+  "capabilities_api_knowledge_capabilities_get": { method: "GET", path: "/api/knowledge/capabilities" },
+  "start_api_knowledge_exports_post": { method: "POST", path: "/api/knowledge/exports" },
+  "page_api_knowledge_exports__token__get": { method: "GET", path: "/api/knowledge/exports/{token}" },
+  "document_api_knowledge_exports__token__items__item__get": { method: "GET", path: "/api/knowledge/exports/{token}/items/{item}" },
   "get_avatar_api_media_avatars__profile_id__get": { method: "GET", path: "/api/media/avatars/{profile_id}" },
   "list_assignments_api_model_access_assignments_get": { method: "GET", path: "/api/model-access/assignments" },
   "recommend_assignments_api_model_access_assignments_recommend_post": { method: "POST", path: "/api/model-access/assignments/recommend" },

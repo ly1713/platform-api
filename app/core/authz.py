@@ -48,6 +48,7 @@ class Action(str, Enum):
     FOLLOWED_CREATOR_MANAGE = "followed_creator.manage"
 
     # --- 素材 / 采集 / 导入 ---
+    KNOWLEDGE_EXPORT = "knowledge.export"
     ASSET_READ = "asset.read"
     ASSET_MANAGE = "asset.manage"
     CRAWL_TASK_READ = "crawl_task.read"
@@ -117,6 +118,7 @@ POLICY: dict[Action, Policy] = {
     Action.SUBSCRIPTION_MANAGE: _ADMIN_ONLY,
     Action.FOLLOWED_CREATOR_READ: _ADMIN_ONLY,
     Action.FOLLOWED_CREATOR_MANAGE: _ADMIN_ONLY,
+    Action.KNOWLEDGE_EXPORT: Policy(scopes=frozenset({"knowledge"}), admin_session=False),
     Action.ASSET_READ: _ADMIN_ONLY,
     Action.ASSET_MANAGE: _ADMIN_ONLY,
     Action.CRAWL_TASK_READ: _ADMIN_ONLY,

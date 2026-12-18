@@ -239,6 +239,9 @@ async def _janitor() -> None:
             cleaned = clear_success_error(db)
             if cleaned:
                 logger.info("清理成功素材上的残留错误 %s 条", cleaned)
+            from app.services.knowledge_snapshot import purge_expired
+
+            purge_expired(db)
             recovered = recover_pending_deletions(db)
             if recovered:
                 logger.info("恢复中断的素材删除任务 %s 个", recovered)

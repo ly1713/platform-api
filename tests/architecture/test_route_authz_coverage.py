@@ -49,7 +49,7 @@ def test_policy_table_covers_every_action():
     assert set(authz.POLICY) == set(authz.Action)
     for action, policy in authz.POLICY.items():
         assert policy.admin_session or policy.scopes, f"{action} 没有任何访问者"
-        assert policy.scopes <= {"read", "operate", "admin", "breakdown", "understand"}, action
+        assert policy.scopes <= {"read", "operate", "admin", "breakdown", "understand", "knowledge"}, action
 
 
 def test_require_marks_dependency_with_action():

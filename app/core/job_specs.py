@@ -90,6 +90,11 @@ class DeleteAssetPayload(_Payload):
     audit_id: int | None = None
 
 
+class KnowledgeExportPayload(_Payload):
+    export_id: int
+    cursor: int
+
+
 class EmbedAssetsPayload(_Payload):
     asset_ids: list[int] | None = None
     all: bool = False
@@ -248,6 +253,15 @@ JOB_SPECS: dict[str, JobSpec] = {
         _field_identity("asset_id"),
         "asset",
         "asset_id",
+        ("alerts", "events"),
+    ),
+    "knowledge_export": JobSpec(
+        "knowledge_export",
+        KnowledgeExportPayload,
+        ("export_id", "cursor"),
+        lambda data: {"export_id": data["export_id"], "cursor": data["cursor"]},
+        "knowledge_export",
+        "export_id",
         ("alerts", "events"),
     ),
     "embed_assets": JobSpec(

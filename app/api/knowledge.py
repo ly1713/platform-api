@@ -1,0 +1,236 @@
+"""仅供显式授予 knowledge 的客户端领取本密钥的资料。"""
+
+import re
+from datetime import UTC, datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.authz import Action, require
+from app.db import get_db
+from app.models import ApiKey, KnowledgeEntry, KnowledgeExport, utcnow
+from app.services import knowledge_snapshot as snapshots
+
+router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
+Key = Annotated[ApiKey, Depends(require(Action.KNOWLEDGE_EXPORT))]
+DB = Annotated[Session, Depends(get_db)]
+Token = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+
+
+class KnowledgeCapabilities(BaseModel):
+    source: str
+    versions: list[int]
+    page_size: int
+    ttl_seconds: int
+
+
+class KnowledgeStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[1]
+    checkpoint: Token | None = None
+
+
+class KnowledgeProgress(BaseModel):
+    export_id: str
+    source: str
+    revision: int
+    status: Literal["building", "ready", "failed", "expired"]
+    expires_at: datetime
+    scanned: int
+    changed: int
+    failed: int
+
+
+class KnowledgeEntryOut(BaseModel):
+    item: str
+    kind: Literal["document", "metrics", "error"]
+    size: int
+    sha256: str | None
+    metrics: dict | None
+    body: str | None = None
+
+
+class KnowledgePage(KnowledgeProgress):
+    version: int = 1
+    entries: list[KnowledgeEntryOut]
+    next_cursor: int | None
+    checkpoint: str | None
+
+
+def _get(db, key, token):
+    batch = db.scalar(
+        select(KnowledgeExport).where(
+            KnowledgeExport.token == token,
+            KnowledgeExport.owner == snapshots.owner_id(key),
+        )
+    )
+    if not batch:
+        raise HTTPException(404, "导出不存在")
+    if batch.expires_at <= utcnow():
+        raise HTTPException(410, "导出已过期，请重新全量导入")
+    return batch
+
+
+def _progress(db, batch):
+    return KnowledgeProgress(
+        export_id=batch.token,
+        source=batch.source,
+        revision=batch.id,
+        status=snapshots.state(db, batch),
+        expires_at=batch.expires_at.replace(tzinfo=UTC),
+        scanned=batch.scanned,
+        changed=batch.changed,
+        failed=batch.failed,
+    )
+
+
+@router.get("/capabilities")
+def capabilities(db: DB, key: Key) -> KnowledgeCapabilities:
+    return KnowledgeCapabilities(
+        source=snapshots.source_id(db),
+        versions=[1],
+        page_size=100,
+        ttl_seconds=int(snapshots.TTL.total_seconds()),
+    )
+
+
+@router.post("/exports", status_code=202)
+def start(
+    body: KnowledgeStart,
+    db: DB,
+    key: Key,
+    idempotency_key: Annotated[str, Header(pattern=r"^[A-Za-z0-9_-]{8,64}$")],
+) -> KnowledgeProgress:
+    source = snapshots.source_id(db)
+    # 同一密钥串行分配批次，数据库唯一约束兜底。
+    db.scalar(select(ApiKey.id).where(ApiKey.id == key.id).with_for_update())
+    owner = snapshots.owner_id(key)
+    match = select(KnowledgeExport).where(
+        KnowledgeExport.owner == owner, KnowledgeExport.request_id == idempotency_key
+    )
+    batch = db.scalar(match)
+    if not batch:
+        base = _get(db, key, body.checkpoint) if body.checkpoint else None
+        if base and (base.source != source or base.status != "ready" or base.failed):
+            raise HTTPException(409, "基线尚未成功完成")
+        recent = list(
+            db.scalars(
+                select(KnowledgeExport)
+                .where(
+                    KnowledgeExport.owner == owner,
+                    KnowledgeExport.expires_at > utcnow(),
+                )
+                .limit(25)
+            )
+        )
+        if any(snapshots.state(db, x) == "building" for x in recent):
+            raise HTTPException(409, "已有导出正在构建")
+        if len(recent) >= 24:
+            raise HTTPException(429, "未过期的导出批次过多")
+        try:
+            batch = snapshots.create(db, key, idempotency_key, base)
+        except IntegrityError:
+            db.rollback()
+            batch = db.scalar(match)
+            if not batch:
+                raise
+    if batch.base_token != body.checkpoint:
+        raise HTTPException(409, "同一幂等键不能用于不同基线")
+    if batch.expires_at <= utcnow():
+        raise HTTPException(410, "请更换幂等键重建导出")
+    return _progress(db, batch)
+
+
+@router.get("/exports/{token}")
+def page(
+    token: Token,
+    db: DB,
+    key: Key,
+    response: Response,
+    cursor: int = Query(0, ge=0, le=2**63 - 1),
+    limit: int = Query(100, ge=1, le=100),
+    inline: bool = False,
+) -> KnowledgePage:
+    response.headers["Cache-Control"] = "private, no-store"
+    batch = _get(db, key, token)
+    progress = _progress(db, batch)
+    result = KnowledgePage(
+        **progress.model_dump(), entries=[], next_cursor=None, checkpoint=None
+    )
+    if progress.status != "ready":
+        return result
+    rows = list(
+        db.scalars(
+            select(KnowledgeEntry)
+            .where(
+                KnowledgeEntry.export_id == batch.id,
+                KnowledgeEntry.kind != "unchanged",
+                KnowledgeEntry.asset_id > cursor,
+            )
+            .order_by(KnowledgeEntry.asset_id)
+            .limit(limit + 1)
+        )
+    )
+    visible = rows[:limit]
+    if len(rows) > limit:
+        result.next_cursor = visible[-1].asset_id
+    elif not batch.failed:
+        result.checkpoint = batch.token
+    # 批量领取短资料，控制单页原文大小；大件通过单独接口读取。
+    budget = 2 * 1024 * 1024
+    ids = []
+    for row in visible:
+        if inline and row.kind == "document" and row.size <= budget:
+            ids.append(row.asset_id)
+            budget -= row.size
+    blobs = (
+        dict(
+            db.execute(
+                select(KnowledgeEntry.asset_id, KnowledgeEntry.body).where(
+                    KnowledgeEntry.export_id == batch.id,
+                    KnowledgeEntry.asset_id.in_(ids),
+                )
+            ).all()
+        )
+        if ids
+        else {}
+    )
+    for row in visible:
+        result.entries.append(
+            KnowledgeEntryOut(
+                item=f"asset{row.asset_id}",
+                kind=row.kind,
+                size=row.size,
+                sha256=row.sha256,
+                metrics=row.metrics,
+                body=blobs[row.asset_id].decode() if row.asset_id in blobs else None,
+            )
+        )
+    return result
+
+
+@router.get("/exports/{token}/items/{item}", response_class=Response)
+def document(token: Token, item: str, db: DB, key: Key) -> Response:
+    batch = _get(db, key, token)
+    if batch.status != "ready":
+        raise HTTPException(409, "导出不可领取")
+    if not re.fullmatch("asset[1-9][0-9]{0,17}", item):
+        raise HTTPException(404, "资料不存在")
+    row = db.execute(
+        select(KnowledgeEntry.body, KnowledgeEntry.sha256).where(
+            KnowledgeEntry.export_id == batch.id,
+            KnowledgeEntry.asset_id == int(item[5:]),
+            KnowledgeEntry.kind == "document",
+        )
+    ).first()
+    if not row:
+        raise HTTPException(404, "资料不存在")
+    return Response(
+        content=row.body,
+        media_type="application/json",
+        headers={"Cache-Control": "private, no-store", "ETag": f'"{row.sha256}"'},
+    )
