@@ -54,6 +54,8 @@ def list_keys(db: Session = Depends(get_db)):
 
 @router.post("/keys", response_model=schemas.ApiKeyCreatedOut, dependencies=[Depends(require(Action.AI_KEY_MANAGE))])
 def create_key(body: KeyCreate, db: Session = Depends(get_db)):
+    if "knowledge" in body.scopes and set(body.scopes) != {"knowledge"}:
+        raise HTTPException(422, "知识导出请使用单独的只读密钥")
     bad = set(body.scopes) - _VALID_SCOPES
     if bad:
         raise HTTPException(status_code=422, detail=f"非法 scope: {', '.join(bad)}")

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.core.authz import Action, require
 from app.db import get_db
-from app.models import ApiKey, KnowledgeEntry, KnowledgeExport, utcnow
+from app.models import ApiKey, KnowledgeEntry, KnowledgeExport, utcnow, utcnow
 from app.services import knowledge_snapshot as snapshots
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
@@ -236,3 +236,58 @@ def document(token: Token, item: str, db: DB, key: Key) -> Response:
         media_type="application/json",
         headers={"Cache-Control": "private, no-store", "ETag": f'"{row.sha256}"'},
     )
+
+
+class ExportSummary(BaseModel):
+    revision: int
+    status: str
+    scanned: int
+    changed: int
+    failed: int
+    issues: list[str]
+
+
+@router.get("/history/{key_id}", dependencies=[Depends(require(Action.AI_ACCESS_READ))])
+def export_history(key_id: int, db: DB) -> list[ExportSummary]:
+    """管理员仅查看最近批次概况，不返回快照令牌、原文或内部异常。"""
+    key = db.get(ApiKey, key_id)
+    if not key or "knowledge" not in key.scopes:
+        raise HTTPException(404, "知识库授权不存在")
+    reasons = {
+        "transcript_conflict": "无人声状态与转录冲突，请核对转录",
+        "too_many_parts": "分卷过多，请缩短资料",
+        "too_large": "资料超出大小限制",
+        "metrics_mismatch": "指标归属异常，请重新采集",
+    }
+    result = []
+    for batch in db.scalars(
+        select(KnowledgeExport)
+        .where(
+            KnowledgeExport.owner == snapshots.owner_id(key),
+            KnowledgeExport.expires_at > utcnow(),
+        )
+        .order_by(KnowledgeExport.id.desc())
+        .limit(5)
+    ):
+        issues = []
+        if batch.failed:
+            for aid, code in db.execute(
+                select(KnowledgeEntry.asset_id, KnowledgeEntry.error_code)
+                .where(
+                    KnowledgeEntry.export_id == batch.id, KnowledgeEntry.kind == "error"
+                )
+                .order_by(KnowledgeEntry.asset_id)
+                .limit(5)
+            ):
+                issues.append(f"资料 #{aid} · {reasons.get(code, '请检查资料格式')}")
+        result.append(
+            ExportSummary(
+                revision=batch.id,
+                status=snapshots.state(db, batch),
+                scanned=batch.scanned,
+                changed=batch.changed,
+                failed=batch.failed,
+                issues=issues,
+            )
+        )
+    return result

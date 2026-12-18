@@ -810,6 +810,16 @@ export interface ExportRequest {
   "format"?: string
 }
 
+/** ExportSummary */
+export interface ExportSummary {
+  "revision": number
+  "status": string
+  "scanned": number
+  "changed": number
+  "failed": number
+  "issues": string[]
+}
+
 /** FollowCreatorIn */
 export interface FollowCreatorIn {
   "platform": string
@@ -2277,6 +2287,9 @@ export interface ApiPaths {
   "/api/knowledge/exports/{token}/items/{item}": {
     "GET": "document_api_knowledge_exports__token__items__item__get"
   }
+  "/api/knowledge/history/{key_id}": {
+    "GET": "export_history_api_knowledge_history__key_id__get"
+  }
   "/api/media/avatars/{profile_id}": {
     "GET": "get_avatar_api_media_avatars__profile_id__get"
   }
@@ -2684,6 +2697,7 @@ export type import_article_api_imports_wechat_article_postResponse = ArticleImpo
 export type capabilities_api_knowledge_capabilities_getResponse = KnowledgeCapabilities
 export type start_api_knowledge_exports_postResponse = KnowledgeProgress
 export type page_api_knowledge_exports_token_getResponse = KnowledgePage
+export type export_history_api_knowledge_history_key_id_getResponse = ExportSummary[]
 export type list_assignments_api_model_access_assignments_getResponse = AssignmentListOut
 export type recommend_assignments_api_model_access_assignments_recommend_postResponse = OkOut
 export type update_assignment_api_model_access_assignments_work_type_putResponse = OkOut
@@ -2832,6 +2846,7 @@ export interface ApiResponses {
   "capabilities_api_knowledge_capabilities_get": capabilities_api_knowledge_capabilities_getResponse
   "start_api_knowledge_exports_post": start_api_knowledge_exports_postResponse
   "page_api_knowledge_exports__token__get": page_api_knowledge_exports_token_getResponse
+  "export_history_api_knowledge_history__key_id__get": export_history_api_knowledge_history_key_id_getResponse
   "list_assignments_api_model_access_assignments_get": list_assignments_api_model_access_assignments_getResponse
   "recommend_assignments_api_model_access_assignments_recommend_post": recommend_assignments_api_model_access_assignments_recommend_postResponse
   "update_assignment_api_model_access_assignments__work_type__put": update_assignment_api_model_access_assignments_work_type_putResponse
@@ -3266,6 +3281,9 @@ export interface ApiPathParams {
   "document_api_knowledge_exports__token__items__item__get": {
   "token": string
   "item": string
+}
+  "export_history_api_knowledge_history__key_id__get": {
+  "key_id": number
 }
   "get_avatar_api_media_avatars__profile_id__get": {
   "profile_id": number
@@ -3748,6 +3766,7 @@ export const apiRoutes = {
   "start_api_knowledge_exports_post": { method: "POST", path: "/api/knowledge/exports" },
   "page_api_knowledge_exports__token__get": { method: "GET", path: "/api/knowledge/exports/{token}" },
   "document_api_knowledge_exports__token__items__item__get": { method: "GET", path: "/api/knowledge/exports/{token}/items/{item}" },
+  "export_history_api_knowledge_history__key_id__get": { method: "GET", path: "/api/knowledge/history/{key_id}" },
   "get_avatar_api_media_avatars__profile_id__get": { method: "GET", path: "/api/media/avatars/{profile_id}" },
   "list_assignments_api_model_access_assignments_get": { method: "GET", path: "/api/model-access/assignments" },
   "recommend_assignments_api_model_access_assignments_recommend_post": { method: "POST", path: "/api/model-access/assignments/recommend" },

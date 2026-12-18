@@ -359,3 +359,26 @@ def test_change_tracking_migration(tmp_path, monkeypatch):
         engine.dispose()
     command.downgrade(cfg, "0047")
     command.upgrade(cfg, "0048")
+
+
+@pytest.mark.asyncio
+async def test_knowledge_history_is_admin_only_and_safe(client, session):
+    assert (
+        client.post(
+            "/api/ai/keys", json={"name": "unsafe", "scopes": ["knowledge", "operate"]}
+        ).status_code
+        == 422
+    )
+    auth, kid = key(client)
+    seed(session)
+    session.get(MediaAsset, 1).transcribe_status = "no_speech"
+    session.commit()
+    path = start(client, auth)
+    batch = await finish(session, path)
+    url = f"{ROOT}/history/{kid}"
+    assert client.get(url, headers=auth).status_code in (401, 403)
+    response = client.get(url)
+    assert response.status_code == 200
+    row = response.json()[0]
+    assert row["failed"] == 1 and "转录冲突" in row["issues"][0]
+    assert batch.token not in response.text and "全文" not in response.text

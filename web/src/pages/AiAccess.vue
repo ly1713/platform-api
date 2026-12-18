@@ -14,7 +14,8 @@
     <!-- API Key 管理 -->
     <template v-if="tab === 'keys'">
       <div class="bar">
-        <button class="ui-btn primary" @click="dialog = true">创建 Key</button>
+        <button class="ui-btn primary" @click="openKey(false)">创建 Key</button>
+        <button v-if="scopeOptions.knowledge" class="ui-btn" @click="openKey(true)">连接知识库</button>
         <span class="grow" />
         <span class="ui-badge">共 {{ keys.length }}</span>
         <span class="ui-badge ok">启用 {{ keys.filter((k) => k.enabled).length }}</span>
@@ -36,7 +37,9 @@
           </thead>
           <tbody>
             <tr v-for="row in keys" :key="row.id">
-              <td class="strong">{{ row.name }}</td>
+              <td class="strong">{{ row.name }}
+                <button v-if="row.scopes.includes('knowledge')" class="ui-btn ghost sm" @click="openHistory(row)">导出记录</button>
+              </td>
               <td class="num">{{ row.prefix }}</td>
               <td>
                 <span v-for="s in row.scopes" :key="s" class="ui-badge acc" style="margin-right: 4px">{{ s }}</span>
@@ -380,23 +383,42 @@
       </div>
     </div>
 
+    <el-dialog v-model="historyOpen" :title="historyKey?.name + ' · 导出记录'" width="min(92vw, 510px)">
+      <div v-loading="checking">
+        <p v-if="historyError" role="alert">{{ historyError }}</p>
+        <p v-else-if="!checking && !history.length">过去 24 小时没有导出记录</p>
+        <section v-for="batch in history" :key="batch.revision" class="export-history">
+          <b>批次 #{{ batch.revision }} · {{ batch.failed ? '部分失败' : phaseNames[batch.status] || batch.status }}</b>
+          <p>已检查 {{ batch.scanned }} · 变更 {{ batch.changed }} · 失败 {{ batch.failed }}</p>
+          <div v-for="issue in batch.issues" :key="issue">{{ issue }}</div>
+          <small v-if="batch.failed">最多显示 5 条。修正资料后，在接收端继续导入。</small>
+        </section>
+      </div>
+      <template #footer>
+        <el-button :loading="checking" @click="historyKey && openHistory(historyKey)">刷新最近 5 批</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 创建 Key 弹窗 -->
-    <el-dialog v-model="dialog" title="创建 API Key" width="460px">
+    <el-dialog v-model="dialog" :title="knowledgeMode ? '连接知识库' : '创建 API Key'" width="min(92vw, 460px)">
       <el-form label-width="90px">
         <el-form-item label="名称">
           <el-input v-model="form.name" placeholder="例如：我的智能体" />
         </el-form-item>
-        <el-form-item label="权限范围">
+        <el-form-item v-if="knowledgeMode" label="权限范围">
+          只读导出全部素材的知识资料和最新指标，不能修改素材或运行采集任务。
+        </el-form-item>
+        <el-form-item v-else label="权限范围">
           <!-- 选项来自 manifest.scopes：新增 scope 时这里自动跟上。
                曾经写死过一份，加了 understand 之后接口接受、界面却不显示，
                用户根本勾不到它。 -->
           <el-checkbox-group v-model="form.scopes">
-            <el-checkbox v-for="(desc, name) in scopeOptions" :key="name" :value="name">
+            <el-checkbox v-for="(desc, name) in genericScopes" :key="name" :value="name">
               {{ name }}（{{ desc }}）
             </el-checkbox>
           </el-checkbox-group>
         </el-form-item>
-        <el-form-item v-if="needsUnderstandHint" label=" ">
+        <el-form-item v-if="!knowledgeMode && needsUnderstandHint" label=" ">
           <small class="form-hint">
             要外派「视频理解」，需要勾上 <code>understand</code>；只勾 read 能看料但交不了作业。
           </small>
@@ -412,8 +434,14 @@
     </el-dialog>
 
     <!-- 新 Key 明文展示（仅一次） -->
-    <el-dialog v-model="showKey" title="请立即保存（只显示这一次）" width="520px">
+    <el-dialog v-model="showKey" title="请立即保存（只显示这一次）" width="min(92vw, 520px)" @closed="newKey = ''">
       <el-alert type="warning" :closable="false" title="关闭后无法再次查看此 Key 明文" style="margin-bottom: 12px" />
+      <template v-if="knowledgeMode">
+        <p>在目标知识库打开「导入资料 → 外部资料」，填写服务地址和下方密钥。</p>
+        <p v-if="secureOrigin">服务地址 <code>{{ secureOrigin }}</code></p>
+        <el-alert v-else type="warning" :closable="false" title="跨设备连接请使用受信任的 HTTPS 地址，当前地址不能直接连接。" />
+        <p>知识导出密钥</p>
+      </template>
       <el-input :model-value="newKey" readonly>
         <template #append>
           <el-button :loading="copying" :disabled="copying" @click="copyKey">复制</el-button>
@@ -431,7 +459,7 @@ import { useAction } from '../composables/useAction'
 import { useClipboard } from '../composables/useClipboard'
 import { usePagedList } from '../composables/usePagedList'
 import PagedBar from '../components/PagedBar.vue'
-import type { KeyCreate, ApiKeyOut, ApiCallLogOut, AgentManifestOut } from '../api.generated'
+import type { ExportSummary, KeyCreate, ApiKeyOut, ApiCallLogOut, AgentManifestOut } from '../api.generated'
 import {
   actionLabel,
   formatDuration,
@@ -450,6 +478,43 @@ const dialog = ref(false)
 const showKey = ref(false)
 const newKey = ref('')
 const form = reactive<KeyCreate>({ name: '', scopes: ['read', 'operate'], rate_limit_per_min: 60 })
+
+const knowledgeMode = ref(false)
+function openKey(knowledge: boolean) {
+  knowledgeMode.value = knowledge
+  form.name = knowledge ? '知识库只读连接' : ''
+  form.scopes = knowledge ? ['knowledge'] : ['read', 'operate']
+  form.rate_limit_per_min = 60
+  dialog.value = true
+}
+
+const secureOrigin = computed(() => {
+  const url = new URL(backendOrigin())
+  return url.protocol === 'https:' || ['127.0.0.1', '[::1]'].includes(url.hostname) ? url.origin : ''
+})
+const historyOpen = ref(false)
+const historyKey = ref<ApiKeyOut>()
+const history = ref<ExportSummary[]>([])
+const checking = ref(false)
+const historyError = ref('')
+const phaseNames: Record<string,string> = { ready: '已备好', building: '准备中', failed: '导出失败' }
+let historyRequest = 0
+async function openHistory(row: ApiKeyOut) {
+  const request = ++historyRequest
+  historyKey.value = row
+  history.value = []
+  historyOpen.value = true
+  checking.value = true
+  historyError.value = ''
+  try {
+    const result = await apiCall('export_history_api_knowledge_history__key_id__get', { key_id: row.id }, { silent: true })
+    if (request === historyRequest) history.value = result
+  } catch (e) {
+    if (request === historyRequest) historyError.value = apiErrorMessage(e, '读取失败，请刷新重试')
+  } finally {
+    if (request === historyRequest) checking.value = false
+  }
+}
 
 // MCP 接入向导：用户只填三项，其余自动生成。
 /** MCP 必须连后端而不是 Vite 页面：开发态 5173 自动换成同主机的 9100。 */
@@ -807,6 +872,7 @@ const understandState = computed(() => {
 
 /** 权限选项来自后端清单，不在前端写第二份（写死过一次就漂了）。 */
 const scopeOptions = computed(() => manifest.value.scopes || {})
+const genericScopes = computed(() => Object.fromEntries(Object.entries(scopeOptions.value).filter(([name]) => name !== 'knowledge')))
 
 /** 只在理解还没外派时提示它干嘛用：已经外派了再说一遍就是噪声。 */
 const needsUnderstandHint = computed(() => !understandIsExternal.value)
@@ -913,6 +979,7 @@ onMounted(() => {
 <style scoped>
 .bar { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .bar .grow { margin-left: auto; }
+.export-history { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .ui-table-scroll { width: 100%; max-width: 100%; overflow-x: auto; }
 @media (max-width: 620px) {
   .bar { row-gap: 8px; }
