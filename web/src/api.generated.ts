@@ -980,6 +980,7 @@ export interface KnowledgeEntryOut {
   "sha256": string | null
   "metrics": Record<string, unknown> | null
   "body"?: string | null
+  "error_code"?: string | null
 }
 
 /** KnowledgePage */

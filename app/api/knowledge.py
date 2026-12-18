@@ -52,6 +52,7 @@ class KnowledgeEntryOut(BaseModel):
     sha256: str | None
     metrics: dict | None
     body: str | None = None
+    error_code: str | None = None
 
 
 class KnowledgePage(KnowledgeProgress):
@@ -207,6 +208,7 @@ def page(
                 size=row.size,
                 sha256=row.sha256,
                 metrics=row.metrics,
+                error_code=row.error_code,
                 body=blobs[row.asset_id].decode() if row.asset_id in blobs else None,
             )
         )

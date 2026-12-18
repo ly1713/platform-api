@@ -220,20 +220,37 @@ def test_nested_credentials_and_evidence():
     b = sample()
     b.content.title = "标题 https://host.test/a?token=NOT_PUBLIC"
     b.transcript.full_text = "口述 Authorization: Bearer NOT_PUBLIC"
-    b.understanding.dimensions = {"条目": [
-        {"access_key":"NOT_PUBLIC", "accessKeyId":"NOT_PUBLIC",
-         "参考":"https://host.test/x?signature=NOT_PUBLIC#NOT_PUBLIC",
-         "备注":"sk-TESTONLY123456", "本机路径":"/private/NOT_PUBLIC",
-         "凭证":"NOT_PUBLIC", "解释":"保留我"}]}
-    b.understanding.category_reason="判断依据"
-    b.understanding.category_confidence=0.72
-    b.understanding.signals={"peak":12}
-    b.understanding.evidence_class="reaction"
-    b.breakdown.data_context={"compare":"上下文", "password":"NOT_PUBLIC"}
-    b.breakdown.contract_version="fixture-v2"
-    text=generate(b).body.decode()
+    b.understanding.dimensions = {
+        "条目": [
+            {
+                "access_key": "NOT_PUBLIC",
+                "accessKeyId": "NOT_PUBLIC",
+                "参考": "https://host.test/x?signature=NOT_PUBLIC#NOT_PUBLIC",
+                "备注": "sk-TESTONLY123456",
+                "本机路径": "/private/NOT_PUBLIC",
+                "凭证": "NOT_PUBLIC",
+                "解释": "保留我",
+            }
+        ]
+    }
+    b.understanding.category_reason = "判断依据"
+    b.understanding.category_confidence = 0.72
+    b.understanding.signals = {"peak": 12}
+    b.understanding.evidence_class = "reaction"
+    b.breakdown.data_context = {"compare": "上下文", "password": "NOT_PUBLIC"}
+    b.breakdown.contract_version = "fixture-v2"
+    text = generate(b).body.decode()
     assert "NOT_PUBLIC" not in text and "TESTONLY" not in text
-    for value in ["保留我","判断依据","0.72","peak","reaction","上下文","fixture-v2","https://host.test/x"]:
+    for value in [
+        "保留我",
+        "判断依据",
+        "0.72",
+        "peak",
+        "reaction",
+        "上下文",
+        "fixture-v2",
+        "https://host.test/x",
+    ]:
         assert value in text
-    b.understanding.signals={"peak":15}
-    assert generate(b).body.decode()!=text
+    b.understanding.signals = {"peak": 15}
+    assert generate(b).body.decode() != text

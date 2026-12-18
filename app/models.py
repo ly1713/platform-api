@@ -1265,3 +1265,13 @@ class KnowledgeEntry(Base):
     metrics: Mapped[dict | None] = mapped_column(JSON)
     kind: Mapped[str] = mapped_column(String(16))
     body: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    stamp: Mapped[str | None] = mapped_column(String(36))
+    error_code: Mapped[str | None] = mapped_column(String(48))
+
+
+class KnowledgeChange(Base):
+    __tablename__ = "knowledge_change"
+    asset_id: Mapped[int] = mapped_column(
+        ForeignKey("media_asset.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    stamp: Mapped[str] = mapped_column(String(36))

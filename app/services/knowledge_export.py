@@ -202,7 +202,11 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
 
     a = bundle.analysis
     if a:
-        section("analysis", "AI 速览", {"摘要": a.summary, "标签": a.tags, "提示版本": a.prompt_version})
+        section(
+            "analysis",
+            "AI 速览",
+            {"摘要": a.summary, "标签": a.tags, "提示版本": a.prompt_version},
+        )
     v = bundle.understanding
     if v and v.status == "done":
         section(
@@ -269,6 +273,7 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
 class ExportFailure:
     asset_id: int
     reason: str
+    code: str = "invalid_document"
 
 
 def generate_batch(
@@ -285,4 +290,12 @@ def generate_batch(
             try:
                 yield generate(bundle, snapshots.get(bundle.content.id))
             except ExportError as exc:
-                yield ExportFailure(aid, str(exc))
+                code = {
+                    "无人声状态与原文冲突": "transcript_conflict",
+                    "作品超过分卷上限": "too_many_parts",
+                    "作品超过字节上限": "too_large",
+                    "指标与作品不匹配": "metrics_mismatch",
+                }.get(str(exc), "invalid_document")
+                yield ExportFailure(aid, str(exc), code)
+            except (ValueError, TypeError, RecursionError):
+                yield ExportFailure(aid, "资料格式异常")

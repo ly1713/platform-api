@@ -164,6 +164,7 @@ async def test_expiry_and_partial(client, session):
     page = client.get(path2, headers=auth).json()
     assert page["failed"] == 1 and not page["checkpoint"]
     assert page["entries"][0]["kind"] == "error"
+    assert page["entries"][0]["error_code"] == "transcript_conflict"
     start(client, auth, "request3", path2.split("/")[-1], 409)
     service.purge_expired(session)
     assert not session.get(KnowledgeExport, 1)
@@ -263,3 +264,98 @@ def test_failed_page_rolls_back_without_advancing(client, session, monkeypatch):
     assert not session.scalar(select(KnowledgeEntry))
     service.build_page(session, batch.id, 0)
     assert batch.cursor == 1 and batch.scanned == 1
+
+
+def check_change_tracking(engine, monkeypatch):
+    from sqlalchemy.orm import Session
+    from app.models import (
+        ApiKey,
+        PlatformAccount,
+        AnalysisResult,
+        VideoUnderstanding,
+        ViralBreakdown,
+    )
+
+    batches = []
+    original = service.generate_batch
+
+    def counted(db, page):
+        batches.append(page)
+        return original(db, page)
+
+    monkeypatch.setattr(service, "generate_batch", counted)
+    with Session(engine) as db:
+        db.add(PlatformAccount(id=999, platform="douyin", display_name="fixture"))
+        db.flush()
+        k = ApiKey(name="fixture", scopes=["knowledge"], key_hash="fake")
+        db.add(k)
+        for i in range(3):
+            content = ContentItem(
+                account_id=999, platform="douyin", external_id=str(i), title="标题"
+            )
+            db.add(content)
+            db.flush()
+            db.add(
+                MediaAsset(
+                    content_id=content.id, relative_path="a", transcribe_status="done"
+                )
+            )
+        db.commit()
+        ids = list(db.scalars(select(MediaAsset.id).order_by(MediaAsset.id)))
+        asset = db.get(MediaAsset, ids[1])
+
+        def build(base, seq):
+            job = service.create(db, k, f"fixture{seq}", base)
+            service.build_page(db, job.id, 0)
+            assert job.status == "ready"
+            return job
+
+        first = build(None, 1)
+        assert batches == [ids]
+        current = build(first, 2)
+        assert batches == [ids] and current.changed == 0
+        for i, obj in enumerate(
+            [
+                Transcript(asset_id=asset.id, full_text="材料"),
+                AnalysisResult(asset_id=asset.id, tags=["标签"]),
+                VideoUnderstanding(
+                    asset_id=asset.id, status="done", category_reason="判断"
+                ),
+                ViralBreakdown(asset_id=asset.id, status="done", verdict="结论"),
+                ContentMetricSnapshot(content_id=asset.content_id, like=11),
+            ],
+            3,
+        ):
+            db.add(obj)
+            db.commit()
+            current = build(current, i)
+            assert current.changed == 1 and batches[-1] == [asset.id]
+        db.delete(obj)
+        db.commit()
+        current = build(current, 8)
+        assert current.changed == 1
+        db.get(ContentItem, asset.content_id).title = "新标题"
+        db.commit()
+        current = build(current, 9)
+        assert current.changed == 1
+        asset.transcribe_status = "error"
+        db.commit()
+        current = build(current, 10)
+        assert len(batches) == 9 and batches[-1] == [asset.id]
+        assert db.get(KnowledgeEntry, (current.id, asset.id)).kind == "unchanged"
+
+
+def test_change_tracking_migration(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "alembic"))
+    url = "sqlite:///" + str(tmp_path / "incremental.db")
+    cfg.set_main_option("sqlalchemy.url", url)
+    command.upgrade(cfg, "0048")
+    engine = create_engine(url)
+    try:
+        check_change_tracking(engine, monkeypatch)
+    finally:
+        engine.dispose()
+    command.downgrade(cfg, "0047")
+    command.upgrade(cfg, "0048")

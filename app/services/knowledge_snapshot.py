@@ -12,6 +12,7 @@ from app.core.db_ops import upsert
 from app.models import (
     ApiKey,
     JobQueue,
+    KnowledgeChange,
     KnowledgeEntry,
     KnowledgeExport,
     MediaAsset,
@@ -132,11 +133,41 @@ def build_page(db: Session, export_id: int, cursor: int):
                 )
             )
         }
-    for doc in generate_batch(db, page):
+    # Read the change marker BEFORE the payload. If a writer commits between
+    # these reads, the next pass sees a new marker and checks the item again.
+    stamps = dict(
+        db.execute(
+            select(KnowledgeChange.asset_id, KnowledgeChange.stamp).where(
+                KnowledgeChange.asset_id.in_(page)
+            )
+        ).all()
+    )
+    pending = []
+    for aid in page:
+        old = prior.get(aid)
+        if not old or not old.stamp or stamps.get(aid) != old.stamp:
+            pending.append(aid)
+            continue
         batch.scanned += 1
-        row = KnowledgeEntry(export_id=batch.id, asset_id=doc.asset_id)
+        db.add(
+            KnowledgeEntry(
+                export_id=batch.id,
+                asset_id=aid,
+                stamp=old.stamp,
+                kind="unchanged",
+                sha256=old.sha256,
+                size=old.size,
+                metrics=old.metrics,
+            )
+        )
+    for doc in generate_batch(db, pending) if pending else ():
+        batch.scanned += 1
+        row = KnowledgeEntry(
+            export_id=batch.id, asset_id=doc.asset_id, stamp=stamps.get(doc.asset_id)
+        )
         if isinstance(doc, ExportFailure):
             row.kind = "error"
+            row.error_code = doc.code
             batch.failed += 1
         else:
             manifest = doc.manifest(batch.source, batch.id)
