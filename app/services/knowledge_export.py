@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from sqlalchemy.orm import Session
 
+from app.core.crypto import redact_text
 from app.services import queries
 
 PART_LIMIT = 11_000
@@ -19,7 +20,8 @@ MAX_PARTS = 256
 MAX_BYTES = 8 * 1024 * 1024
 _SECRET = re.compile(
     r"cookie|password|authorization|token|secret|api[_-]?key|credential|"
-    r"routing|headers|raw_payload|file_path|local_path|storage_root|url$",
+    r"routing|headers|rawpayload|filepath|localpath|storageroot|url$|accesskey|"
+    r"privatekey|sessionid|signature|passwd|bearer|密钥|密码|令牌|凭证|本机路径|本地路径",
     re.IGNORECASE,
 )
 
@@ -71,17 +73,29 @@ def _public_link(raw: str) -> str:
     return ""
 
 
+_LINK = re.compile(r"""(?i)(?:https?|file)://[^\s<>"'，。；]+""")
+_CREDENTIAL = re.compile(
+    r"""(?i)(?:bearer\s+|(?:authorization|cookie|access[_ -]?key|api[_ -]?key|secret|password|token|密钥|密码|令牌)["']?\s*[:=：]\s*)[^\r\n]*"""
+)
+
+
+def _clean(text: str) -> str:
+    # Strip signed links before rendering, including free text inside nested JSON.
+    text = _LINK.sub(lambda match: _public_link(match.group()) or "[链接已隐藏]", text)
+    return redact_text(_CREDENTIAL.sub("[凭据已隐藏]", text))
+
+
 def _lines(label: str, value) -> Iterator[str]:
     """逐字段展开模型分析，避免把 JSON 语法截成多卷。"""
     if isinstance(value, dict):
         for key in sorted(value):
-            if not _SECRET.search(key):
-                yield from _lines(f"{label} / {key}", value[key])
+            if not _SECRET.search(re.sub(r"[\W_]", "", key)):
+                yield from _lines(f"{label} / {_clean(key)}", value[key])
     elif isinstance(value, list):
         for index, child in enumerate(value, 1):
             yield from _lines(f"{label} {index}", child)
     elif value is not None and str(value).strip():
-        yield f"{label}：{value}"
+        yield f"{label}：{_clean(str(value))}"
 
 
 def _split(text: str) -> Iterator[str]:
@@ -122,6 +136,7 @@ def _timings(segments, body: str, duration: int) -> Iterator[Anchor]:
         if start < previous or (duration and end > duration + 1):
             continue
         a, b = round(start * 1000), round(end * 1000)
+        quote = _clean(quote)
         pos = body.find(quote.strip(), cursor)
         if pos < 0 or a >= b:
             continue
@@ -134,7 +149,7 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
     if asset.deleted_at is not None or not asset.id:
         raise ExportError("素材不可用")
     transcript = bundle.transcript
-    body = (transcript.full_text or "") if transcript else ""
+    body = _clean(transcript.full_text or "") if transcript else ""
     state = {
         "pending": "pending",
         "transcribing": "pending",
@@ -154,7 +169,7 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
                 raise ExportError("作品超过分卷上限")
             parts.append({"origin": origin, "text": chunk})
 
-    title = (content.title or "").strip() or f"作品 {asset.id}"
+    title = _clean(content.title or "").strip() or f"作品 {asset.id}"
     fields = {
         "标题": title,
         "平台": content.platform,
@@ -187,7 +202,7 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
 
     a = bundle.analysis
     if a:
-        section("analysis", "AI 速览", {"摘要": a.summary, "标签": a.tags})
+        section("analysis", "AI 速览", {"摘要": a.summary, "标签": a.tags, "提示版本": a.prompt_version})
     v = bundle.understanding
     if v and v.status == "done":
         section(
@@ -195,6 +210,14 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
             "AI 视频理解",
             {
                 "分类": v.category,
+                "分类置信度": v.category_confidence,
+                "分类依据": v.category_reason,
+                "证据类型": v.evidence_class,
+                "视听信号": v.signals,
+                "分段方案": v.chunk_plan,
+                "分析来源": v.produced_by,
+                "契约版本": v.contract_version,
+                "提示版本": v.prompt_version,
                 "置信度": v.understanding_confidence,
                 "低置信度": v.low_confidence,
                 "概要": v.summary,
@@ -213,6 +236,10 @@ def generate(bundle: queries.AssetBundle, snapshot=None) -> KnowledgeDocument:
                 "结论": b.verdict,
                 "拆解": b.sections,
                 "评论洞察": b.comment_insights,
+                "数据上下文": b.data_context,
+                "分析来源": b.produced_by,
+                "契约版本": b.contract_version,
+                "提示版本": b.prompt_version,
             },
         )
 
