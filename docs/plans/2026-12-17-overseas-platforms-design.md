@@ -4,6 +4,8 @@
 分支：`feat/overseas-platforms`（独立 worktree `/home/ztb/worktrees/platform-api-overseas`）
 范围：账号凭证与体检、博主关注/追更、关键词搜索、下载、指标刷新、前端平台视觉、测试。
 
+状态（2026-12-17 收尾）：YouTube / X 已完成实现与真网验收；Reddit 代码与离线测试完成，真网验收暂跳过（待 OAuth 凭证）；分支待合入 `main`。
+
 ## 目标
 
 在现有「平台能力清单（`app/domain/capabilities.py`）+ 适配器注册表（`app/modules/`）+ 统一抓取/下载/同步管线」上，按 **YouTube → X → Reddit** 分阶段接入三个海外平台，全链路对齐现有国内平台的使用体验；能匿名实测的先真网实测，必须账号凭证的部分如实标注「待提供凭证」。
@@ -54,7 +56,7 @@
 
 ### 合规与依赖
 
-- 新增依赖 `twscrape`（MIT）。在 `docs/license-and-usage-compliance.md` 摘要与工作台权威副本中补充条目。
+- 新增依赖 `twscrape`（MIT）与 `yt-dlp-ejs`（Unlicense AND MIT AND ISC，YouTube JS 挑战求解器）；`yt-dlp` 最低版本提升到 `2026.12.12`。已在 `docs/license-and-usage-compliance.md` 摘要、工作台权威副本与 `THIRD_PARTY_NOTICES.md` 补充条目。
 - yt-dlp（Unlicense）、simple-icons（CC0）已在现有合规清单内。
 
 ## 分阶段与验证
@@ -71,3 +73,19 @@
 - X 的 twscrape 在账号被锁/限流时会静默返回空结果，因此每次调用后都检查池内账号状态并映射为鉴权/风控错误。
 - Reddit 的指标刷新、评论抓取不在本轮范围（能力清单如实声明）。
 - 所有真实凭证相关验收项在没有用户提供凭证前只做离线 mock 测试，并在交付说明中逐条列明「待提供凭证」。
+
+## 交付记录（2026-12-17 收尾）
+
+- **已提交**：
+  - `caa9dbd` feat(platforms): 接入 YouTube 与 X 平台（凭证体检/来源同步/搜索/下载/指标）
+  - `a98104b` feat(platforms): 接入 Reddit 平台（OAuth 凭证/社区与用户来源/收藏/搜索/指标）
+  - `6e4115c` feat(web): 接入 YouTube/X/Reddit 平台图标并清理前端硬编码平台清单
+  - `291571e` fix(youtube): 从频道页解析订阅者数量
+  - `2520b72` fix(deps): 升级 yt-dlp 并引入 yt-dlp-ejs 修复 YouTube 下载
+- **真网验收**：YouTube / X 已完成（使用 ego lite 已登录会话凭证，凭证未落库、未进提交，临时文件已清理）；Reddit 暂跳过。详见 [验收记录](evidence/2026-12-17-overseas-platforms/README.md)。
+- **测试**：后端全量 `2255 passed, 2 skipped`；`tests/test_youtube_platform.py` 18 passed；API 类型检查、`tsc` 与前端构建 lint 通过。
+- **真网实测修复**：YouTube 粉丝数改为解析频道页订阅文案；YouTube 下载依赖升级为 `yt-dlp>=2026.12.12` + `yt-dlp-ejs>=0.9.0`。
+- **未完成 / 遗留**：
+  - Reddit 真网验收等待 Reddit OAuth App 五字段凭证（或另行确认是否增加 Cookie 模式适配）。
+  - 分支尚未合入 `main`：主工作区 `/www/wwwroot/xsai-workbench/platform-api` 被另一并发会话占用且有未提交改动，合并前需先等该工作区收尾。
+  - 未发布版本 / tag / Release（按规则需用户明确确认）。
