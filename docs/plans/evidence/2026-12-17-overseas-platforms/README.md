@@ -63,7 +63,7 @@
 - 未发布任何版本 / tag / Release（按项目规则需用户明确确认）。
 - YouTube `check` 能确认在线但当前无法从 `/account` 页面解析频道昵称与 `external_id`（页面结构已变化，未强行猜测）。
 - X 书签源返回 0 条，无法仅凭一次探测区分「账号确实无书签」还是账号侧无数据；接口本身未报错。
-- 为读取 HttpOnly Cookie，mac 上 ego lite 的 `chrome://flags/#allow-ego-node-cdp-cookie-reads` 目前仍为启用状态（已写入其 Local State 并重启生效）；如不再需要，请在浏览器里关闭该实验项并重启 ego lite。
+- 为读取 HttpOnly Cookie，期间曾在 mac 上临时启用 ego lite 的 `chrome://flags/#allow-ego-node-cdp-cookie-reads`；收尾时已从 Local State 移除该实验项并重启 ego lite，确认运行进程不再携带 `AllowEgoNodeCdpCookieReads`。
 
 ## 现场清理
 
