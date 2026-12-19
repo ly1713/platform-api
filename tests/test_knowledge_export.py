@@ -255,3 +255,28 @@ def test_nested_credentials_and_evidence():
         assert value in text
     b.understanding.signals = {"peak": 15}
     assert generate(b).body.decode() != text
+
+
+def test_local_paths_and_file_names_are_hidden():
+    b = sample()
+    b.understanding.dimensions = {
+        "条目": [
+            {
+                "source_path": "NOT_PUBLIC/local-only.mp4",
+                "video_file": "NOT_PUBLIC.mp4",
+                "相对路径": "NOT_PUBLIC/private",
+                "文件名": "NOT_PUBLIC.txt",
+                "备注": (
+                    "保留说明 C:\\Users\\NOT_PUBLIC\\secret.png "
+                    "\\\\nas\\share\\NOT_PUBLIC.mp4 /home/NOT_PUBLIC/a.txt "
+                    "公开地址 https://example.org/watch?token=NOT_PUBLIC"
+                ),
+            }
+        ]
+    }
+    b.transcript.full_text = "原句。路径 /home/NOT_PUBLIC/voice.txt 结束"
+    text = generate(b).body.decode()
+    assert "NOT_PUBLIC" not in text
+    assert "local-only" not in text
+    for value in ["保留说明", "公开地址", "https://example.org/watch", "结束"]:
+        assert value in text

@@ -21,7 +21,9 @@ MAX_BYTES = 8 * 1024 * 1024
 _SECRET = re.compile(
     r"cookie|password|authorization|token|secret|api[_-]?key|credential|"
     r"routing|headers|rawpayload|filepath|localpath|storageroot|url$|accesskey|"
-    r"privatekey|sessionid|signature|passwd|bearer|密钥|密码|令牌|凭证|本机路径|本地路径",
+    r"privatekey|sessionid|signature|passwd|bearer|path$|file$|filename|"
+    r"localdir|storedir|directory$|密钥|密码|令牌|凭证|路径|文件名|目录|"
+    r"文件地址|下载地址",
     re.IGNORECASE,
 )
 
@@ -79,11 +81,22 @@ _CREDENTIAL = re.compile(
     r"""(?:bearer\s+|(?:authorization|access[_ -]?key|api[_ -]?key|secret|password|token|密钥|密码|令牌)["']?\s*[:=：]\s*(?:(?:basic|bearer)\s+)?)"""
     r"""(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s，。；]+))"""
 )
+_ABS_PATH = re.compile(
+    r"""(?i)(?:
+        (?<![A-Za-z0-9_])[a-z]:[\\/][^\s<>"'，。；：、（）()\[\]【】{},;!?]*|
+        \\\\[^\s\\/]+\\[^\s<>"'，。；：、（）()\[\]【】{},;!?]*|
+        (?<![A-Za-z0-9_.:/\-<>])/(?:[^\s/<>"'，。；：、（）()\[\]【】{},;!?]+/)*
+        [^\s/<>"'，。；：、（）()\[\]【】{},;!?]+
+    )""",
+    re.VERBOSE,
+)
 
 
 def _clean(text: str) -> str:
-    # Strip signed links before rendering, including free text inside nested JSON.
+    # Strip signed links, local paths and credentials before rendering, including
+    # free text inside nested JSON.
     text = _LINK.sub(lambda match: _public_link(match.group()) or "[链接已隐藏]", text)
+    text = _ABS_PATH.sub("[路径已隐藏]", text)
     return redact_text(_CREDENTIAL.sub("[凭据已隐藏]", text))
 
 
