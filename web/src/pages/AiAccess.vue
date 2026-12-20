@@ -411,7 +411,7 @@
         <el-form-item v-if="knowledgeMode" label="权限范围">
           只读导出全部素材的知识资料和最新指标，不能修改素材或运行采集任务。
         </el-form-item>
-        <el-form-item v-if="knowledgeMode" label=" " class="pair-hint">
+        <el-form-item v-if="knowledgeMode" label=" ">
           <small class="form-hint">
             装好星算桌面端后，直接点「用星算助手一键导入」：星采生成一次性授权码唤起桌面端，
             在桌面端确认一次，全部资料会以 Markdown 文件导入所选知识库并建立索引。
