@@ -871,15 +871,43 @@ async def test_embed_handler_rejects_missing_target(session):
 
 
 @pytest.mark.asyncio
-async def test_embed_handler_without_model_is_not_a_failure(session):
-    """没配嵌入模型是用户的选择：标成不可重试，别让队列重试三次再告警。"""
-    from app.core import queue as queue_mod
+async def test_embed_handler_without_model_skips_instead_of_failing(session):
+    """没配嵌入模型是用户的选择：按跳过结算，不重试也不告警。"""
     from app.workers.handlers import handle_embed_assets
 
     _asset(session, title="露营")
-    with pytest.raises(queue_mod.NonRetryableJobError) as exc:
-        await handle_embed_assets(session, {"all": True}, None)
-    assert "向量模型" in str(exc.value)
+    all_outcome = await handle_embed_assets(session, {"all": True}, None)
+    assert all_outcome.ok is True
+    assert all_outcome.skip_reason == "no_embedding_model"
+
+    asset = _asset(session, title="露营2")
+    ids_outcome = await handle_embed_assets(session, {"asset_ids": [asset.id]}, None)
+    assert ids_outcome.ok is True
+    assert ids_outcome.skip_reason == "no_embedding_model"
+
+
+@pytest.mark.asyncio
+async def test_embed_handler_exposes_batch_failures(session, monkeypatch):
+    """批量嵌入失败必须反映为任务失败，不能记成绿色成功并继续推进 cursor。"""
+    from app.services import semantic_search as ss
+    from app.workers.handlers import handle_embed_assets
+
+    _retrieval_model(session)
+    _asset(session, title="露营")
+
+    async def broken_embed(*_args, **_kwargs):
+        raise RuntimeError("provider 502")
+
+    monkeypatch.setattr(ss, "embed_texts", broken_embed)
+    outcome = await handle_embed_assets(session, {"all": True}, None)
+    assert outcome.ok is False
+    assert outcome.code == "embed_failed"
+    assert "provider 502" in outcome.message
+
+    asset = _asset(session, title="露营2")
+    ids_outcome = await handle_embed_assets(session, {"asset_ids": [asset.id]}, None)
+    assert ids_outcome.ok is False
+    assert ids_outcome.code == "embed_failed"
 
 
 @pytest.mark.asyncio

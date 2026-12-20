@@ -16,8 +16,8 @@ from app.services import breakdown_claim as claim_svc
 from app.services import breakdown_dispatch as dispatch_svc
 
 
-def _seed(session, *, downloaded=True):
-    from app.models import ContentItem, MediaAsset
+def _seed(session, *, downloaded=True, prereqs=True, parked=False):
+    from app.models import ContentItem, MediaAsset, Transcript, VideoUnderstanding
 
     c = ContentItem(
         account_id=1, platform="douyin", external_id="c1", content_type="video", author_id="A"
@@ -31,7 +31,24 @@ def _seed(session, *, downloaded=True):
         download_status="done" if downloaded else "queued",
     )
     session.add(a)
+    session.flush()
+    if prereqs:
+        session.add(
+            Transcript(asset_id=a.id, language="zh", model="base", full_text="转录正文")
+        )
+        session.add(
+            VideoUnderstanding(
+                asset_id=a.id,
+                category="knowledge",
+                summary="理解结论",
+                status="done",
+                model="base",
+            )
+        )
     session.commit()
+    if parked:
+        dispatch_svc.dispatch(session, a.id)
+        session.refresh(a)
     return a
 
 
@@ -65,7 +82,7 @@ def test_invalid_executor_falls_back_to_internal(session):
 
 
 def test_external_dispatch_creates_no_breakdown_job(session):
-    """外部模式不建 breakdown job（前置 transcribe 例外，见下一条）。"""
+    """外部模式不建 breakdown job；前置已就绪时步骤停在 external 且登记 pending。"""
     from app.models import JobQueue, ViralBreakdown
 
     a = _seed(session)
@@ -73,44 +90,65 @@ def test_external_dispatch_creates_no_breakdown_job(session):
 
     assert out["executor"] == "external"
     assert out["job_id"] is None
-    assert out["status"] == "pending"
+    assert out["status"] == "external"
+    assert out["prerequisites"] == "prerequisites_ready"
     assert session.query(JobQueue).filter_by(job_type="breakdown").count() == 0
     row = session.query(ViralBreakdown).filter_by(asset_id=a.id).one()
     assert row.status == "pending"
 
 
 def test_external_dispatch_queues_prerequisites_not_breakdown(session):
-    """前置（转录/视频理解）仍由平台跑：料包必须有转录与 L3 才能分析。"""
-    from app.models import JobQueue
+    """前置（转录/视频理解）仍由平台跑：料包必须有转录与 L3 才能分析。
 
-    a = _seed(session)
-    dispatch_svc.dispatch(session, a.id)
+    前置未完成时不提前建 pending 行：否则外部队列会展示一条还认领不了的活。
+    """
+    from app.models import JobQueue, ViralBreakdown
+
+    a = _seed(session, prereqs=False)
+    out = dispatch_svc.dispatch(session, a.id)
 
     types = {j.job_type for j in session.query(JobQueue).all()}
     assert "transcribe" in types
     assert "breakdown" not in types
+    assert out["status"] == "waiting_prerequisite"
+    assert out["prerequisites"] == "prerequisites_queued"
+    assert session.query(ViralBreakdown).filter_by(asset_id=a.id).count() == 0
 
 
 def test_external_dispatch_tolerates_undownloaded_asset(session):
-    """素材还没下载完不应 422：用户看到的是「已排入外部队列」，不是报错。"""
+    """素材还没下载完不应 422，也不建认领不了的 pending 行。"""
+    from app.models import JobQueue, ViralBreakdown
+
     a = _seed(session, downloaded=False)
     out = dispatch_svc.dispatch(session, a.id)
 
     assert out["executor"] == "external"
+    assert out["status"] == "waiting_prerequisite"
+    assert out["job_id"] is None
     assert out["prerequisites"] == "prerequisites_missing"
+    assert session.query(ViralBreakdown).filter_by(asset_id=a.id).count() == 0
+    assert session.query(JobQueue).count() == 0
 
 
-def test_internal_dispatch_keeps_pending_row_readable(session):
-    """内部模式也要先落 pending 行：入队后 GET 必须立刻读到，不等 worker。"""
-    from app.models import ViralBreakdown
+def test_internal_dispatch_does_not_preseed_pending_artifact(session):
+    """内部模式不提前建 pending 行：GET 本身会合成 pending；实际执行才落库。
+
+    提前建行会在「步骤被跳过/失败」时留下永远 pending 的残留，用户只能看到一个
+    既不排队也不出错的假待处理。
+    """
+    from conftest import seed_usable_models
+    from app.models import JobQueue, ViralBreakdown
 
     _set(session, executor="internal")
+    seed_usable_models(session, work_types=("text_analysis",))
     a = _seed(session)
     out = dispatch_svc.dispatch(session, a.id)
 
     assert out["executor"] == "internal"
-    row = session.query(ViralBreakdown).filter_by(asset_id=a.id).one()
-    assert row.status == "pending"
+    assert out["status"] == "queued"
+    assert out["job_id"] is not None
+    assert session.query(ViralBreakdown).filter_by(asset_id=a.id).count() == 0
+    assert session.query(JobQueue).filter_by(job_type="breakdown").count() == 1
 
 
 def test_external_dispatch_keeps_done_without_force(session):
@@ -120,7 +158,8 @@ def test_external_dispatch_keeps_done_without_force(session):
     session.add(ViralBreakdown(asset_id=a.id, status="done", verdict="旧"))
     session.commit()
 
-    dispatch_svc.dispatch(session, a.id, force=False)
+    out = dispatch_svc.dispatch(session, a.id, force=False)
+    assert out["status"] == "done"
     row = session.query(ViralBreakdown).filter_by(asset_id=a.id).one()
     assert row.status == "done"
     assert row.verdict == "旧"
@@ -133,9 +172,31 @@ def test_external_dispatch_force_resets_done(session):
     session.add(ViralBreakdown(asset_id=a.id, status="done", verdict="旧"))
     session.commit()
 
-    dispatch_svc.dispatch(session, a.id, force=True)
+    out = dispatch_svc.dispatch(session, a.id, force=True)
+    assert out["status"] == "external"
     row = session.query(ViralBreakdown).filter_by(asset_id=a.id).one()
     assert row.status == "pending"
+
+
+def test_external_dispatch_non_video_is_skipped_not_pending(session):
+    """文章类素材：拆解不适用，返回 skipped/not_video，且不建 pending 行。"""
+    from app.models import ContentItem, MediaAsset, ViralBreakdown
+
+    c = ContentItem(
+        account_id=1, platform="wechat", external_id="a1", content_type="article"
+    )
+    session.add(c)
+    session.flush()
+    a = MediaAsset(content_id=c.id, relative_path="a/1", download_status="done")
+    session.add(a)
+    session.commit()
+
+    out = dispatch_svc.dispatch(session, a.id)
+    assert out["executor"] == "external"
+    assert out["status"] == "skipped"
+    assert out["skip_reason"] == "not_video"
+    assert out["job_id"] is None
+    assert session.query(ViralBreakdown).filter_by(asset_id=a.id).count() == 0
 
 
 # ============================================================
@@ -197,7 +258,7 @@ def _expire(session, asset_id, *, minutes=31):
 
 
 def test_reconcile_returns_expired_lease_to_queue(session):
-    a = _seed(session)
+    a = _seed(session, parked=True)
     claim_svc.claim_breakdown(session, a.id, agent_name="a1")
     _expire(session, a.id)
 
@@ -214,7 +275,10 @@ def test_reconcile_returns_expired_lease_to_queue(session):
 
 def test_reconcile_falls_back_to_internal_after_max_attempts(session):
     """次数用尽且兜底开着：入队一次内部拆解，而不是静默停在 pending。"""
-    a = _seed(session)
+    from conftest import seed_usable_models
+
+    a = _seed(session, parked=True)
+    seed_usable_models(session, work_types=("text_analysis",))
     now = datetime.utcnow()
     for i in range(3):
         claim_svc.claim_breakdown(session, a.id, agent_name=f"a{i}", now=now + timedelta(hours=i))
@@ -236,7 +300,7 @@ def test_reconcile_falls_back_to_internal_after_max_attempts(session):
 def test_reconcile_marks_visible_error_when_fallback_disabled(session):
     """兜底关掉时不允许静默：落成一次用户看得见的 error。"""
     _set(session, internal_fallback="false")
-    a = _seed(session)
+    a = _seed(session, parked=True)
     now = datetime.utcnow()
     for i in range(3):
         claim_svc.claim_breakdown(session, a.id, agent_name=f"a{i}", now=now + timedelta(hours=i))
@@ -256,7 +320,7 @@ def test_reconcile_never_touches_done_report(session):
     """迟到的过期租约不得覆盖已经回传成功的报告。"""
     from app.models import ViralBreakdown
 
-    a = _seed(session)
+    a = _seed(session, parked=True)
     claim_svc.claim_breakdown(session, a.id, agent_name="a1")
     _expire(session, a.id)
     row = session.query(ViralBreakdown).filter_by(asset_id=a.id).one()
@@ -273,7 +337,7 @@ def test_reconcile_never_touches_done_report(session):
 
 
 def test_reconcile_ignores_live_lease(session):
-    a = _seed(session)
+    a = _seed(session, parked=True)
     claim_svc.claim_breakdown(session, a.id, agent_name="a1")
 
     out = claim_svc.reconcile_claims(session)
@@ -283,7 +347,7 @@ def test_reconcile_ignores_live_lease(session):
 
 
 def test_manual_reclaim_after_exhaustion_is_refused(session):
-    a = _seed(session)
+    a = _seed(session, parked=True)
     now = datetime.utcnow()
     for i in range(3):
         claim_svc.claim_breakdown(session, a.id, agent_name=f"a{i}", now=now + timedelta(hours=i))

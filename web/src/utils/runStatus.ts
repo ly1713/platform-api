@@ -4,6 +4,7 @@ export type RunStatusTag = 'success' | 'danger' | 'warning' | 'info'
 const RUN_STATUS: Record<string, { text: string; type: RunStatusTag }> = {
   success: { text: '成功', type: 'success' },
   error: { text: '失败', type: 'danger' },
+  skipped: { text: '已跳过', type: 'info' },
   running: { text: '进行中', type: 'warning' },
   pending: { text: '排队中', type: 'info' },
   queued: { text: '排队中', type: 'info' },

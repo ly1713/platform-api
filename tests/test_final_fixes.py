@@ -103,7 +103,7 @@ def test_sync_rejects_deleted_account(session, monkeypatch):
     monkeypatch.setattr("app.modules.bilibili.BilibiliAdapter.fetch_source", fake_fetch, raising=False)
     run = asyncio.run(sync_service.run_subscription_sync(session, sub))
 
-    assert run.status == "error"
+    assert run.status == "skipped"
     assert "停用" in run.error or "不可用" in run.error
     assert session.scalar(select(ContentItem)) is None
 
@@ -198,7 +198,7 @@ def test_sync_rejects_deleted_subscription(session, monkeypatch):
     )
     run = asyncio.run(sync_service.run_subscription_sync(session, sub))
 
-    assert run.status == "error"
+    assert run.status == "skipped"
     assert "删除" in run.error
     assert session.scalar(select(ContentItem)) is None
 

@@ -9,6 +9,7 @@ TTL 集中在此，便于统一调整（越"重"的接口 TTL 越长）。
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta
 
 from sqlalchemy import delete
@@ -89,19 +90,21 @@ def cooldown_remaining(db: Session, key: str) -> int:
     return max(0, remain)
 
 
-# 风控识别：平台在不同场景返回的标记
+# 风控识别：平台在不同场景返回的标记。
+# 数字错误码必须按独立 token 匹配：以前用子串 "403"/"412" 会把普通文本里的
+# 数字（如 URL、时间戳、数量）误判为风控，导致账号被错误冷却 2 小时。
 _RISK_MARKERS = (
     "风控",
     "-352",
     "-412",
-    "412",
-    "403",
     "too many requests",
     "argussecurityplugin",
     "blocked",
     "captcha",
-    "verify",
+    "verify required",
+    "security verification",
 )
+_RISK_CODE_RE = re.compile(r"(?<!\d)(?:http\s*)?(?:403|412)(?!\d)")
 
 
 def looks_like_risk(text: str) -> bool:
@@ -109,7 +112,9 @@ def looks_like_risk(text: str) -> bool:
     if not text:
         return False
     low = str(text).lower()
-    return any(marker in low for marker in _RISK_MARKERS)
+    if any(marker in low for marker in _RISK_MARKERS):
+        return True
+    return bool(_RISK_CODE_RE.search(low))
 
 
 # ---------------- 并发合并 (single-flight) ----------------

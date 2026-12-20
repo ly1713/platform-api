@@ -26,6 +26,7 @@ from app.core.process_settings import (
     get_taxonomy,
     get_type_prompts,
 )
+from app.domain.transcription import NO_SPEECH_STATUS
 from app.models import ContentItem, MediaAsset, Transcript
 from app.services.storage_lifecycle import get_live_asset
 
@@ -34,7 +35,7 @@ DEFAULT_MAX_CHARS = 24000
 
 
 class UnderstandPacketError(Exception):
-    """料包凑不齐（未下载 / 缺转录）。调用方据此返回 409。"""
+    """料包凑不齐（未下载 / 转录尚未完成）。调用方据此返回 409。"""
 
 
 def _content_block(content: ContentItem) -> dict:
@@ -116,18 +117,24 @@ def _media_block(db: Session, asset: MediaAsset, key_id: int | None) -> dict:
     }
 
 
-def _transcript_block(db: Session, asset_id: int, max_chars: int) -> tuple[dict, str]:
-    """返回 ``(transcript 段, 截断后的文本)``。缺转录直接拒绝，不返回空串。
+def _transcript_block(
+    db: Session, asset: MediaAsset, max_chars: int
+) -> tuple[dict, str]:
+    """返回 ``(transcript 段, 截断后的文本)``。
 
-    空转录会被外部当成「这条视频没有语音」，于是跳过画面以外的全部判断；而真实原因
-    是还没转写——两种情况的正确处理完全不同，必须在这里就区分开。
+    空转录有两种完全不同的原因，必须在入口区分：
+    - 转录还没完成（无文本且状态不是 done/no_speech）→ 拒绝，避免外部把「还没转写」
+      误当成「视频没人声」直接交一份只看画面的报告；
+    - 转录已正常结束但素材无人声/无音轨（``no_speech``，内容事实）或历史空转录
+      （状态为 done）→ 允许空文本继续，提示词会明确告知外部以画面/声音为依据。
     """
-    row = db.scalar(select(Transcript).where(Transcript.asset_id == asset_id))
-    if row is None or not (row.full_text or "").strip():
+    row = db.scalar(select(Transcript).where(Transcript.asset_id == asset.id))
+    raw = row.full_text if row is not None else ""
+    if not raw.strip() and asset.transcribe_status not in ("done", NO_SPEECH_STATUS):
         raise UnderstandPacketError("素材还没有转录，视频理解需要先完成语音转文字")
-    text, meta = contract.truncate_transcript(row.full_text, max_chars)
+    text, meta = contract.truncate_transcript(raw, max_chars)
     return {
-        "language": row.language or "",
+        "language": (row.language if row is not None else "") or "",
         "text": text,
         "truncation": meta,
     }, text
@@ -154,7 +161,7 @@ def build_packet(
     if content is None:
         raise UnderstandPacketError(f"素材 #{asset_id} 未关联内容（content_id={asset.content_id}）")
 
-    transcript_block, transcript_text = _transcript_block(db, asset_id, max_chars)
+    transcript_block, transcript_text = _transcript_block(db, asset, max_chars)
     category_spec, dimensions, focus = _category_spec(db, content.auto_category or "other")
     evidence = evidence_class_of(category_spec["category"])
     media = _media_block(db, asset, key_id)
@@ -164,6 +171,11 @@ def build_packet(
     notes: list[str] = []
     if not media["download_path"]:
         notes.append("本条素材没有可下载的视频文件，只能依据转录作答；不涉及的画面维度留空。")
+    if not transcript_text.strip():
+        notes.append(
+            "本条素材没有语音转录（无人声/无音轨或转录未产出文字），"
+            "请依据画面与声音表现作答，不要因缺少台词留空字段。"
+        )
     if transcript_block["truncation"]["truncated"]:
         notes.append(
             f"转录已截断（原文 {transcript_block['truncation']['original_chars']} 字符，"

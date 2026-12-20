@@ -351,7 +351,7 @@ class MediaAsset(Base):
     relative_path: Mapped[str] = mapped_column(String(512), default="")  # 目录，相对 storage_root
     video_file: Mapped[str] = mapped_column(String(256), default="")
     audio_file: Mapped[str] = mapped_column(String(256), default="")
-    download_status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/downloading/done/error
+    download_status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/downloading/done/error/skipped
     transcribe_status: Mapped[str] = mapped_column(String(16), default="pending")
     analyze_status: Mapped[str] = mapped_column(String(16), default="pending")
     process_tier: Mapped[str] = mapped_column(String(16), default="")  # ""/basic/advanced

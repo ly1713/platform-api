@@ -436,6 +436,16 @@ const runPolling = usePolling(async ({ signal }) => {
   } else if (job.status === 'cancelled' || job.status === 'canceled') {
     finishRun('error', '采集任务已取消')
   } else if (job.status === 'done') {
+    if (job.run_id) {
+      const runs = await apiCall('list_runs_api_crawl_tasks__task_id__runs_get', {
+        task_id: ctx.taskId,
+      }, { signal, silent: true })
+      const run = runs.find((r) => r.id === job.run_id)
+      if (run?.status === 'skipped') {
+        finishRun('skipped', run.error)
+        return
+      }
+    }
     finishRun('done')
   }
 }, {
@@ -447,7 +457,7 @@ const runPolling = usePolling(async ({ signal }) => {
   maxInterval: 10000,
 })
 
-function finishRun(kind: 'done' | 'error' | 'timeout', error = '') {
+function finishRun(kind: 'done' | 'skipped' | 'error' | 'timeout', error = '') {
   activeRun.value = null
   running.value = null
   runPolling.stop()
@@ -455,6 +465,9 @@ function finishRun(kind: 'done' | 'error' | 'timeout', error = '') {
     ElMessage.warning('采集仍在后台执行，稍后可在运行记录中查看结果')
   } else if (kind === 'error') {
     ElMessage.error(error || '采集失败')
+    void load(true)
+  } else if (kind === 'skipped') {
+    ElMessage.warning(`本次采集已跳过：${error || '当前配置不满足采集条件'}`)
     void load(true)
   } else {
     ElMessage.success('采集完成')

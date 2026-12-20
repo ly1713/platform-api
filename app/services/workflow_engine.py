@@ -26,8 +26,16 @@ from sqlalchemy.orm import Session, object_session
 
 from app.core import queue
 from app.core.events import publish
+from app.domain.transcription import (
+    NO_SPEECH_STATUS,
+    SKIP_REASON_NO_SPEECH,
+    is_transcribe_content_skip,
+)
 from app.domain.workflow import (
+    ACTIVE_RUN_STATES,
+    SKIP_REASON_NOT_VIDEO,
     STEPS,
+    VIDEO_ONLY_STEPS,
     RunState,
     StepState,
     downstream_of,
@@ -37,6 +45,7 @@ from app.domain.workflow import (
 )
 from app.models import (
     AnalysisResult,
+    ContentItem,
     JobQueue,
     MediaAsset,
     PipelineRun,
@@ -56,7 +65,7 @@ PROCESS_PRIORITY = 120
 # 的格子。常量同时被 ``understand_dispatch.mark_step_internal`` 与
 # ``understanding_claim.reconcile_claims`` 使用。
 FALLBACK_ERROR_PREFIX = "fallback:"
-_ACTIVE_RUN_STATES = (RunState.WAITING.value, RunState.QUEUED.value, RunState.RUNNING.value)
+_ACTIVE_RUN_STATES = ACTIVE_RUN_STATES
 _ACTIVE_STEP_STATES = (
     StepState.WAITING_PREREQUISITE.value,
     StepState.READY.value,
@@ -141,6 +150,11 @@ def _step_payload(step: str, asset_id: int, options: dict | None) -> dict:
             payload["force_category"] = str(given["force_category"])
         if given.get("use_cover") is not None:
             payload["use_cover"] = bool(given["use_cover"])
+        # 兜底标记必须随步骤 payload 持久化：入队时会清空 row.error，仅靠
+        # error 前缀会让兜底 job 在 runner 里丢失身份、再次被推回 external。
+        if given.get("fallback"):
+            payload["fallback"] = True
+            payload["fallback_reason"] = str(given.get("fallback_reason") or "")
     elif step == "breakdown":
         payload["force"] = bool(given.get("force", False))
         # 兜底标记必须随步骤落库：它决定 worker 是「跑平台模型」还是「等外部
@@ -163,6 +177,9 @@ def _merge_step_options(row: PipelineStep, step: str, options: dict | None) -> N
             updates["force_category"] = str(given["force_category"])
         if given.get("use_cover") is not None:
             updates["use_cover"] = bool(given["use_cover"])
+        if given.get("fallback"):
+            updates["fallback"] = True
+            updates["fallback_reason"] = str(given.get("fallback_reason") or "")
     elif step == "breakdown":
         if "force" in given:
             updates["force"] = bool(given.get("force"))
@@ -211,7 +228,9 @@ def _import_existing_results(
     """Seed a new run from results produced before workflows existed.
 
     Only waiting steps are touched.  A queued/running step is never marked done
-    from a stale asset flag.
+    from a stale asset flag.  A previously detected ``no_speech`` asset imports
+    its transcribe step as skipped (content fact), never as done, so downstream
+    steps cannot be released by an empty transcript.
     """
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     for row in rows:
@@ -220,15 +239,80 @@ def _import_existing_results(
             StepState.READY.value,
         ) or row.job_id is not None:
             continue
+        if row.step == "transcribe" and asset.transcribe_status == NO_SPEECH_STATUS:
+            row.status = StepState.SKIPPED.value
+            row.skip_reason = SKIP_REASON_NO_SPEECH
+            row.error = ""
+            row.finished_at = datetime.utcnow()
+            _project_skipped_to_asset(row, SKIP_REASON_NO_SPEECH)
+            continue
         if _result_exists(db, asset, row.step):
             row.status = StepState.DONE.value
+            row.skip_reason = ""
             row.finished_at = datetime.utcnow()
+            # 已有结果就是素材事实：历史上非视频文章被误标成 skipped /
+            # 或者素材状态列落后于结果行时，借登记已有结果顺手收正，避免
+            # 卡片仍显示「已跳过」而打开正文却是完整的。
+            column = {
+                "transcribe": "transcribe_status",
+                "analyze": "analyze_status",
+                "understand_video": "understand_status",
+            }.get(row.step)
+            if column is not None and getattr(asset, column) != "done":
+                setattr(asset, column, "done")
+                asset.updated_at = datetime.utcnow()
+            if row.step == "transcribe":
+                _heal_non_video_existing_content(db, asset)
     db.flush()
+
+
+def _asset_content_type(db: Session, asset_id: int | None) -> str:
+    """素材对应内容的类型；缺失数据按历史默认 ``video`` 处理。"""
+    if asset_id is None:
+        return "video"
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None:
+        return "video"
+    content = db.get(ContentItem, asset.content_id)
+    if content is None:
+        return "video"
+    value = (content.content_type or "video").strip().lower()
+    return value or "video"
+
+
+def _heal_non_video_existing_content(db: Session, asset: MediaAsset) -> None:
+    """非视频正文素材的 download/transcribe 状态列若落后于 Transcript，先收正。
+
+    文章导入时正文保存在 ``Transcript``，且两个状态列应为 ``done``。历史版本
+    的强制重跑/下载按钮会把它们误写成 ``skipped``，导致工作流在入口以「素材
+    尚未下载完成」拒绝速览。只要内容不是视频且正文非空，就等价于内容已就绪。
+    """
+    if asset.deleted_at is not None:
+        return
+    if _asset_content_type(db, asset.id) == "video":
+        return
+    transcript = db.scalar(
+        select(Transcript).where(Transcript.asset_id == asset.id).limit(1)
+    )
+    if transcript is None or not (transcript.full_text or "").strip():
+        return
+    changed = False
+    if asset.transcribe_status != "done":
+        asset.transcribe_status = "done"
+        changed = True
+    if asset.download_status in ("skipped", "pending", ""):
+        asset.download_status = "done"
+        changed = True
+    if changed:
+        asset.error = ""
+        asset.updated_at = datetime.utcnow()
+        db.flush()
 
 
 def _refresh_waiting_states(db: Session, run: PipelineRun) -> None:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     by_name = {row.step: row for row in rows}
+    content_type = _asset_content_type(db, run.asset_id)
     for row in rows:
         # 这几个状态是「已经定了的」，重算会把它们冲回去：``skipped`` 会变回 ready
         # 然后被重新入队（跳过等于没跳），``external`` 会变回 ready 然后被判定成
@@ -242,16 +326,25 @@ def _refresh_waiting_states(db: Session, run: PipelineRun) -> None:
             StepState.ERROR.value,
         ):
             continue
+        if row.step in VIDEO_ONLY_STEPS and content_type != "video":
+            _mark_skipped(row, SKIP_REASON_NOT_VIDEO)
+            continue
         dependencies = row.depends_on or list(prerequisite_names(row.step))
+        allow_skipped = set(require_step(row.step).allow_skipped_dependencies)
         # 前置被平台跳过 → 这一步也不该等，更不该跑。留着 waiting_prerequisite 会让
         # 前台一直显示「等待前置」，而那个前置永远不会完成——这正是用户看到的「卡住」。
         # 让它跑更糟：拆解靠理解结论写报告，没有结论的拆解必然失败，等于把一次「没配置」
         # 变成一条新的运行故障（正是本次要消灭的东西）。
+        #
+        # 例外是该前置对本步骤只是「可选材料」（见 StepDefinition.allow_skipped_dependencies）：
+        # 视频理解的转录材料在无人声素材上按内容事实 skipped，但视觉理解本身不依赖台词，
+        # 放行它继续跑；analyze/breakdown 没有这项声明，仍会被 skipped 前置阻断。
         skipped_dep = next(
             (
                 dep
                 for dep in dependencies
-                if by_name.get(dep) is not None
+                if dep not in allow_skipped
+                and by_name.get(dep) is not None
                 and by_name[dep].status == StepState.SKIPPED.value
             ),
             None,
@@ -260,7 +353,11 @@ def _refresh_waiting_states(db: Session, run: PipelineRun) -> None:
             _mark_skipped(row, f"blocked_by:{skipped_dep}")
             continue
         ready = all(
-            by_name.get(dep) is not None and by_name[dep].status == StepState.DONE.value
+            by_name.get(dep) is not None
+            and (
+                by_name[dep].status == StepState.DONE.value
+                or (dep in allow_skipped and by_name[dep].status == StepState.SKIPPED.value)
+            )
             for dep in dependencies
         )
         row.status = StepState.READY.value if ready else StepState.WAITING_PREREQUISITE.value
@@ -284,6 +381,9 @@ def _superseded_by_active_run(db: Session, run: PipelineRun) -> bool:
 
 
 def _refresh_run_status(db: Session, run: PipelineRun) -> None:
+    # 已取消是终态：被接管的旧 run 再次刷新时不能被算回 queued/done。
+    if run.status == RunState.CANCELLED.value:
+        return
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     states = {row.status for row in rows}
     if not rows:
@@ -310,12 +410,12 @@ def _refresh_run_status(db: Session, run: PipelineRun) -> None:
         run.status = RunState.CANCELLED.value
         run.error = run.error or "已被同一素材的新运行取代"
         run.finished_at = run.finished_at or datetime.utcnow()
-    if run.status != RunState.ERROR.value:
+    if run.status not in (RunState.ERROR.value, RunState.CANCELLED.value):
         run.error = ""
     db.flush()
 
 
-def _mark_skipped(row: PipelineStep, reason: str) -> None:
+def _mark_skipped(row: PipelineStep, reason: str, *, project: bool = True) -> None:
     """平台不做这一步，且不把它记成故障。
 
     ``_settle`` 多轮里也可能走到这里（第一轮入队、第二轮才发现该跳），此时调用方
@@ -329,11 +429,13 @@ def _mark_skipped(row: PipelineStep, reason: str) -> None:
     row.error = ""
     row.job_id = None
     row.finished_at = datetime.utcnow()
-    _project_skipped_to_asset(row, reason)
+    if project:
+        _project_skipped_to_asset(row, reason)
 
 
 # 步骤名 → 素材上的状态列。跳过是有领域含义的「不做」，不是「没发生」。
 _SKIPPED_ASSET_COLUMN: dict[str, str] = {
+    "transcribe": "transcribe_status",
     "analyze": "analyze_status",
     "understand_video": "understand_status",
 }
@@ -343,8 +445,8 @@ def _project_skipped_to_asset(row: PipelineStep, reason: str) -> None:
     """把「已跳过」同步到素材状态列；未登记状态列的步骤直接不管。
 
     写 ``skipped`` 而不是留空：留空在界面上读作「还没开始」，用户看不出是自己
-    关的还是缺配置。这一句和 ``api/assets.py``、``process_gate.py`` 两处同源，
-    三处说的必须是同一件事。
+    关的还是缺配置。转录因「无音轨/无人声」跳过是另一回事：素材状态写
+    ``no_speech``，让列表/详情一眼看出是内容事实而不是故障或普通配置跳过。
     """
     column = _SKIPPED_ASSET_COLUMN.get(row.step)
     if column is None:
@@ -358,7 +460,38 @@ def _project_skipped_to_asset(row: PipelineStep, reason: str) -> None:
     asset = session.get(MediaAsset, run.asset_id)
     if asset is None:
         return
-    setattr(asset, column, "skipped")
+    if row.step == "transcribe" and is_transcribe_content_skip(reason):
+        asset.transcribe_status = NO_SPEECH_STATUS
+        asset.error = ""
+    else:
+        setattr(asset, column, "skipped")
+    asset.updated_at = datetime.utcnow()
+
+
+def _clear_fallback_marker(row: PipelineStep) -> None:
+    """清掉一次性的「改由平台兜底跑」标记（payload 与 error 前缀）。"""
+    payload = dict(row.payload or {})
+    if payload.pop("fallback", None) is not None or "fallback_reason" in payload:
+        payload.pop("fallback_reason", None)
+        row.payload = payload
+    if (row.error or "").startswith(FALLBACK_ERROR_PREFIX):
+        row.error = ""
+
+
+def _project_error_to_asset(row: PipelineStep, error: str) -> None:
+    """把外部耗尽/收尾失败同步到素材列；目前只有视频理解有独立产物状态列。"""
+    if row.step != "understand_video":
+        return
+    session = object_session(row)
+    if session is None:
+        return
+    run = session.get(PipelineRun, row.run_id)
+    if run is None or run.asset_id is None:
+        return
+    asset = session.get(MediaAsset, run.asset_id)
+    if asset is None:
+        return
+    asset.understand_status = "error"
     asset.updated_at = datetime.utcnow()
 
 
@@ -371,7 +504,7 @@ def _park_external_step(db: Session, row: PipelineStep) -> None:
     """
     row.status = StepState.EXTERNAL.value
     row.skip_reason = ""
-    row.error = ""
+    _clear_fallback_marker(row)
     row.job_id = None
     row.finished_at = None
     if row.step == "understand_video":
@@ -394,7 +527,7 @@ def _apply_understand_gate(db: Session, run: PipelineRun, row: PipelineStep) -> 
     """
     from app.services.understand_dispatch import EXTERNAL, SKIP, decide
 
-    if (row.error or "").startswith(FALLBACK_ERROR_PREFIX):
+    if (row.payload or {}).get("fallback") or (row.error or "").startswith(FALLBACK_ERROR_PREFIX):
         return False
 
     decision = decide(db, run.asset_id)
@@ -477,8 +610,10 @@ def _apply_empty_transcript_gate(db: Session, run: PipelineRun, row: PipelineSte
     """转录文本为空时跳过 ``analyze``，不建任务、不算失败。返回 True 表示这行走完了。
 
     纯音乐/无人声素材经 VAD 过滤后 ``full_text`` 为空，转录本身仍算完成（没有
-    语音不是转录故障）；但下游分析拿不到任何文字，硬跑必然抛错、重试三次并点亮
-    一条活跃告警。素材没有可分析的文字是内容事实，不是运行故障——判成「已跳过」。
+    语音不是转录故障）；但 ``analyze`` 是纯文本摘要，拿不到任何文字硬跑必然抛错、
+    重试三次并点亮一条活跃告警。素材没有可分析的文字是内容事实，不是运行故障——
+    判成「已跳过」。``understand_video`` 不在此列：它看视频本体，转录只是补充材料，
+    空转录时仍应继续（由提示词明确告知模型以画面/声音为依据）。
     """
     if row.step != "analyze":
         return False
@@ -496,8 +631,14 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     queued: list[PipelineStep] = []
     changed = False
+    content_type = _asset_content_type(db, run.asset_id)
+    touched_runs: set[int] = set()
     for row in rows:
         if row.status != StepState.READY.value:
+            continue
+        if row.step in VIDEO_ONLY_STEPS and content_type != "video":
+            _mark_skipped(row, SKIP_REASON_NOT_VIDEO)
+            changed = True
             continue
         if _apply_external_gate(db, run, row):
             changed = True
@@ -533,12 +674,19 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
         ).all()
         for old_row in previous_owners:
             old_row.job_id = None
-            if old_row.status in (StepState.QUEUED.value, StepState.READY.value):
-                old_row.finished_at = old_row.finished_at or datetime.utcnow()
-            if old_row.status == StepState.QUEUED.value:
-                # 旧运行里的这一步还没开始跑就被新运行接管：旧运行不会再推进它。
-                old_row.status = StepState.SKIPPED.value
-                old_row.skip_reason = "adopted_by_new_run"
+            if old_row.status in (
+                StepState.QUEUED.value,
+                StepState.READY.value,
+                StepState.RUNNING.value,
+            ):
+                # 旧运行里的这一步被新运行接管：旧运行不会再推进它。旧步骤收尾
+                # 不投影素材状态（素材由新运行负责），否则会把素材盖成 skipped。
+                _mark_skipped(old_row, "adopted_by_new_run", project=False)
+            touched_runs.add(old_row.run_id)
+        if previous_owners:
+            # 先把旧行的 job_id 落成 NULL，再给新行绑定同一 job，避免唯一索引
+            # uq_pipeline_step_job_id 在同一批 flush 中先看到两行同 job。
+            db.flush()
         row.job_id = job.id
         row.status = StepState.QUEUED.value
         row.error = ""
@@ -546,6 +694,12 @@ def _queue_ready_steps(db: Session, run: PipelineRun) -> list[PipelineStep]:
         queued.append(row)
     if queued or changed:
         db.flush()
+    for old_run_id in touched_runs:
+        if old_run_id == run.id:
+            continue
+        old_run = db.get(PipelineRun, old_run_id)
+        if old_run is not None:
+            _refresh_run_status(db, old_run)
     return queued
 
 
@@ -576,25 +730,37 @@ def _settle(db: Session, run: PipelineRun) -> list[PipelineStep]:
     return queued
 
 
-def _reset_for_force(db: Session, run: PipelineRun, targets: set[str]) -> None:
+def _reset_for_force(
+    db: Session, run: PipelineRun, targets: set[str], *, clear_fallback: bool = True
+) -> None:
     affected = set(targets)
     for target in targets:
         affected |= downstream_of(target)
+    content_type = _asset_content_type(db, run.asset_id)
     rows = db.scalars(select(PipelineStep).where(PipelineStep.run_id == run.id)).all()
     for row in rows:
         if row.step not in affected:
+            continue
+        # 非视频素材上的视频专属步骤（转录 / 视频理解 / 拆解）没有可强制重跑的
+        # 对象：重置会把文章导入时已完成的 transcribe 步骤打回 waiting，随后
+        # 被 ``not_video`` 标成 skipped，连带把素材状态从 done 改成 skipped。
+        # 未完成的这类步骤由 ``_settle`` 按 ``not_video`` 收尾，不需要先重置。
+        if row.step in VIDEO_ONLY_STEPS and content_type != "video":
             continue
         # Never create a second concurrent job for a step already executing.
         if row.status in (StepState.QUEUED.value, StepState.RUNNING.value):
             continue
         row.status = StepState.WAITING_PREREQUISITE.value
         row.job_id = None
+        row.skip_reason = ""
         row.error = ""
+        if clear_fallback:
+            _clear_fallback_marker(row)
         row.started_at = None
         row.finished_at = None
 
 
-def _reopen_if_skipped(row: PipelineStep) -> None:
+def _reopen_if_skipped(row: PipelineStep, *, clear_fallback: bool = True) -> None:
     """用户再次明确请求这一步时，把「平台单方面决定不跑」的状态撤销。
 
     - ``skipped``：之前因缺模型/关闭执行器被平台跳过；用户补齐配置后再点一次，
@@ -609,6 +775,8 @@ def _reopen_if_skipped(row: PipelineStep) -> None:
     row.status = StepState.WAITING_PREREQUISITE.value
     row.skip_reason = ""
     row.error = ""
+    if clear_fallback:
+        _clear_fallback_marker(row)
     row.job_id = None
     row.finished_at = None
 
@@ -627,6 +795,8 @@ def register_workflow(
     asset = db.get(MediaAsset, asset_id)
     if asset is None:
         raise WorkflowInputError(f"素材不存在: {asset_id}")
+    # 先按内容事实收正历史误标的正文素材状态，再做「是否下载完成」的入口校验。
+    _heal_non_video_existing_content(db, asset)
     if require_downloaded and asset.download_status != "done":
         raise WorkflowInputError("素材尚未下载完成，无法开始加工")
     if asset.deleted_at is not None:
@@ -653,7 +823,10 @@ def register_workflow(
         if name in existing:
             if name in requested:
                 _merge_step_options(existing[name], name, options)
-                _reopen_if_skipped(existing[name])
+                _reopen_if_skipped(
+                    existing[name],
+                    clear_fallback=not bool((options or {}).get("fallback")),
+                )
             continue
         spec = STEPS[name]
         row = PipelineStep(
@@ -672,7 +845,12 @@ def register_workflow(
     # force request resets its target below, so it still performs the rerun.
     _import_existing_results(db, run, asset)
     if force:
-        _reset_for_force(db, run, set(force))
+        _reset_for_force(
+            db,
+            run,
+            set(force),
+            clear_fallback=not bool((options or {}).get("fallback")),
+        )
     queued = _settle(db, run)
     _refresh_run_status(db, run)
     if queued:
@@ -762,6 +940,7 @@ def park_external(db: Session, *, job: JobQueue | None = None, asset_id: int | N
             .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
             .where(
                 PipelineRun.asset_id == asset_id,
+                PipelineRun.status.in_(_ACTIVE_RUN_STATES),
                 PipelineStep.step == step,
                 PipelineStep.status.in_(
                     (
@@ -797,6 +976,7 @@ def close_parked_external_step(
         .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
         .where(
             PipelineRun.asset_id == asset_id,
+            PipelineRun.status.in_(_ACTIVE_RUN_STATES),
             PipelineStep.step == step,
             PipelineStep.status == StepState.EXTERNAL.value,
         )
@@ -811,6 +991,7 @@ def close_parked_external_step(
         row.status = StepState.ERROR.value
         row.error = error[:512]
         row.finished_at = now
+        _project_error_to_asset(row, error)
         if run is not None:
             _refresh_run_status(db, run)
             if run.status == RunState.ERROR.value:
@@ -841,6 +1022,7 @@ def start_step(db: Session, job: JobQueue) -> bool:
         return False
     row.status = StepState.RUNNING.value
     row.started_at = datetime.utcnow()
+    row.skip_reason = ""
     row.attempts = int(row.attempts or 0) + 1
     run = db.get(PipelineRun, row.run_id)
     if run is not None:
@@ -855,14 +1037,30 @@ def complete_step(
     job: JobQueue,
     failed: bool = False,
     error: str = "",
+    skip_reason: str = "",
 ) -> bool:
-    """Close the step owned by a terminal job and release downstream steps."""
+    """Close the step owned by a terminal job and release downstream steps.
+
+    ``skip_reason``（仅成功路径）表示任务正常完成但这一步按内容事实跳过：
+    步骤记 ``skipped`` 而不是 ``done``，依赖其正文的下游因此自动
+    ``blocked_by:<step>``（例如空转录不会放出分析/拆解）；若某步骤声明该前置
+    只是可选材料（视频理解对转录），则仍可继续执行。
+    """
     row = _locate_step(db, job)
     if row is None:
         return False
-    row.status = StepState.ERROR.value if failed else StepState.DONE.value
-    row.error = error[:512] if failed else ""
-    row.finished_at = datetime.utcnow()
+    reason = (skip_reason or "").strip()[:64] if not failed else ""
+    if reason:
+        row.status = StepState.SKIPPED.value
+        row.skip_reason = reason
+        row.error = ""
+        row.finished_at = datetime.utcnow()
+        _project_skipped_to_asset(row, reason)
+    else:
+        row.status = StepState.ERROR.value if failed else StepState.DONE.value
+        row.skip_reason = ""
+        row.error = error[:512] if failed else ""
+        row.finished_at = datetime.utcnow()
     run = db.get(PipelineRun, row.run_id)
     if run is not None:
         if failed:
@@ -888,6 +1086,7 @@ def retry_step(db: Session, job: JobQueue) -> bool:
     if row is None:
         return False
     row.status = StepState.QUEUED.value
+    row.skip_reason = ""
     row.error = ""
     row.finished_at = None
     run = db.get(PipelineRun, row.run_id)
@@ -944,10 +1143,18 @@ def public_status(db: Session, asset_id: int) -> dict | None:
     by_name = {row.step: row for row in rows}
     steps = []
     for row in rows:
+        allow_skipped = set(require_step(row.step).allow_skipped_dependencies)
         blocked_by = [
             name
             for name in (row.depends_on or [])
-            if by_name.get(name) is None or by_name[name].status != StepState.DONE.value
+            if by_name.get(name) is None
+            or (
+                by_name[name].status != StepState.DONE.value
+                and not (
+                    name in allow_skipped
+                    and by_name[name].status == StepState.SKIPPED.value
+                )
+            )
         ]
         steps.append(
             {

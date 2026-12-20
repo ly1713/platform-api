@@ -181,20 +181,64 @@ def mark_step_internal(db: Session, step, *, reason: str = "") -> None:
     step.status = StepState.READY.value
     step.skip_reason = ""
     step.error = f"{FALLBACK_ERROR_PREFIX}{reason}"[:512]
+    # 入队会清 row.error；把兜底身份同时写进 payload，job 执行时才能认出
+    # 「这是平台兜底，不是普通内部任务」。
+    step.payload = {
+        **(step.payload or {}),
+        "fallback": True,
+        "fallback_reason": str(reason or "")[:512],
+    }
     step.finished_at = None
 
 
-def setup_hint(db: Session, decision: Decision) -> str:
-    """给步骤行一句人能直接执行的话（前端优先用自己的文案，这里供日志/接口兜底）。"""
-    if decision.kind == EXTERNAL:
-        return "等待外部 agent 认领视频理解任务"
-    if decision.reason == REASON_EXECUTOR_OFF:
-        return "视频理解已关闭（设置 → 加工 → 视频理解执行方）"
+def _slot_label(slot: str) -> str:
     from app.services.model_access_service import _WORK_TYPE_LABELS
 
-    label = _WORK_TYPE_LABELS.get(decision.slot, decision.slot)
-    if decision.reason == REASON_LEFT_EMPTY:
+    return _WORK_TYPE_LABELS.get(slot, slot) or "视频理解"
+
+
+def setup_hint(db: Session, decision: Decision) -> str:
+    """给步骤行一句人能直接执行的话（前端优先用自己的文案，这里供日志/接口兜底）。
+
+    必须覆盖所有会写进 ``skip_reason`` 的码（配置原因 ``no_assignment``/``left_empty``、
+    ``slot:*``、内容/依赖原因 ``not_video``/``empty_transcript``/``blocked_by:*``）。
+    否则会拼出「的模型当前不可用」这种没有主语的病句。
+    """
+    from app.domain.workflow import SKIP_REASON_NOT_VIDEO, STEP_LABELS
+
+    if decision.kind == EXTERNAL:
+        return "等待外部 agent 认领视频理解任务"
+    reason = (decision.reason or "").strip()
+    if reason == REASON_EXECUTOR_OFF:
+        return "视频理解已关闭（设置 → 加工 → 视频理解执行方）"
+    if reason == SKIP_REASON_NOT_VIDEO:
+        return "这条内容不是视频，这一步不适用"
+    if reason == "empty_transcript":
+        return "素材没有可分析的文本（无人声或空转录），这一步不运行"
+    if reason.startswith(f"{REASON_BLOCKED_BY}:"):
+        dep = reason.split(":", 1)[1]
+        label = STEP_LABELS.get(dep, dep)
+        return f"前置「{label}」已跳过，这一步不会运行"
+    if reason.startswith("slot:"):
+        parts = reason.split(":")
+        slot = parts[1] if len(parts) > 1 and parts[1] else decision.slot
+        why = parts[2] if len(parts) > 2 else ""
+        label = _slot_label(slot)
+        if why == REASON_LEFT_EMPTY:
+            return f"{label}已留空，这一步不运行（去「模型接入」分配就会跑）"
+        if why == REASON_NO_ASSIGNMENT:
+            return f"{label}没有分配模型，已跳过（去「模型接入」分配）"
+        return f"{label}的模型当前不可用，已跳过（去「模型接入」修复）"
+
+    label = _slot_label(decision.slot)
+    if reason == REASON_LEFT_EMPTY:
         return f"{label}已留空，这一步不运行（去「模型接入」分配就会跑）"
-    if decision.reason == REASON_NO_ASSIGNMENT:
+    if reason == REASON_NO_ASSIGNMENT:
         return f"{label}没有分配模型，已跳过（去「模型接入」分配）"
-    return f"{label}的模型当前不可用，已跳过（去「模型接入」修复）"
+    if reason == REASON_NO_BASE_URL:
+        return f"{label}未配置 Base URL，已跳过（去「模型接入」补全）"
+    if reason == REASON_MODEL_UNUSABLE:
+        return f"{label}的模型当前不可用，已跳过（去「模型接入」修复）"
+    if reason:
+        return f"这一步已跳过（原因：{reason}）"
+    return "这一步已跳过"

@@ -35,6 +35,7 @@ async def _fetch_sub_comments(client, note_id: str, xsec_token: str, root_id,
                               cookie: str, interval: float) -> list[dict]:
     """某条一级评论下的二级评论（/api/sns/web/v2/comment/sub/page）。"""
     from app.modules.crawler import xhs_sign
+    from app.modules.platform_http import check_envelope, read_json_response
 
     out: list[dict] = []
     cursor = ""
@@ -50,9 +51,8 @@ async def _fetch_sub_comments(client, note_id: str, xsec_token: str, root_id,
         }
         sig = xhs_sign.sign(_COMMENT_SUB, params, cookie, "GET")
         resp = await client.get(f"{_HOST}{_COMMENT_SUB}", params=params, headers=sig)
-        data = resp.json()
-        if not data.get("success"):
-            break
+        data = read_json_response(resp, platform="xhs", context="小红书二级评论抓取失败")
+        check_envelope("xhs", data, context="小红书二级评论抓取失败")
         payload = data.get("data") or {}
         rows = payload.get("comments") or []
         for it in rows:
@@ -74,6 +74,7 @@ async def fetch_comments(
     """抓小红书笔记一级评论。xsec_token 由搜索阶段留存。"""
     from app.core import rate_limit
     from app.modules.crawler import xhs_sign
+    from app.modules.platform_http import check_envelope, read_json_response
 
     base_headers = {
         "User-Agent": _UA,
@@ -94,9 +95,8 @@ async def fetch_comments(
             }
             sig = xhs_sign.sign(_COMMENT_PAGE, params, cookie, "GET")
             resp = await c.get(f"{_HOST}{_COMMENT_PAGE}", params=params, headers={**base_headers, **sig})
-            data = resp.json()
-            if not data.get("success"):
-                raise RuntimeError(f"小红书评论抓取失败: {data.get('msg', 'Cookie 可能失效')}")
+            data = read_json_response(resp, platform="xhs", context="小红书评论抓取失败")
+            check_envelope("xhs", data, context="小红书评论抓取失败")
             payload = data.get("data") or {}
             roots = payload.get("comments") or []
             for it in roots:

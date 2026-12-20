@@ -187,15 +187,19 @@ async def test_douyin_list_followings_no_secuid_returns_empty():
 
 
 @pytest.mark.asyncio
-async def test_douyin_list_followings_tolerates_errors(monkeypatch):
+async def test_douyin_list_followings_raises_typed_error(monkeypatch):
     import httpx
+    import pytest
 
     from app.modules import douyin
+    from app.modules.platform_http import PlatformApiError
 
     _patch_client(monkeypatch, douyin, {"following/list": httpx.ConnectError("boom")})
     adapter = douyin.DouyinAdapter()
-    # 网络异常降级为空列表（不抛）
-    assert await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"}) == []
+    # 网络异常不能再伪装成「没有关注」的空列表
+    with pytest.raises(PlatformApiError) as excinfo:
+        await adapter.list_followings({"cookie": "c=1", "sec_user_id": "SELF"})
+    assert excinfo.value.retryable is True
 
 
 # ---------------------------------------------------------------- 深分页（回归）

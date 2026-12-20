@@ -11,7 +11,17 @@ import httpx
 
 from app.core import rate_limit
 
-from app.modules.base import CheckResult, QrPoll, QrStart, register
+from app.modules.base import (
+    CHECK_FAILURE_AUTH,
+    CHECK_FAILURE_RISK,
+    CHECK_FAILURE_TRANSIENT,
+    CheckResult,
+    QrPoll,
+    QrStart,
+    failure_from_exception,
+    register,
+)
+from app.modules.platform_http import PlatformError, looks_like_risk, raise_for_http_status
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
@@ -86,14 +96,48 @@ class KuaishouAdapter(_CookieAdapter):
         try:
             async with rate_limit.http_client("kuaishou", headers=headers, timeout=15) as client:
                 resp = await client.post(_KS_GRAPHQL, json=body)
-                data = resp.json() or {}
-        except (httpx.HTTPError, ValueError) as exc:
-            return CheckResult(ok=False, message=f"请求失败: {exc}")
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="kuaishou",
+                    context="快手登录态校验失败",
+                    risk_statuses=(403, 412),
+                )
+                try:
+                    data = resp.json() or {}
+                except ValueError as exc:
+                    return CheckResult(
+                        ok=False,
+                        message=f"请求失败: 快手返回非 JSON 响应（{exc}）",
+                        failure_kind=CHECK_FAILURE_TRANSIENT,
+                    )
+        except PlatformError as exc:
+            return failure_from_exception(exc)
+        except httpx.HTTPError as exc:
+            return failure_from_exception(exc, message=f"请求失败: {exc}")
+        if not isinstance(data, dict):
+            return CheckResult(
+                ok=False, message="请求失败: 快手返回格式异常", failure_kind=CHECK_FAILURE_TRANSIENT
+            )
         result = ((data.get("data") or {}).get("visionProfileUserList") or {})
         if result.get("result") == 1:
             host = result.get("hostName") or ""
             return CheckResult(ok=True, message="在线", display_name=host)
-        return CheckResult(ok=False, message="登录态无效（Cookie 失效或被风控）")
+        error_text = " ".join(
+            str(err.get("message") or "")
+            for err in (data.get("errors") or [])
+            if isinstance(err, dict)
+        )
+        if looks_like_risk(error_text):
+            return CheckResult(
+                ok=False,
+                message=f"登录态校验命中平台风控或限流：{error_text[:120]}",
+                failure_kind=CHECK_FAILURE_RISK,
+            )
+        return CheckResult(
+            ok=False,
+            message="登录态无效（Cookie 失效或被风控）",
+            failure_kind=CHECK_FAILURE_AUTH,
+        )
 
 
 class ZhihuAdapter(_CookieAdapter):
@@ -125,14 +169,44 @@ class ZhihuAdapter(_CookieAdapter):
         try:
             async with rate_limit.http_client("zhihu", headers=headers, timeout=15) as client:
                 resp = await client.get("https://www.zhihu.com/api/v4/me")
-                data = resp.json() if resp.status_code == 200 else {}
-        except (httpx.HTTPError, ValueError) as exc:
-            return CheckResult(ok=False, message=f"请求失败: {exc}")
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="zhihu",
+                    context="知乎登录态校验失败",
+                    risk_statuses=(403, 412),
+                )
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    return CheckResult(
+                        ok=False,
+                        message=f"请求失败: 知乎返回非 JSON 响应（{exc}）",
+                        failure_kind=CHECK_FAILURE_TRANSIENT,
+                    )
+        except PlatformError as exc:
+            return failure_from_exception(exc)
+        except httpx.HTTPError as exc:
+            return failure_from_exception(exc, message=f"请求失败: {exc}")
+        if not isinstance(data, dict):
+            return CheckResult(
+                ok=False, message="请求失败: 知乎返回格式异常", failure_kind=CHECK_FAILURE_TRANSIENT
+            )
         if data.get("id") and data.get("name"):
             return CheckResult(
                 ok=True, message="在线", external_id=str(data["id"]), display_name=data.get("name", "")
             )
-        return CheckResult(ok=False, message="登录态无效（Cookie 失效或缺少 z_c0）")
+        error_text = str(data.get("error") or data.get("message") or "")
+        if looks_like_risk(error_text):
+            return CheckResult(
+                ok=False,
+                message=f"登录态校验命中平台风控或限流：{error_text[:120]}",
+                failure_kind=CHECK_FAILURE_RISK,
+            )
+        return CheckResult(
+            ok=False,
+            message="登录态无效（Cookie 失效或缺少 z_c0）",
+            failure_kind=CHECK_FAILURE_AUTH,
+        )
 
     async def fetch_source(
         self, credential: dict, source_type: str, remote_id: str, limit: int, *, full: bool = False

@@ -387,3 +387,52 @@ def test_upsert_content_clamps_overlong_title(session):
     assert len(content.author_name) == 128
     assert len(content.url) <= 1024
     assert len(content.cover_url) <= 1024
+
+
+def test_single_item_failure_is_isolated_and_reported(session, monkeypatch):
+    """坏条目只回滚自己：其余条目照常入库，run 保持 success 但把失败写进 error。"""
+    _, sub = _seed(session)
+    _patch_fetch(monkeypatch, "bilibili", [_item("good"), _item("bad")])
+    original = sync_service._record_metric
+
+    def flaky_metric(db, content, item):
+        if item.get("external_id") == "bad":
+            raise RuntimeError("metric boom")
+        return original(db, content, item)
+
+    monkeypatch.setattr(sync_service, "_record_metric", flaky_metric)
+
+    run = _run(session, sub)
+
+    assert run.status == "success"
+    assert run.fetched == 2  # 保留原始拉取条数
+    assert run.added == 1
+    assert "部分失败" in run.error
+    assert "1/2" in run.error
+    assert "metric boom" in run.error
+    ids = {c.external_id for c in session.scalars(select(ContentItem)).all()}
+    assert ids == {"good"}, "失败条目的半成品写入必须随保存点一起回滚"
+    session.refresh(sub)
+    assert sub.last_sync_at is not None
+
+
+def test_all_items_failed_marks_run_error_not_success(session, monkeypatch):
+    """全部条目都失败时不能假装同步成功。"""
+    _, sub = _seed(session)
+    _patch_fetch(monkeypatch, "bilibili", [_item("bad1"), _item("bad2")])
+
+    def always_fail(db, content, item):
+        raise RuntimeError("metric boom")
+
+    monkeypatch.setattr(sync_service, "_record_metric", always_fail)
+
+    run = _run(session, sub)
+
+    assert run.status == "error"
+    assert run.fetched == 2
+    assert run.added == 0
+    assert "全部内容处理失败" in run.error
+    assert "2/2" in run.error
+    assert session.scalars(select(ContentItem)).all() == []
+    session.refresh(sub)
+    assert sub.last_sync_at is None

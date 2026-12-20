@@ -18,7 +18,6 @@
 
 import json
 import logging
-import re
 from typing import Callable
 
 from app.core.breakdown_contract import render_repair_schema, truncate_transcript
@@ -29,6 +28,7 @@ from app.core.hook_criteria import (
     criteria_prompt_block,
     hook_matches_instruction,
 )
+from app.modules.json_output import parse_json_object
 
 logger = logging.getLogger("platform.breakdown")
 
@@ -39,9 +39,6 @@ _TRANSCRIPT_LIMIT = 24000
 _COMMENT_LIMIT = 30
 # 视频理解自评低于该值时，提示词里要显式标注不确定性。
 _LOW_CONFIDENCE = 0.6
-
-# 去掉 ```json ... ``` / ``` ... ``` 代码围栏（与 vision.py 同款，保持容错一致）。
-_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$")
 
 
 class BreakdownFormatError(ValueError):
@@ -193,26 +190,10 @@ def parse_structured(text: str) -> dict:
     """
     if not isinstance(text, str):
         raise ValueError(f"拆解返回文本类型非法: {type(text).__name__}")
-    raw = text.strip()
-    candidate = _FENCE_RE.sub("", raw).strip()
-    for attempt in (raw, candidate):
-        try:
-            parsed = json.loads(attempt)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-
-    start = candidate.find("{")
-    end = candidate.rfind("}")
-    if start != -1 and end > start:
-        try:
-            parsed = json.loads(candidate[start : end + 1])
-        except (TypeError, ValueError):
-            parsed = None
-        if isinstance(parsed, dict):
-            return parsed
-    raise ValueError("拆解返回内容不是合法 JSON 对象")
+    parsed = parse_json_object(text)
+    if parsed is None:
+        raise ValueError("拆解返回内容不是合法 JSON 对象")
+    return parsed
 
 
 async def run_llm(

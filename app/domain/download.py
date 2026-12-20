@@ -6,6 +6,20 @@ from dataclasses import dataclass
 
 from app.domain.capabilities import require_quality
 
+# 下载失败的分类码：下载器负责如实分类，worker handler 只根据这些码决定
+# 「内容事实跳过 / 确定性失败不重试 / 风控冷却 / 临时失败重试」。
+DOWNLOAD_ERR_TOOL_MISSING = "download_tool_missing"
+DOWNLOAD_ERR_DIR_UNCONFIGURED = "download_dir_unconfigured"
+DOWNLOAD_ERR_NO_URL = "download_no_url"
+DOWNLOAD_ERR_INVALID_CONTENT = "download_invalid_content"
+DOWNLOAD_ERR_EMPTY_OUTPUT = "download_empty_output"
+DOWNLOAD_ERR_HTTP = "download_http_error"
+DOWNLOAD_ERR_RATE_LIMITED = "download_rate_limited"
+DOWNLOAD_ERR_AUTH = "download_auth"
+DOWNLOAD_ERR_NETWORK = "download_network_error"
+DOWNLOAD_ERR_MERGE = "download_merge_failed"
+DOWNLOAD_ERR_FAILED = "download_failed"
+
 
 @dataclass(frozen=True)
 class DownloadPolicy:

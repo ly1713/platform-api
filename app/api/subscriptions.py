@@ -14,10 +14,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import schemas
+from app.core import search_guard
 from app.core.crypto import decrypt_credential
 from app.db import get_db
 from app.models import ContentSource, CreatorProfile, PlatformAccount, StorageRoot, Subscription, SyncRun
 from app.modules import get_adapter
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    PlatformRateLimitError,
+)
 from app.application.commands.sync import SyncCommandError, enqueue_sync
 from app.domain.capabilities import ALL_QUALITIES, require_quality, require_source_type
 from app.core.authz import Action, require
@@ -161,8 +167,14 @@ async def remote_sources(account_id: int, source_type: str = "favorite", db: Ses
     account = db.get(PlatformAccount, account_id)
     if account is None:
         raise HTTPException(status_code=404, detail="账号不存在")
-    if account.is_system or account.status == "deleted":
+    # 允许 ``unchecked``（刚新建/刚换凭证，用户主动操作时可借此完成首次验证）；
+    # 已明确失效的 deleted/expired/error 账号禁止再出站。
+    if account.is_system or account.status not in ("active", "unchecked"):
         raise HTTPException(status_code=422, detail="账号已停用、系统账号或不可用")
+    if not bool(account.sync_enabled):
+        from app.services.account_state import SILENT_MESSAGE
+
+        raise HTTPException(status_code=409, detail=SILENT_MESSAGE)
     if account.credential is None:
         raise HTTPException(status_code=400, detail="账号未录入凭证")
     adapter = get_adapter(account.platform)
@@ -173,11 +185,66 @@ async def remote_sources(account_id: int, source_type: str = "favorite", db: Ses
     lister = getattr(adapter, "list_sources", None)
     if lister is None:
         raise HTTPException(status_code=400, detail=f"{adapter.label} 暂不支持列出订阅源")
+
+    remain = search_guard.active_cooldown_remaining(db, account.platform, account.id)
+    if remain > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后可再拉取",
+            headers={"Retry-After": str(remain)},
+        )
+
+    def _mark_expired(exc: Exception) -> None:
+        account.status = "expired"
+        account.status_message = str(exc)[:512]
+        account.last_checked_at = datetime.utcnow()
+
     try:
         credential = decrypt_credential(account.credential.ciphertext)
         return await lister(credential, source_type)
+    except PlatformAuthError as exc:
+        _mark_expired(exc)
+        db.commit()
+        raise HTTPException(
+            status_code=409,
+            detail=f"账号登录态已失效，请重新登录：{exc}",
+        ) from exc
+    except PlatformRateLimitError as exc:
+        kind = search_guard.classify_search_failure(exc)
+        remain = search_guard.record_risk_cooldown(
+            db, account.platform, account.id, op="sources", kind=kind
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=429 if kind == "rate_limit" else 503,
+            detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
+            headers={"Retry-After": str(remain)},
+        ) from exc
+    except PlatformApiError as exc:
+        raise HTTPException(
+            status_code=503 if exc.retryable else 422,
+            detail=f"拉取远端源失败：{exc}",
+        ) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"拉取远端源失败: {exc}")
+        kind = search_guard.classify_search_failure(exc)
+        if kind == "auth":
+            _mark_expired(exc)
+            db.commit()
+            raise HTTPException(
+                status_code=409,
+                detail=f"账号登录态已失效，请重新登录：{exc}",
+            ) from exc
+        if kind in ("risk", "rate_limit"):
+            remain = search_guard.record_risk_cooldown(
+                db, account.platform, account.id, op="sources", kind=kind
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=429 if kind == "rate_limit" else 503,
+                detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
+                headers={"Retry-After": str(remain)},
+            ) from exc
+        raise HTTPException(status_code=502, detail=f"拉取远端源失败: {exc}") from exc
 
 
 @router.get("/subscriptions", response_model=list[SubscriptionOut], dependencies=[Depends(require(Action.SUBSCRIPTION_READ))])

@@ -75,10 +75,20 @@ async def fetch_metrics(content_id: str, cookie: str, extra: dict | None = None)
     if not url:
         return None
     content_type = extra.get("content_type") or _guess_type(url)
+    from app.modules.platform_http import PlatformApiError
+
     page_html = await browser_fetch.fetch_page_html(
         page_url=url, cookie=cookie, domain=".zhihu.com", platform="zhihu"
     )
-    return metrics_from_html(page_html, content_type, content_id)
+    result = metrics_from_html(page_html, content_type, content_id)
+    if result is None:
+        # 页面能打开但没有 js-initialData：通常是登录墙/反爬页/页面结构变化，
+        # 属于本次抓取失败，不能伪装成「平台不支持」静默跳过。
+        raise PlatformApiError(
+            "知乎指标解析失败：详情页未包含 js-initialData（可能登录态失效或页面结构变化）",
+            platform="zhihu",
+        )
+    return result
 
 
 def _guess_type(url: str) -> str:

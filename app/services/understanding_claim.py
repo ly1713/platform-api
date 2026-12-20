@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -28,7 +28,7 @@ from app.core.understand_contract import (
 from app.core.evidence_class import evidence_class_of
 from app.core.process_settings import get_process_settings
 from app.core.understand_settings import get_understand_settings
-from app.domain.workflow import StepState
+from app.domain.workflow import ACTIVE_RUN_STATES, StepState
 from app.models import (
     ContentItem,
     MediaAsset,
@@ -68,12 +68,13 @@ def get_claim(db: Session, asset_id: int) -> UnderstandingClaim | None:
 
 
 def _external_step(db: Session, asset_id: int) -> PipelineStep | None:
-    """该素材当前停在 ``external`` 的理解步骤（没有就返回 None）。"""
+    """该素材当前停在 ``external`` 的理解步骤（必须属于活动运行）。"""
     return db.scalar(
         select(PipelineStep)
         .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
         .where(
             PipelineRun.asset_id == asset_id,
+            PipelineRun.status.in_(ACTIVE_RUN_STATES),
             PipelineStep.step == "understand_video",
             PipelineStep.status == StepState.EXTERNAL.value,
         )
@@ -337,6 +338,33 @@ def expired_claims(db: Session, *, now: datetime | None = None) -> list[Understa
     )
 
 
+def _reclaimable_claims(
+    db: Session, *, now: datetime, max_attempts: int
+) -> list[UnderstandingClaim]:
+    """需要回收的认领：过期租约，以及「已释放但次数已用尽」的认领。
+
+    第二种是原来的盲区：``release_claim`` 清空 token 但保留 attempts，次数刚好
+    用尽时既不再出现在 ``expired_claims``（token 为空），又被 ``list_pending``
+    按 attempts 上限隐藏，于是步骤永远停在 external、素材永远等外部。
+    """
+    return list(
+        db.scalars(
+            select(UnderstandingClaim).where(
+                or_(
+                    and_(
+                        UnderstandingClaim.lease_token != "",
+                        UnderstandingClaim.lease_until <= now,
+                    ),
+                    and_(
+                        UnderstandingClaim.lease_token == "",
+                        UnderstandingClaim.attempts >= max_attempts,
+                    ),
+                )
+            )
+        ).all()
+    )
+
+
 def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, int]:
     """回收过期租约：还回队列，或用尽次数后落成可见 error。
 
@@ -349,9 +377,12 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
     max_attempts = int(settings.get("max_attempts") or 3)
     out = {"released": 0, "exhausted": 0, "fallback": 0}
 
-    for claim in expired_claims(db, now=current):
+    for claim in _reclaimable_claims(
+        db, now=current, max_attempts=max_attempts
+    ):
         attempts = claim.attempts or 0
         agent = claim.agent_name or "unknown"
+        had_live_token = bool(claim.lease_token)
         claim_lease.clear(claim, now=current)
 
         step = _external_step(db, claim.asset_id)
@@ -360,7 +391,10 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
             continue  # 步骤已被别人推进（迟到的过期行），不动结果
 
         if attempts < max_attempts:
-            out["released"] += 1
+            # 只有仍在有效期内的认领过期才需要「还回待认领」计数；已释放的认领
+            # 本身就在待认领状态，不重复计数。
+            if had_live_token:
+                out["released"] += 1
             db.commit()
             continue
 
@@ -382,15 +416,21 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
 
         # 用 error 而不是 skipped：这条不是「平台选择不做」，是「说好要做的人没做」，
         # 用户需要看到并处理。skipped 会被 run 当成正常完成，把问题藏起来。
-        step.status = StepState.ERROR.value
-        step.error = reason[:512]
-        step.finished_at = current
-        run = db.get(PipelineRun, step.run_id)
-        if run is not None:
-            from app.services.workflow_engine import _refresh_run_status
+        # 通过统一收尾入口同步步骤/运行/素材状态（外部路径没有 job，素材列只能
+        # 由这里显式投影，否则素材会停在「等待外部」/空状态）。
+        from app.services.workflow_engine import close_parked_external_step
 
-            run.error = reason[:512]
-            _refresh_run_status(db, run)
+        close_parked_external_step(
+            db, claim.asset_id, "understand_video", error=reason
+        )
+        understanding = db.scalar(
+            select(VideoUnderstanding).where(VideoUnderstanding.asset_id == claim.asset_id)
+        )
+        if understanding is None:
+            understanding = VideoUnderstanding(asset_id=claim.asset_id)
+            db.add(understanding)
+        understanding.status = "error"
+        understanding.error = reason[:512]
         out["exhausted"] += 1
         db.commit()
 

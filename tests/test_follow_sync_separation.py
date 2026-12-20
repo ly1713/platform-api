@@ -91,7 +91,7 @@ def test_creator_video_sync_blocked_until_manually_opened(session, monkeypatch):
     _patch_fetch(monkeypatch, "douyin", [_item("V1", author_id="AUTHOR1")])
     run = asyncio.run(sync_service.run_subscription_sync(session, sub))
 
-    assert run.status == "error"
+    assert run.status == "skipped"
     assert "同步博主视频" in run.error
     assert session.scalar(select(ContentItem)) is None
 
@@ -406,7 +406,7 @@ def test_sync_records_attempt_even_on_failure(session, monkeypatch):
     session.commit()
 
     run = asyncio.run(sync_service.run_subscription_sync(session, sub))
-    assert run.status == "error"
+    assert run.status == "skipped"
     session.expire_all()
     assert session.get(Subscription, sub.id).last_attempt_at is not None, \
         "失败也要记尝试时间，调度器才能退避"
@@ -455,7 +455,7 @@ def test_master_switch_off_rejects_manual_sync(session):
     session.commit()
     sub = _creator_sub(session, acc, sync_videos=True, enabled=True)
     run = asyncio.run(sync_service.run_subscription_sync(session, sub))
-    assert run.status == "error"
+    assert run.status == "skipped"
     assert "沉默期" in (run.error or "")
 
 

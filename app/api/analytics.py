@@ -126,7 +126,7 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
             {
                 "platform": plat or "unknown", "total": 0, "video": 0, "article": 0,
                 "play": None, "like": None, "comment": None, "favorite": None,
-                "transcribed": 0, "categorized": 0,
+                "transcribed": 0, "no_speech": 0, "categorized": 0,
             },
         )
         p["total"] += int(cnt)
@@ -162,7 +162,7 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
             {
                 "platform": plat or "unknown", "total": 0, "video": 0, "article": 0,
                 "play": None, "like": None, "comment": None, "favorite": None,
-                "transcribed": 0, "categorized": 0,
+                "transcribed": 0, "no_speech": 0, "categorized": 0,
             },
         )
         raw_values = {"play": play, "like": like, "comment": comment, "favorite": fav}
@@ -176,15 +176,28 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
         if not known[key] and platforms:
             totals[key] = None
 
-    # 每平台加工进度：已转录（media_asset.transcribe_status=done）/ 已判类（auto_category 非空）。
-    transcribed_rows = db.execute(
-        select(ContentItem.platform, func.count(MediaAsset.id))
+    # 每平台加工进度：已转录（transcribe_status=done）与无人声（内容事实，单独统计）。
+    transcribe_rows = db.execute(
+        select(ContentItem.platform, MediaAsset.transcribe_status, func.count(MediaAsset.id))
         .join(MediaAsset, MediaAsset.content_id == ContentItem.id)
-        .where(MediaAsset.deleted_at.is_(None), MediaAsset.transcribe_status == "done", *content_filter)
-        .group_by(ContentItem.platform)
+        .where(
+            MediaAsset.deleted_at.is_(None),
+            MediaAsset.transcribe_status.in_(("done", "no_speech")),
+            *content_filter,
+        )
+        .group_by(ContentItem.platform, MediaAsset.transcribe_status)
     ).all()
-    for plat, cnt in transcribed_rows:
-        platforms.setdefault(plat or "unknown", {"platform": plat or "unknown"})["transcribed"] = int(cnt or 0)
+    for plat, status, cnt in transcribe_rows:
+        bucket = platforms.setdefault(
+            plat or "unknown",
+            {
+                "platform": plat or "unknown", "total": 0, "video": 0, "article": 0,
+                "play": None, "like": None, "comment": None, "favorite": None,
+                "transcribed": 0, "no_speech": 0, "categorized": 0,
+            },
+        )
+        key = "transcribed" if status == "done" else "no_speech"
+        bucket[key] = int(cnt or 0)
     categorized_rows = db.execute(
         select(ContentItem.platform, func.count(ContentItem.id))
         .where(ContentItem.auto_category != "", *content_filter)
@@ -213,15 +226,22 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
         for key, cnt in category_rows
     ]
 
-    # 加工进度
-    transcribed = (
-        db.scalar(
-            select(func.count(MediaAsset.id))
+    # 加工进度：已转录与无人声分开统计；无人声是已处理的内容事实，不是失败。
+    transcribe_counts = {
+        str(status): int(cnt or 0)
+        for status, cnt in db.execute(
+            select(MediaAsset.transcribe_status, func.count(MediaAsset.id))
             .join(ContentItem, MediaAsset.content_id == ContentItem.id)
-            .where(MediaAsset.deleted_at.is_(None), MediaAsset.transcribe_status == "done", *asset_filter)
-        )
-        or 0
-    )
+            .where(
+                MediaAsset.deleted_at.is_(None),
+                MediaAsset.transcribe_status.in_(("done", "no_speech")),
+                *asset_filter,
+            )
+            .group_by(MediaAsset.transcribe_status)
+        ).all()
+    }
+    transcribed = transcribe_counts.get("done", 0)
+    no_speech = transcribe_counts.get("no_speech", 0)
     understood = (
         db.scalar(
             select(func.count(MediaAsset.id))
@@ -343,6 +363,7 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
         "categories": categories,
         "processing": {
             "transcribed": int(transcribed),
+            "no_speech": int(no_speech),
             "understood": int(understood),
             "pending": int(jobs_pending),
             "failed": int(jobs_failed),

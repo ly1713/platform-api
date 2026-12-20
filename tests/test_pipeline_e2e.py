@@ -180,9 +180,8 @@ def test_full_pipeline_download_transcribe_analyze(session, monkeypatch):
     assert an.summary == "这是摘要" and "科技" in an.tags
 
 
-def test_analyze_empty_transcript_is_non_retryable(session):
-    """空转录（纯音乐/无人声）不可重试：不占三次重试额度，不产生失败重试链。"""
-    from app.core import queue
+def test_analyze_empty_transcript_is_content_skip(session):
+    """空转录（纯音乐/无人声）按内容事实跳过：不重试、不产生失败告警。"""
     from app.models import ContentItem, MediaAsset, Transcript
     from app.workers import handlers
 
@@ -200,12 +199,14 @@ def test_analyze_empty_transcript_is_non_retryable(session):
     session.add(Transcript(asset_id=asset.id, full_text="  \n ", language="en", model="base"))
     session.commit()
 
-    with pytest.raises(queue.NonRetryableJobError, match="转录文本"):
-        asyncio.run(handlers.handle_analyze(session, {"asset_id": asset.id}))
+    outcome = asyncio.run(handlers.handle_analyze(session, {"asset_id": asset.id}))
+    assert outcome.ok is True
+    assert outcome.skip_reason == "empty_transcript"
 
 
 def test_transcribe_blocked_before_download(session, monkeypatch):
-    """未下载完成不允许转录（管线顺序约束）。"""
+    """未下载完成不允许转录（管线顺序约束）：确定性不重试，并投影错误。"""
+    from app.domain.jobs import RetryClass
     from app.models import ContentItem, MediaAsset
     from app.workers import handlers
 
@@ -216,8 +217,13 @@ def test_transcribe_blocked_before_download(session, monkeypatch):
     session.add(asset)
     session.commit()
 
-    with pytest.raises(ValueError, match="尚未下载"):
-        asyncio.run(handlers.handle_transcribe(session, {"asset_id": asset.id}))
+    outcome = asyncio.run(handlers.handle_transcribe(session, {"asset_id": asset.id}))
+    session.refresh(asset)
+    assert outcome.ok is False
+    assert outcome.retry is RetryClass.NEVER
+    assert outcome.code == "transcribe_not_ready"
+    assert "尚未下载" in (outcome.message or asset.error)
+    assert asset.transcribe_status == "error"
 
 
 def test_transcribe_keeps_advanced_tier(session, monkeypatch):

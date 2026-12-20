@@ -338,6 +338,11 @@ class ModelCallResult:
         )
 
 
+#: 自动重试有意义的瞬时错误类别；其余（鉴权/参数/格式/禁用/能力不满足等）重试
+#: 只会把同一个确定性失败放大成多次调用与多条告警。
+_RETRYABLE_MODEL_ERROR_CLASSES = frozenset({"timeout", "network", "rate_limit", "server", "unknown"})
+
+
 class ModelCallError(Exception):
     """主备都拿不到合格结果时的结构化错误。"""
 
@@ -366,6 +371,21 @@ class ModelCallError(Exception):
         self.fallback_error_class = fallback_error_class
         self.fallback_error_message = fallback_error_message
 
+    @property
+    def retryable(self) -> bool:
+        """这次模型调用失败是否值得自动重试。
+
+        主备任一失败类别属于瞬时故障就允许重试：重试时同一网关会按同样的主备顺序
+        再试一次，瞬时故障可能恢复；若两路都是确定性失败（鉴权、参数、格式、能力
+        等）则不再重试。
+        """
+        classes = {
+            cls for cls in (self.primary_error_class, self.fallback_error_class) if cls
+        }
+        if not classes:
+            return True
+        return bool(classes & _RETRYABLE_MODEL_ERROR_CLASSES)
+
     def to_routing(self) -> RoutingStage:
         return RoutingStage(
             used_model_id=None,
@@ -386,6 +406,10 @@ class ModelCallError(Exception):
 
 class ModelConfigError(ModelCallError):
     """The selected assignment cannot run until the user changes configuration."""
+
+    @property
+    def retryable(self) -> bool:
+        return False
 
 
 def _summary(message: str, limit: int = 512) -> str:

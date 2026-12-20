@@ -153,6 +153,7 @@ def reconcile_terminal_run(
     payload: dict,
     *,
     job_id: int | None,
+    error: str = "",
     commit: bool = True,
 ) -> bool:
     """Close a domain run immediately when its owning job already ended in error."""
@@ -169,7 +170,17 @@ def reconcile_terminal_run(
         return False
     run.status = "error"
     if not (run.error or "").strip():
-        run.error = _STALE_MESSAGE
+        # 任务终态的真实失败原因优先于笼统的「运行超时」；两者都拿不到时才退回
+        # 可重新触发的通用提示（job.error 为空的历史场景）。
+        informative = (error or "").strip()
+        if informative:
+            # 保留「可重新触发」语义，让前端/调用方能直接判断可重试，同时不丢原始错误。
+            if "可重新触发" in informative:
+                run.error = informative
+            else:
+                run.error = f"{informative}（可重新触发）"
+        else:
+            run.error = _STALE_MESSAGE
     run.finished_at = datetime.utcnow()
     run.heartbeat_at = None
     if commit:

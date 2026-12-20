@@ -42,7 +42,16 @@ from app.core.authz import Action, require
 from app.core.breakdown_settings import get_breakdown_settings
 from app.core.understand_settings import get_understand_settings
 from app.db import get_db
-from app.models import ApiCallLog, ApiKey, BreakdownClaim, MediaAsset, ViralBreakdown
+from app.domain.workflow import ACTIVE_RUN_STATES, StepState
+from app.models import (
+    ApiCallLog,
+    ApiKey,
+    BreakdownClaim,
+    MediaAsset,
+    PipelineRun,
+    PipelineStep,
+    ViralBreakdown,
+)
 from app.services import breakdown_claim as claim_svc
 from app.services import breakdown_packet, breakdown_service as svc, breakdown_submit
 from app.services.storage_lifecycle import get_live_asset
@@ -195,8 +204,16 @@ def list_pending(
     rows = db.execute(
         select(ViralBreakdown, BreakdownClaim)
         .join(MediaAsset, MediaAsset.id == ViralBreakdown.asset_id)
+        .join(
+            PipelineStep,
+            (PipelineStep.step == "breakdown")
+            & (PipelineStep.status == StepState.EXTERNAL.value),
+        )
+        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
         .outerjoin(BreakdownClaim, BreakdownClaim.asset_id == ViralBreakdown.asset_id)
         .where(
+            PipelineRun.asset_id == ViralBreakdown.asset_id,
+            PipelineRun.status.in_(ACTIVE_RUN_STATES),
             MediaAsset.deleted_at.is_(None),
             ViralBreakdown.status.in_(("pending", "error")),
         )

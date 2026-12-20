@@ -30,6 +30,15 @@ from app.models import (
 from app.modules import get_adapter
 from app.services import content_service, foundation
 from app.domain.metrics import normalize_metrics
+from app.domain.runs import (
+    AUTH_EXPIRED_ERROR_PREFIX,
+    RATE_LIMIT_ERROR_PREFIX,
+    RUN_ERROR,
+    RUN_RUNNING,
+    RUN_SKIPPED,
+    RUN_SUCCESS,
+    item_failure_status,
+)
 
 # 单次订阅同步的拉取上限（保守频率，避免触发平台风控）。
 # 增量档用这个上限：只关心"最近的新内容"，多拉没有意义还更容易被风控。
@@ -51,7 +60,7 @@ async def run_subscription_sync(
     run = SyncRun(
         subscription_id=subscription.id,
         job_id=job_id,
-        status="running",
+        status=RUN_RUNNING,
         started_at=now,
         heartbeat_at=now,
     )
@@ -67,7 +76,7 @@ async def run_subscription_sync(
         run = SyncRun(
             subscription_id=subscription.id,
             job_id=job_id,
-            status="error",
+            status=RUN_SKIPPED,
             started_at=now,
             finished_at=now,
             heartbeat_at=None,
@@ -85,20 +94,20 @@ async def run_subscription_sync(
     db.refresh(run)
 
     if subscription.deleted_at is not None:
-        return _finish(db, run, "error", error="订阅已删除，拒绝同步")
+        return _finish(db, run, RUN_SKIPPED, error="订阅已删除，拒绝同步")
     # 关注列表默认同步的是「关注关系」；拉取博主名下视频是二级手动开关（sync_videos）。
     # 未开启时拒绝拉取，避免"看着开着、其实没同步"的假象。
     if subscription.source_type == "creator" and not subscription.sync_videos:
-        return _finish(db, run, "error", error="未开启「同步博主视频」（该开关需手动打开）")
+        return _finish(db, run, RUN_SKIPPED, error="未开启「同步博主视频」（该开关需手动打开）")
     account = db.get(PlatformAccount, subscription.account_id)
     if account is None or account.credential is None:
-        return _finish(db, run, "error", error="账号不存在或未录入凭证")
+        return _finish(db, run, RUN_SKIPPED, error="账号不存在或未录入凭证")
     if account.status != "active":
-        return _finish(db, run, "error", error=f"账号已停用或不可用（status={account.status}）")
+        return _finish(db, run, RUN_SKIPPED, error=f"账号已停用或不可用（status={account.status}）")
     if not bool(account.sync_enabled):
         from app.services.account_state import SILENT_MESSAGE
 
-        return _finish(db, run, "error", error=SILENT_MESSAGE)
+        return _finish(db, run, RUN_SKIPPED, error=SILENT_MESSAGE)
 
     adapter = get_adapter(subscription.platform)
     try:
@@ -108,10 +117,10 @@ async def run_subscription_sync(
         require_source_type(subscription.platform, subscription.source_type)
         DownloadPolicy(subscription.download_quality).validate_for(subscription.platform)
     except ValueError as exc:
-        return _finish(db, run, "error", error=str(exc))
+        return _finish(db, run, RUN_SKIPPED, error=str(exc))
     fetch = getattr(adapter, "fetch_source", None)
     if fetch is None:
-        return _finish(db, run, "error", error=f"{adapter.label} 暂不支持订阅同步")
+        return _finish(db, run, RUN_SKIPPED, error=f"{adapter.label} 暂不支持订阅同步")
 
     # 本次同步的条数上限。两个档位是两种意图，不能用同一个上限：
     # - **增量**（only_new=True，默认）：只关心「从现在开始的新视频」，按设置页的随机
@@ -139,39 +148,73 @@ async def run_subscription_sync(
             account.status = "expired"
             account.status_message = str(exc)[:512]
             account.last_checked_at = datetime.utcnow()
-            return _finish(db, run, "error", error=f"账号登录态已失效，请重新登录：{exc}")
+            return _finish(db, run, RUN_ERROR, error=f"{AUTH_EXPIRED_ERROR_PREFIX}{exc}")
         except PlatformRateLimitError as exc:
-            return _finish(db, run, "error", error=f"平台风控冷却：{exc}")
+            return _finish(db, run, RUN_ERROR, error=f"{RATE_LIMIT_ERROR_PREFIX}{exc}")
         except PlatformError as exc:
-            return _finish(db, run, "error", error=f"拉取失败: {exc}")
+            return _finish(db, run, RUN_ERROR, error=f"拉取失败: {exc}")
     except Exception as exc:  # noqa: BLE001 网络/风控异常不应让平台崩
-        return _finish(db, run, "error", error=f"拉取失败: {exc}")
+        return _finish(db, run, RUN_ERROR, error=f"拉取失败: {exc}")
 
     fetched_count = len(items)
     items = _apply_sync_settings(items, subscription, full=full)
 
     added = 0
     updated = 0
+    attempted = 0
+    failed = 0
+    first_failure = ""
     touched: list[ContentItem] = []
     for item in items:
-        content, is_new = _upsert_content(db, subscription, item)
-        _persist_foundation(db, subscription.platform, "subscription", content, item)
-        _record_metric(db, content, item)
+        attempted += 1
+        try:
+            # 单条隔离：一个坏条目只回滚自己的保存点，不能把整次同步已入库的
+            # 内容一起回滚，也不能让整次同步因一条脏数据直接失败。
+            with db.begin_nested():
+                content, is_new = _upsert_content(db, subscription, item)
+                _persist_foundation(db, subscription.platform, "subscription", content, item)
+                _record_metric(db, content, item)
+                if is_new and subscription.auto_download and content.content_type == "video":
+                    _ensure_download(db, content, subscription.download_quality)
+        except Exception as exc:  # noqa: BLE001 单条数据错误必须隔离
+            failed += 1
+            if not first_failure:
+                ext = item.get("external_id") if isinstance(item, dict) else ""
+                first_failure = f"{ext or '?'}: {exc}"
+            logging.getLogger("platform.sync").exception(
+                "单条内容入库失败，已跳过（external_id=%s）",
+                item.get("external_id") if isinstance(item, dict) else "?",
+            )
+            continue
         touched.append(content)
         if is_new:
             added += 1
-            if subscription.auto_download and content.content_type == "video":
-                _ensure_download(db, content, subscription.download_quality)
         elif full:
             # 全量同步会覆盖刷新已有内容：必须能观测到"确实刷新了几条"。
             updated += 1
+
+    failure_status, failure_error = item_failure_status(attempted, failed, first_failure)
+    if failure_status == RUN_ERROR:
+        return _finish(
+            db,
+            run,
+            RUN_ERROR,
+            fetched=fetched_count,
+            added=added,
+            updated=updated,
+            error=failure_error,
+        )
 
     # 全量 = **该来源名下所有视频都要落到本地**，而不只是"这次抓到的那几条刷新了标题"。
     # 已入库但没下载（历史孤儿内容、下载失败、文件丢了）的视频在这里统一补进下载队列。
     # 增量档不碰这一步：增量的语义就是"从现在开始的新视频"。
     queued = 0
+    backfill_failed = 0
     if full and subscription.auto_download:
-        queued = _backfill_downloads(db, subscription)
+        queued, backfill_failed = _backfill_downloads(db, subscription)
+    notes = [failure_error] if failure_error else []
+    if backfill_failed:
+        notes.append(f"补下载有 {backfill_failed} 条失败")
 
     subscription.last_sync_at = datetime.utcnow()
     events.publish(
@@ -204,7 +247,14 @@ async def run_subscription_sync(
         db.rollback()
         logging.getLogger("platform.sync").exception("分档入队失败，已忽略（不影响本次同步）")
     return _finish(
-        db, run, "success", fetched=fetched_count, added=added, updated=updated, queued=queued
+        db,
+        run,
+        RUN_SUCCESS,
+        fetched=fetched_count,
+        added=added,
+        updated=updated,
+        queued=queued,
+        error="；".join(notes),
     )
 
 
@@ -227,7 +277,7 @@ async def _fetch_source_cached(
     - ``full=True``（全量档）不读缓存：缓存里只有上一次**浅翻**的那十几条，
       拿它做"全量"等于把已经抓过的最新一页再刷一遍，老视频永远进不来。
     """
-    from app.core import fetch_cache
+    from app.core import fetch_cache, search_guard
     from app.modules.platform_http import (
         PlatformAuthError,
         PlatformRateLimitError,
@@ -236,13 +286,13 @@ async def _fetch_source_cached(
 
     use_cache = sub.source_type == "creator"
     cache_key = f"creator_videos:{sub.platform}:{sub.account_id}:{sub.remote_id}"
-    cooldown_key = f"cooldown:{sub.platform}:{sub.account_id}:videos"
     if use_cache and not (force or full):
         cached = fetch_cache.get_cache(db, cache_key)
         if cached is not None:
             return cached.get("items") or []
-    if fetch_cache.is_cooling(db, cooldown_key):
-        remain = fetch_cache.cooldown_remaining(db, cooldown_key)
+    # 平台级与账号级共用同一套冷却：搜索/采集/关注页命中的风控，同步也不再硬打。
+    remain = search_guard.active_cooldown_remaining(db, sub.platform, sub.account_id)
+    if remain > 0:
         raise PlatformRateLimitError(
             f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试",
             platform=sub.platform,
@@ -255,13 +305,18 @@ async def _fetch_source_cached(
         items = await fetch_cache.single_flight(cache_key, _do)
     except PlatformAuthError:
         raise
-    except PlatformRateLimitError:
-        fetch_cache.set_cooldown(db, cooldown_key)
+    except PlatformRateLimitError as exc:
+        kind = search_guard.classify_search_failure(exc)
+        search_guard.record_risk_cooldown(
+            db, sub.platform, sub.account_id, op="videos", kind=kind
+        )
         db.commit()
         raise
     except Exception as exc:  # noqa: BLE001
         if fetch_cache.looks_like_risk(str(exc)) or http_looks_like_risk(str(exc)):
-            fetch_cache.set_cooldown(db, cooldown_key)
+            search_guard.record_risk_cooldown(
+                db, sub.platform, sub.account_id, op="videos", kind="risk"
+            )
             db.commit()
         raise
     # 全量抓到的是深页结果，写回缓存会让下一次增量同步"看到"一堆老视频而误判为
@@ -436,7 +491,7 @@ def _ensure_download(db: Session, content: ContentItem, quality: str = "best") -
 _BACKFILL_BATCH = 200
 
 
-def _backfill_downloads(db: Session, sub: Subscription) -> int:
+def _backfill_downloads(db: Session, sub: Subscription) -> tuple[int, int]:
     """把该订阅名下「已入库但还没有可用文件」的视频重新排进下载队列。
 
     全量的承诺是**所有视频都下载**，所以这里不看本次抓到了什么，而是回头查这个
@@ -499,21 +554,29 @@ def _backfill_downloads(db: Session, sub: Subscription) -> int:
     ).all()
 
     queued = 0
+    failed = 0
     for content_id, asset_id in rows:
-        content = db.get(ContentItem, content_id)
-        if content is None:
-            continue
-        asset = db.get(MediaAsset, asset_id) if asset_id is not None else None
-        if asset is not None:
-            if asset.id in pending_assets:
-                continue
-            # 失败过的把状态退回 pending 再排：否则 worker 成功写 done 之前，
-            # 素材库会一直显示上一次的红色失败。
-            asset.download_status = "pending"
-            asset.error = ""
-        _ensure_download(db, content, sub.download_quality)
-        queued += 1
-    return queued
+        try:
+            with db.begin_nested():
+                content = db.get(ContentItem, content_id)
+                if content is None:
+                    continue
+                asset = db.get(MediaAsset, asset_id) if asset_id is not None else None
+                if asset is not None:
+                    if asset.id in pending_assets:
+                        continue
+                    # 失败过的把状态退回 pending 再排：否则 worker 成功写 done 之前，
+                    # 素材库会一直显示上一次的红色失败。
+                    asset.download_status = "pending"
+                    asset.error = ""
+                _ensure_download(db, content, sub.download_quality)
+            queued += 1
+        except Exception:  # noqa: BLE001 单条补下载失败不得中断整轮全量同步
+            failed += 1
+            logging.getLogger("platform.sync").exception(
+                "全量补下载入队失败，已跳过（content_id=%s）", content_id
+            )
+    return queued, failed
 
 
 def _finish(

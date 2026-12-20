@@ -31,14 +31,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import schemas
-from app.core import fetch_cache, security
+from app.core import fetch_cache, search_guard, security
 from app.core.crypto import decrypt_credential
 from app.db import get_db
 from app.domain.capabilities import capability_for, supported_source_types
 from app.domain.subscription_switches import set_sync_intent
 from app.models import ContentSource, CreatorProfile, PlatformAccount, Subscription
 from app.modules import get_adapter
-from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    PlatformRateLimitError,
+)
 from app.services.foundation import follower_count_of, upsert_creator
 from app.services.subscription_service import find_exact
 from app.application.commands.sync import SyncCommandError, enqueue_sync
@@ -370,10 +374,6 @@ def _followings_key(account) -> str:
     return f"followings:{account.platform}:{account.id}"
 
 
-def _cooldown_key(account, op: str) -> str:
-    return f"cooldown:{account.platform}:{account.id}:{op}"
-
-
 async def _enrich_stats(db: Session, adapter, account, credential, items: list[dict]) -> None:
     """按 24h 缓存补全粉丝数（仅对有该能力的平台）。
 
@@ -420,7 +420,10 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="账号不存在")
     if account.platform not in _PLATFORMS:
         raise HTTPException(status_code=400, detail=f"暂不支持拉取 {account.platform} 的关注列表")
-    if account.is_system or account.status == "deleted":
+    # ``unchecked`` 是刚新建/刚换凭证、尚未体检的状态：用户主动点「刷新关注」
+    # 时允许尝试（真实调用会验证登录态并标 expired），但已经明确不可用的
+    # deleted/expired/error 必须挡在源头，不能拿废凭证反复出站。
+    if account.is_system or account.status not in ("active", "unchecked"):
         raise HTTPException(status_code=422, detail="账号已停用、系统账号或不可用")
     if not bool(account.sync_enabled):
         from app.services.account_state import SILENT_MESSAGE
@@ -435,19 +438,19 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail=f"{adapter.label} 暂不支持拉取关注列表")
 
     cache_key = _followings_key(account)
-    cooldown_key = _cooldown_key(account, "followings")
     cached = fetch_cache.get_cache(db, cache_key)
-    cooling = fetch_cache.is_cooling(db, cooldown_key)
+    remain = search_guard.active_cooldown_remaining(db, account.platform, account.id)
+    cooling = remain > 0
 
     from_cache = False
-    if cached is not None and (not body.force or cooling):
+    if cached is not None and (not body.force or remain > 0):
         items = cached.get("items") or []
         from_cache = True
-    elif cooling:
-        remain = fetch_cache.cooldown_remaining(db, cooldown_key)
+    elif remain > 0:
         raise HTTPException(
             status_code=429,
             detail=f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后可再拉取（当前无缓存可展示）",
+            headers={"Retry-After": str(remain)},
         )
     else:
         credential = decrypt_credential(account.credential.ciphertext)
@@ -460,36 +463,51 @@ async def refresh(body: RefreshIn, db: Session = Depends(get_db)):
             # 依赖别人给的默认值就等于把上限藏起来了。
             return await lister(credential, limit=None)
 
+        def _mark_expired(exc: Exception) -> None:
+            account.status = "expired"
+            account.status_message = str(exc)[:512]
+            account.last_checked_at = datetime.utcnow()
+
+        def _cool_and_raise(exc: Exception, kind: str) -> None:
+            remain = search_guard.record_risk_cooldown(
+                db, account.platform, account.id, op="followings", kind=kind
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=429 if kind == "rate_limit" else 503,
+                detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
+                headers={"Retry-After": str(remain)},
+            )
+
         try:
             items = await fetch_cache.single_flight(cache_key, _fetch)
         except PlatformAuthError as exc:
             # 登录态失效：明确标账号 expired，等用户重新登录。
-            account.status = "expired"
-            account.status_message = str(exc)[:512]
-            account.last_checked_at = datetime.utcnow()
+            _mark_expired(exc)
             db.commit()
             raise HTTPException(
-                status_code=502,
+                status_code=409,
                 detail=f"账号登录态已失效，请重新登录：{exc}",
-            )
+            ) from exc
         except PlatformRateLimitError as exc:
-            fetch_cache.set_cooldown(db, cooldown_key)
-            db.commit()
-            remain = fetch_cache.cooldown_remaining(db, cooldown_key)
+            _cool_and_raise(exc, search_guard.classify_search_failure(exc))
+        except PlatformApiError as exc:
             raise HTTPException(
-                status_code=502,
-                detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
-            )
+                status_code=503 if exc.retryable else 422,
+                detail=f"拉取关注列表失败：{exc}",
+            ) from exc
         except Exception as exc:  # noqa: BLE001
-            if fetch_cache.looks_like_risk(str(exc)):
-                fetch_cache.set_cooldown(db, cooldown_key)
+            kind = search_guard.classify_search_failure(exc)
+            if kind == "auth":
+                _mark_expired(exc)
                 db.commit()
-                remain = fetch_cache.cooldown_remaining(db, cooldown_key)
                 raise HTTPException(
-                    status_code=502,
-                    detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
-                )
-            raise HTTPException(status_code=502, detail=f"拉取关注列表失败: {exc}")
+                    status_code=409,
+                    detail=f"账号登录态已失效，请重新登录：{exc}",
+                ) from exc
+            if kind in ("risk", "rate_limit"):
+                _cool_and_raise(exc, kind)
+            raise HTTPException(status_code=502, detail=f"拉取关注列表失败: {exc}") from exc
         try:
             await _enrich_stats(db, adapter, account, credential, items)
         except Exception:  # noqa: BLE001 统计是增强项

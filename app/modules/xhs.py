@@ -11,7 +11,16 @@ import httpx
 
 from app.core import rate_limit
 
-from app.modules.base import CheckResult, QrPoll, QrStart, register
+from app.modules.base import (
+    CHECK_FAILURE_AUTH,
+    CHECK_FAILURE_TRANSIENT,
+    CheckResult,
+    QrPoll,
+    QrStart,
+    failure_from_exception,
+    register,
+)
+from app.modules.platform_http import PlatformError, check_envelope, raise_for_http_status
 
 _UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 _ME = "https://edith.xiaohongshu.com/api/sns/web/v2/user/me"
@@ -46,9 +55,29 @@ class XhsAdapter:
         try:
             async with rate_limit.http_client("xhs", headers=headers, timeout=15) as client:
                 resp = await client.get(_ME)
-                data = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            return CheckResult(ok=False, message=f"请求失败: {exc}")
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="xhs",
+                    context="小红书登录态校验失败",
+                    risk_statuses=(403, 412),
+                )
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    return CheckResult(
+                        ok=False,
+                        message=f"请求失败: 小红书返回非 JSON 响应（{exc}）",
+                        failure_kind=CHECK_FAILURE_TRANSIENT,
+                    )
+            check_envelope("xhs", data, context="小红书登录态校验失败")
+        except PlatformError as exc:
+            return failure_from_exception(exc)
+        except httpx.HTTPError as exc:
+            return failure_from_exception(exc, message=f"请求失败: {exc}")
+        if not isinstance(data, dict):
+            return CheckResult(
+                ok=False, message="请求失败: 小红书返回格式异常", failure_kind=CHECK_FAILURE_TRANSIENT
+            )
         body = data.get("data", {})
         if data.get("success") and body and not body.get("guest", True):
             return CheckResult(
@@ -57,7 +86,11 @@ class XhsAdapter:
                 external_id=str(body.get("user_id", "") or ""),
                 display_name=body.get("nickname", ""),
             )
-        return CheckResult(ok=False, message="登录态无效（游客状态或 Cookie 失效）")
+        return CheckResult(
+            ok=False,
+            message="登录态无效（游客状态或 Cookie 失效）",
+            failure_kind=CHECK_FAILURE_AUTH,
+        )
 
     async def qr_start(self) -> QrStart:
         from app.modules.browser_qr import browser_qr_start

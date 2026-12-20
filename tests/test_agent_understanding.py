@@ -26,7 +26,15 @@ def _api_key(db, scopes):
     return raw
 
 
-def _external_asset(db, root_path, *, with_video=True, category="knowledge"):
+def _external_asset(
+    db,
+    root_path,
+    *,
+    with_video=True,
+    category="knowledge",
+    transcribe_status="done",
+    transcript_text="这是一段测试转录，用于验证外部理解链路是否走得通。",
+):
     """一条已判定外派的素材：external 模式 + 视频文件 + 转录。"""
     import os
 
@@ -70,17 +78,17 @@ def _external_asset(db, root_path, *, with_video=True, category="knowledge"):
         relative_path="douyin/ua/1",
         video_file="v.mp4" if with_video else "",
         download_status="done",
-        transcribe_status="done",
+        transcribe_status=transcribe_status,
     )
     db.add(asset)
     db.flush()
     db.add(
         Transcript(
             asset_id=asset.id,
-            full_text="这是一段测试转录，用于验证外部理解链路是否走得通。",
-            language="zh",
-            model="base",
-            segments=[{"start": 0, "end": 3, "text": "这是一段测试转录"}],
+            full_text=transcript_text,
+            language="zh" if transcript_text else "",
+            model="base" if transcript_text else "",
+            segments=[{"start": 0, "end": 3, "text": "这是一段测试转录"}] if transcript_text else [],
         )
     )
     db.commit()
@@ -196,6 +204,51 @@ def test_packet_refuses_untranscribed_asset(client, _engine):
     r = client.get(f"/api/agent/understanding/{asset_id}/packet")
     assert r.status_code == 409
     assert "转录" in r.json()["detail"]
+
+
+def test_packet_and_claim_allow_no_speech_asset_with_empty_transcript(
+    client, _engine, tmp_path, write_headers
+):
+    """无人声导致空转录是内容事实：外部料包/认领/回传全链路照常可用并明确告知模型。"""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.core.evidence_class import NO_TRANSCRIPT_GUIDANCE
+
+    Session = sessionmaker(bind=_engine)
+    db = Session()
+    asset_id = _external_asset(
+        db, tmp_path, transcribe_status="no_speech", transcript_text=""
+    )
+    db.close()
+
+    r = client.get(f"/api/agent/understanding/{asset_id}/packet")
+    assert r.status_code == 200, r.text
+    packet = r.json()
+    assert packet["transcript"]["text"] == ""
+    assert "没有语音转录" in packet["prompt"]
+    assert NO_TRANSCRIPT_GUIDANCE in packet["prompt"]
+
+    claimed = client.post(
+        f"/api/agent/understanding/{asset_id}/claim?agent_name=ext-no-speech",
+        headers=write_headers,
+    )
+    assert claimed.status_code == 200, claimed.text
+    claim = claimed.json()
+    assert claim["packet"]["transcript"]["text"] == ""
+    reported = client.post(
+        f"/api/agent/understanding/{asset_id}/report",
+        headers=write_headers,
+        json={
+            "lease_token": claim["lease_token"],
+            "result": {
+                "summary": "无台词但画面完整",
+                "dimensions": {"论点": "先展示结果"},
+                "timeline": [{"t": 1.0, "event": "开场展示"}],
+            },
+        },
+    )
+    assert reported.status_code == 200, reported.text
+    assert reported.json()["status"] == "done"
 
 
 # --------------------------------------------------------------------------- 认领

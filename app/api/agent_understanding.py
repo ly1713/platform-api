@@ -32,7 +32,7 @@ from app.core.media_signature import sign_media_url, verify_media_signature
 from app.core.process_settings import get_taxonomy
 from app.core.understand_settings import get_understand_settings
 from app.db import get_db
-from app.domain.workflow import StepState
+from app.domain.workflow import ACTIVE_RUN_STATES, StepState
 from app.models import ApiCallLog, ApiKey, ContentItem, MediaAsset, PipelineRun, PipelineStep
 from app.services import claim_lease
 from app.services import understanding_claim as claim_svc
@@ -123,6 +123,7 @@ def _pending_steps(db: Session, *, limit: int) -> list[PipelineStep]:
             .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
             .join(MediaAsset, MediaAsset.id == PipelineRun.asset_id)
             .where(
+                PipelineRun.status.in_(ACTIVE_RUN_STATES),
                 PipelineStep.step == "understand_video",
                 PipelineStep.status == StepState.EXTERNAL.value,
                 MediaAsset.deleted_at.is_(None),

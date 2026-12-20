@@ -131,28 +131,67 @@ async def _run_one(job_types: list[str] | None = None) -> bool:
             raise
         except queue.NonRetryableJobError as exc:
             logger.warning("任务 #%s 不可重试失败: %s", job_id, exc)
-            queue.finalize_job(
-                db, job, JobFinalOutcome.FAILED, error=str(exc), retry=False, commit=True
-            )
-            _log(db, job, "error", f"不可重试失败: {exc}", detail={"error": str(exc)[:2000]})
+            _rollback_after_handler_error(db, job_id)
+            fresh = db.get(type(job), job_id)
+            if fresh is not None and fresh.status == "running":
+                queue.finalize_job(
+                    db, fresh, JobFinalOutcome.FAILED, error=str(exc), retry=False, commit=True
+                )
+                _log(
+                    db,
+                    fresh,
+                    "error",
+                    f"不可重试失败: {exc}",
+                    detail={"error": str(exc)[:2000]},
+                )
+            else:
+                logger.warning(
+                    "任务 #%s 不可重试失败时状态已是 %s，跳过结算",
+                    job_id,
+                    getattr(fresh, "status", "missing"),
+                )
         except Exception as exc:  # noqa: BLE001 任务失败不应让 worker 崩
             logger.exception("任务 #%s 失败", job_id)
-            # A first retryable attempt is queued again; only the terminal
-            # attempt is an operational alert.
-            queue.finalize_job(
-                db, job, JobFinalOutcome.FAILED, error=str(exc), retry=True, commit=True
-            )
-            _log(db, job, "error", f"任务失败: {exc}", detail={"error": str(exc)[:2000]})
+            # 失败可能发生在 session 已被弄脏/事务已中断之后；先在干净事务里
+            # 重新定位任务行再结算，否则 finalize_job 的查询/提交会连带失败，
+            # 任务永远卡在 running。
+            _rollback_after_handler_error(db, job_id)
+            fresh = db.get(type(job), job_id)
+            if fresh is not None and fresh.status == "running":
+                # A first retryable attempt is queued again; only the terminal
+                # attempt is an operational alert.
+                queue.finalize_job(
+                    db, fresh, JobFinalOutcome.FAILED, error=str(exc), retry=True, commit=True
+                )
+                _log(
+                    db,
+                    fresh,
+                    "error",
+                    f"任务失败: {exc}",
+                    detail={"error": str(exc)[:2000]},
+                )
+            else:
+                logger.warning(
+                    "任务 #%s 失败时状态已是 %s，跳过结算",
+                    job_id,
+                    getattr(fresh, "status", "missing"),
+                )
         else:
             if isinstance(outcome, JobOutcome) and not outcome.ok:
                 message = outcome.message or outcome.code or "任务失败"
+                if outcome.retry_after_seconds is not None:
+                    retry_delay = outcome.retry_after_seconds
+                elif outcome.retry is RetryClass.RISK_COOLDOWN:
+                    retry_delay = int(settings.search_rate_limit_cooldown_seconds)
+                else:
+                    retry_delay = 60
                 queue.finalize_job(
                     db,
                     job,
                     JobFinalOutcome.FAILED,
                     error=message,
                     retry=outcome.retry_allowed,
-                    retry_delay_seconds=0 if outcome.retry is RetryClass.RISK_COOLDOWN else 60,
+                    retry_delay_seconds=retry_delay,
                     outputs=outcome.outputs,
                     commit=True,
                 )
@@ -165,14 +204,22 @@ async def _run_one(job_types: list[str] | None = None) -> bool:
                 )
             else:
                 outputs = outcome.outputs if isinstance(outcome, JobOutcome) else None
+                skip_reason = outcome.skip_reason if isinstance(outcome, JobOutcome) else ""
                 queue.finalize_job(
                     db,
                     job,
                     JobFinalOutcome.SUCCEEDED,
                     outputs=outputs,
+                    skip_reason=skip_reason,
                     commit=True,
                 )
-                _log(db, job, "info", f"任务完成 {job.job_type}")
+                _log(
+                    db,
+                    job,
+                    "info",
+                    f"任务完成 {job.job_type}"
+                    + (f"（跳过：{skip_reason}）" if skip_reason else ""),
+                )
         finally:
             _active_tokens.pop(job_id, None)
             if heartbeat_task is not None:
@@ -181,6 +228,14 @@ async def _run_one(job_types: list[str] | None = None) -> bool:
         return True
     finally:
         db.close()
+
+
+def _rollback_after_handler_error(db, job_id: int) -> None:
+    """handler 抛异常后先回滚到干净事务；回滚失败只记日志，仍继续尝试结算。"""
+    try:
+        db.rollback()
+    except Exception:  # noqa: BLE001 回滚失败也要尝试重新定位任务
+        logger.warning("任务 #%s 失败后回滚 session 失败", job_id, exc_info=True)
 
 
 async def _heartbeat_job(job_id: int) -> None:
@@ -327,6 +382,23 @@ async def _startup_reconcile() -> None:
         recovered = recover_pending_deletions(db)
         if recovered:
             logger.info("启动恢复中断的素材删除任务 %s 个", recovered)
+        from app.services.breakdown_claim import reconcile_claims
+        from app.services.understanding_claim import (
+            reconcile_claims as reconcile_understand,
+        )
+
+        claims = reconcile_claims(db)
+        if any(claims.values()):
+            logger.info(
+                "启动拆解租约回收 released=%s exhausted=%s fallback=%s",
+                claims["released"], claims["exhausted"], claims["fallback"],
+            )
+        uclaims = reconcile_understand(db)
+        if any(uclaims.values()):
+            logger.info(
+                "启动理解租约回收 released=%s exhausted=%s fallback=%s",
+                uclaims["released"], uclaims["exhausted"], uclaims["fallback"],
+            )
         from app.models import SystemSetting
 
         hb = db.get(SystemSetting, "worker_last_heartbeat")

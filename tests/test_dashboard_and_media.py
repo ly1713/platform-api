@@ -161,3 +161,17 @@ def test_dashboard_summary_has_new_sections(client, session):
     assert len(body["trend"]) == 14
     assert body["crawled_today"] == body["today_crawled"]
     assert body["accounts_error"] == body["accounts"]["abnormal"]
+
+
+def test_dashboard_summary_reports_no_speech_separately(client, session):
+    _seed(session, content_type="video", relative_path="d/a", video_file="a.mp4")
+    _content2, asset2 = _seed(session, content_type="video", relative_path="d/b", video_file="b.mp4")
+    asset2.transcribe_status = "no_speech"
+    session.commit()
+
+    body = client.get("/api/dashboard/summary").json()
+    plat = body["platforms"][0]
+    assert body["processing"]["transcribed"] == 1
+    assert body["processing"]["no_speech"] == 1
+    assert plat["transcribed"] == 1
+    assert plat["no_speech"] == 1

@@ -36,6 +36,7 @@ async def _fetch_sub_comments(client, credential: dict, aid: int, root_id,
                              per_page: int, interval: float) -> list[dict]:
     """某条一级评论下的二级评论（/x/v2/reply/reply，pn 翻页）。"""
     from app.modules.bilibili import _cookies
+    from app.modules.platform_http import check_envelope, read_json_response
 
     out: list[dict] = []
     pn = 1
@@ -45,9 +46,10 @@ async def _fetch_sub_comments(client, credential: dict, aid: int, root_id,
             params={"oid": aid, "type": 1, "root": str(root_id), "pn": pn, "ps": per_page},
             cookies=_cookies(credential),
         )
-        payload = resp.json()
-        if payload.get("code") != 0:
-            break
+        payload = read_json_response(
+            resp, platform="bilibili", context="B站二级评论拉取失败", risk_statuses=(412,)
+        )
+        check_envelope("bilibili", payload, context="B站二级评论拉取失败")
         data = payload.get("data") or {}
         rows = data.get("replies") or []
         for it in rows:
@@ -63,14 +65,16 @@ async def _fetch_sub_comments(client, credential: dict, aid: int, root_id,
 
 async def _resolve_aid(client, credential: dict, bvid: str) -> int:
     from app.modules.bilibili import _cookies
+    from app.modules.platform_http import PlatformApiError, check_envelope, read_json_response
 
     resp = await client.get(_VIEW, params={"bvid": bvid}, cookies=_cookies(credential))
-    data = resp.json()
-    if data.get("code") != 0:
-        raise RuntimeError(f"B站视频信息拉取失败: {data.get('message', data.get('code'))}")
+    data = read_json_response(resp, platform="bilibili", context="B站视频信息拉取失败", risk_statuses=(412,))
+    check_envelope("bilibili", data, context="B站视频信息拉取失败")
     aid = (data.get("data") or {}).get("aid")
     if not aid:
-        raise RuntimeError("B站视频信息缺少 aid，无法抓评论")
+        raise PlatformApiError(
+            "B站视频信息拉取失败：B站视频信息缺少 aid，无法抓评论", platform="bilibili"
+        )
     return int(aid)
 
 
@@ -80,6 +84,7 @@ async def fetch_comments(
 ) -> list[dict]:
     """抓 B站作品评论：默认一级；with_sub_comments=True 时附带二级评论。"""
     from app.modules.bilibili import _cookies, _http
+    from app.modules.platform_http import check_envelope, read_json_response
 
     credential: dict = {}
     for part in (cookie or "").split(";"):
@@ -97,9 +102,10 @@ async def fetch_comments(
         for _ in range(max(1, pages)):
             params = {"oid": aid, "mode": 3, "type": 1, "ps": per_page, "next": next_page}
             resp = await client.get(_REPLY_MAIN, params=params, cookies=_cookies(credential))
-            payload = resp.json()
-            if payload.get("code") != 0:
-                raise RuntimeError(f"B站评论抓取失败: {payload.get('message', payload.get('code'))}")
+            payload = read_json_response(
+                resp, platform="bilibili", context="B站评论拉取失败", risk_statuses=(412,)
+            )
+            check_envelope("bilibili", payload, context="B站评论拉取失败")
             data = payload.get("data") or {}
             roots = data.get("replies") or []
             for it in roots:

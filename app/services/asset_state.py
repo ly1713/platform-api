@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.domain.transcription import NO_SPEECH_STATUS, is_transcribe_content_skip
 from app.models import AiModel, CrawlRun, JobQueue, MediaAsset, SyncRun
 
 # 进行中状态 → 负责推进它的 job_type
@@ -64,11 +65,21 @@ def clear_success_error(db: Session) -> int:
             MediaAsset.deleted_at.is_(None),
         )
     ).all()
+    cleaned = 0
     for asset in rows:
+        # 只在各加工阶段都没有以 error 收尾时才清共享错误位；否则会把转录/分析
+        # 自己的失败原因一并抹掉，前端看到「下载成功、无错误」却不知道加工为什么失败。
+        if "error" in (
+            asset.transcribe_status,
+            asset.analyze_status,
+            asset.understand_status,
+        ):
+            continue
         asset.error = ""
-    if rows:
+        cleaned += 1
+    if cleaned:
         db.commit()
-    return len(rows)
+    return cleaned
 
 
 def commit_asset_outputs(
@@ -169,6 +180,7 @@ def refresh_asset_after_step(
     *,
     failed: bool = False,
     error: str = "",
+    skip_reason: str = "",
     commit: bool = True,
 ) -> None:
     """把工作流终态同步到素材的状态投影。
@@ -177,6 +189,9 @@ def refresh_asset_after_step(
     ``*_status`` 从 pending 收敛为 done/error，避免详情页显示“排队中”而实际已完成。
     A retryable step must stay in its in-progress projection until it succeeds or
     reaches a terminal error.
+
+    ``skip_reason`` 表示任务成功但步骤按内容事实跳过：转录的无人声/无音轨投影为
+    ``no_speech``，其他步骤投影为 ``skipped``，都不能被覆盖成 ``done``。
     """
     asset_id = (payload or {}).get("asset_id")
     try:
@@ -193,13 +208,71 @@ def refresh_asset_after_step(
     }.get(job_type)
     if column is None:
         return
-    setattr(asset, column, "error" if failed else "done")
+    if failed:
+        status_value = "error"
+    elif job_type == "transcribe" and is_transcribe_content_skip(skip_reason):
+        status_value = NO_SPEECH_STATUS
+    elif skip_reason:
+        status_value = "skipped"
+    else:
+        status_value = "done"
+    setattr(asset, column, status_value)
+    if status_value == NO_SPEECH_STATUS:
+        asset.error = ""
     # Video understanding has its own error column; keep the shared asset error
     # slot clean so a failed understand does not make a successfully downloaded
     # video look like a failed download.
     if failed and job_type != "understand_video" and not (asset.error or "").strip():
         asset.error = (error or "任务失败，可重新触发")[:500]
     asset.updated_at = datetime.utcnow()
+    if commit:
+        db.commit()
+
+
+def reconcile_domain_terminal(
+    db: Session,
+    job_type: str,
+    payload: dict,
+    *,
+    error: str = "",
+    commit: bool = True,
+) -> None:
+    """任务进入终态失败时，把领域结果行也收敛到 error。
+
+    服务层只在确定性失败时提前写 error；可重试失败保持 doing 等待重试。因此
+    「重试耗尽后最终失败」必须在这里补一刀，否则 VideoUnderstanding /
+    ViralBreakdown 行会永远停在 doing，用户看不到最终失败原因。
+    """
+    asset_id = (payload or {}).get("asset_id")
+    try:
+        asset_id = int(asset_id)
+    except (TypeError, ValueError):
+        return
+    from app.core import events
+    from app.models import VideoUnderstanding, ViralBreakdown
+
+    message = (error or "").strip() or "任务失败，可重新触发"
+    if job_type == "understand_video":
+        if db.get(MediaAsset, asset_id) is None:
+            return
+        row = db.scalar(
+            select(VideoUnderstanding).where(VideoUnderstanding.asset_id == asset_id)
+        )
+        if row is None:
+            row = VideoUnderstanding(asset_id=asset_id)
+            db.add(row)
+        row.status = "error"
+        row.error = message[:512]
+        events.publish("asset_status", {"asset_id": asset_id, "understand": "error"}, db=db)
+    elif job_type == "breakdown":
+        row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
+        if row is None or row.status == "done":
+            return
+        row.status = "error"
+        row.error = message[:512]
+        events.publish("breakdown_status", {"asset_id": asset_id, "status": "error"}, db=db)
+    else:
+        return
     if commit:
         db.commit()
 

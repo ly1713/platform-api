@@ -14,7 +14,14 @@ import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 
-from app.modules.base import CheckResult, QrPoll, QrStart, make_qr_png_b64, register
+from app.modules.base import (
+    CheckResult,
+    QrPoll,
+    QrStart,
+    failure_from_exception,
+    make_qr_png_b64,
+    register,
+)
 from app.modules.crawler import bili_sign
 from app.modules.platform_http import (
     PlatformApiError,
@@ -196,7 +203,9 @@ class BilibiliAdapter:
                         platform="bilibili",
                     ) from exc
                 if data.get("code") != 0:
-                    return CheckResult(ok=False, message=f"登录态无效: {data.get('message', data.get('code'))}")
+                    # 交给统一信封分类：-101 才是登录失效，-352 等是风控，
+                    # 其它业务错误不能一律当「掉线」。
+                    check_envelope("bilibili", data, context="B站登录态校验失败")
                 need_refresh = bool((data.get("data") or {}).get("refresh"))
                 # 顺带拿昵称与 mid（nav 失败不致命：cookie/info 已确认在线）
                 nav_data: dict = {}
@@ -212,9 +221,9 @@ class BilibiliAdapter:
                 msg = "在线（平台建议刷新 Cookie）" if need_refresh else "在线"
                 return CheckResult(ok=True, message=msg, external_id=mid, display_name=name, need_refresh=need_refresh)
         except PlatformError as exc:
-            return CheckResult(ok=False, message=str(exc))
+            return failure_from_exception(exc)
         except (httpx.HTTPError, ValueError) as exc:
-            return CheckResult(ok=False, message=f"请求失败: {exc}")
+            return failure_from_exception(exc, message=f"请求失败: {exc}")
 
     async def qr_start(self) -> QrStart:
         async with _http() as client:
@@ -356,9 +365,19 @@ class BilibiliAdapter:
                 return await self._list_collections(credential, mid)
             if source_type == "creator":
                 return await self._list_followings(credential, mid)
-        except (httpx.HTTPError, ValueError):
-            # 网络/解析异常一律降级为空列表，由调用方决定如何提示
-            return []
+        except PlatformError:
+            raise
+        except httpx.HTTPError as exc:
+            raise PlatformApiError(
+                f"B站订阅源列表拉取失败：网络错误（{exc}）",
+                platform="bilibili",
+                retryable=True,
+            ) from exc
+        except (ValueError, TypeError) as exc:
+            raise PlatformApiError(
+                f"B站订阅源列表拉取失败：响应解析失败（{exc}）",
+                platform="bilibili",
+            ) from exc
         return []
 
     async def _list_favorites(self, credential: dict, mid: str) -> list[dict]:
@@ -504,8 +523,19 @@ class BilibiliAdapter:
                         break
                     await _pace()      # 翻页间隔（B站 412 风控敏感）
                     page += 1
-        except (httpx.HTTPError, ValueError):
-            pass
+        except PlatformError:
+            raise
+        except httpx.HTTPError as exc:
+            raise PlatformApiError(
+                f"B站关注列表拉取失败：网络错误（{exc}）",
+                platform="bilibili",
+                retryable=True,
+            ) from exc
+        except (ValueError, TypeError) as exc:
+            raise PlatformApiError(
+                f"B站关注列表拉取失败：响应解析失败（{exc}）",
+                platform="bilibili",
+            ) from exc
         # 粉丝数不在此处逐条请求（无缓存会重复打平台）：由 API 层带 24h 缓存补全。
         return out if limit is None else out[:limit]
 
@@ -788,7 +818,21 @@ async def resolve_play_urls(
             return None
         page_infos = info.get("pages") or [{"cid": cid, "page": 1, "part": info.get("title", "")}]
 
-        async def _resolve_page(page_cid: int) -> dict | None:
+        from app.domain.download import (
+            DOWNLOAD_ERR_HTTP,
+            DOWNLOAD_ERR_NETWORK,
+            DOWNLOAD_ERR_NO_URL,
+        )
+        from app.modules.platform_http import PlatformApiError, PlatformAuthError, PlatformRateLimitError
+
+        def _page_failure(message: str, *, code: str, retryable: bool) -> dict:
+            return {
+                "resolve_error": message,
+                "resolve_error_code": code,
+                "resolve_retryable": retryable,
+            }
+
+        async def _resolve_page(page_cid: int) -> dict:
             try:
                 play = await client.get(
                     _PLAYURL,
@@ -812,10 +856,23 @@ async def resolve_play_urls(
                         "B站播放地址解析失败：Cookie 可能已失效（返回非 JSON）", platform="bilibili"
                     ) from exc
                 check_envelope("bilibili", pdata, context="B站播放地址解析失败")
-            except PlatformError:
+            except (PlatformAuthError, PlatformRateLimitError):
+                # 登录失效/风控是账号级事实，必须让上层看见并处理，不能降成单P失败。
                 raise
-            except (httpx.HTTPError, ValueError):
-                return None
+            except PlatformApiError as exc:
+                # 单P业务错误（版权/地区/已删除）只失败这一P；HTTP 5xx 仍按临时故障重试。
+                retryable = exc.http_status is not None and int(exc.http_status) >= 500
+                return _page_failure(
+                    str(exc),
+                    code=DOWNLOAD_ERR_NETWORK if retryable else DOWNLOAD_ERR_HTTP,
+                    retryable=retryable,
+                )
+            except httpx.HTTPError as exc:
+                return _page_failure(
+                    f"B站播放地址解析失败：网络异常（{exc}）",
+                    code=DOWNLOAD_ERR_NETWORK,
+                    retryable=True,
+                )
             p = pdata.get("data") or {}
             dash = p.get("dash") or {}
             v_urls = _stream_urls(
@@ -829,7 +886,11 @@ async def resolve_play_urls(
                         if isinstance(u, str) and u and u not in mixed:
                             mixed.append(u)
                 if not mixed:
-                    return None
+                    return _page_failure(
+                        f"第 {page_cid} P 播放地址解析失败（未返回可用视频流）",
+                        code=DOWNLOAD_ERR_NO_URL,
+                        retryable=False,
+                    )
                 return {"video": mixed, "audio": []}
             return {
                 "video": v_urls,
@@ -841,22 +902,26 @@ async def resolve_play_urls(
             page_cid = page.get("cid")
             if not page_cid:
                 continue
+            page_no = int(page.get("page") or len(pages) + 1)
             streams = await _resolve_page(int(page_cid))
-            if streams is None:
-                continue
-            pages.append({
+            entry = {
                 "cid": int(page_cid),
-                "page": int(page.get("page") or len(pages) + 1),
+                "page": page_no,
                 "part": page.get("part", ""),
                 "duration": int(page.get("duration") or 0),
-                **streams,
-            })
+                "video": [],
+                "audio": [],
+            }
+            # 单P解析失败不能静默丢掉：保留该页并携带错误分类，由下载层按 part
+            # 汇总上报为失败，否则多P合集里失败的这一P会凭空消失。
+            entry.update(streams)
+            pages.append(entry)
         if not pages:
             return None
         first = pages[0]
         return {
-            "video": first["video"],
-            "audio": first["audio"],
+            "video": first.get("video") or [],
+            "audio": first.get("audio") or [],
             "cid": first["cid"],
             "pages": pages,
         }

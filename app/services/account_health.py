@@ -23,8 +23,17 @@ async def check_account(account: PlatformAccount) -> None:
         account.last_checked_at = datetime.utcnow()
         return
 
-    account.status = "active" if result.ok else "expired"
-    account.status_message = result.message
+    from app.modules.base import CHECK_FAILURE_AUTH
+
+    if result.ok:
+        account.status = "active"
+    elif result.failure_kind == CHECK_FAILURE_AUTH:
+        # 只有平台明确判定登录态失效才标 expired；网络/风控/未知一律 error，
+        # 否则一次超时或 5xx 就会把账号误判成掉线，拦截后续所有同步。
+        account.status = "expired"
+    else:
+        account.status = "error"
+    account.status_message = result.message or ("在线" if result.ok else "体检失败（未判定登录态）")
     if result.ok and result.need_refresh:
         refresh = getattr(adapter, "refresh", None)
         if refresh is not None:

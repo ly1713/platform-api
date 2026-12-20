@@ -20,10 +20,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core import events, queue
+from app.domain.download import DOWNLOAD_ERR_AUTH, DOWNLOAD_ERR_NO_URL, DOWNLOAD_ERR_RATE_LIMITED
 from app.domain.jobs import JobOutcome, PartResult, RetryClass
+from app.domain.workflow import SKIP_REASON_NOT_VIDEO
 from app.modules.media_naming import build_media_filename, sanitize_component
 from app.services.asset_state import commit_asset_outputs
-from app.core.storage import render_subdir, resolve_account_root, resolve_asset_dir, resolve_asset_file_path
+from app.core.storage import (
+    StorageUnavailable,
+    render_subdir,
+    resolve_account_root,
+    resolve_asset_dir,
+    resolve_asset_file_path,
+)
 from app.models import (
     AiModel,
     AnalysisResult,
@@ -152,9 +160,14 @@ async def _download_content(content: ContentItem, target_dir, cookie: str, polic
         bvid = str(content.external_id or "")
         if not bvid and "/video/" in (content.url or ""):
             bvid = content.url.rsplit("/video/", 1)[-1].split("/")[0]
+        from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
+
         try:
             resolved = await _resolve_bili_urls(cookie=cookie, bvid=bvid, max_height=policy.max_height)
-        except Exception as exc:  # noqa: BLE001 解析失败回退 yt-dlp，别让整条链路断
+        except (PlatformAuthError, PlatformRateLimitError):
+            # 登录失效/风控必须让上层看见并标记账号，不能被 yt-dlp 回退吞掉。
+            raise
+        except Exception as exc:  # noqa: BLE001 其它解析失败回退 yt-dlp，别让整条链路断
             logger.warning("B站 playurl 解析失败（%s），回退 yt-dlp：%s", bvid, exc)
             resolved = None
         if resolved:
@@ -205,6 +218,19 @@ async def _download_bili_pages(content: ContentItem, cookie: str, resolved: dict
                     ok=True, video_file=existing.name, message="已存在，跳过"
                 )
             continue
+        if page.get("resolve_error") or not page.get("video"):
+            message = str(page.get("resolve_error") or "没有可用的视频地址")
+            failures.append(f"{part_key}: {message}")
+            parts.append(
+                PartResult(
+                    key=part_key,
+                    ok=False,
+                    error=message,
+                    code=page.get("resolve_error_code") or DOWNLOAD_ERR_NO_URL,
+                    retryable=bool(page.get("resolve_retryable", False)),
+                )
+            )
+            continue
         result = await media_download.download_dash(
             page["video"], page.get("audio") or [], target_dir, name, cookie=cookie
         )
@@ -225,14 +251,25 @@ async def _download_bili_pages(content: ContentItem, cookie: str, resolved: dict
         else:
             message = result.message or "下载失败"
             failures.append(f"{part_key}: {message}")
-            parts.append(PartResult(key=part_key, ok=False, error=message))
+            parts.append(
+                PartResult(
+                    key=part_key,
+                    ok=False,
+                    error=message,
+                    code=result.error_code,
+                    retryable=result.retryable,
+                )
+            )
     if failures:
+        failed_parts = [part for part in parts if not part.ok]
         return media_download.DownloadResult(
             ok=False,
             video_file=first_ok.video_file if first_ok is not None else "",
             audio_file=first_ok.audio_file if first_ok is not None else "",
             message="；".join(failures),
             parts=parts,
+            error_code=next((p.code for p in failed_parts if p.code), "download_failed"),
+            retryable=any(p.retryable for p in failed_parts),
         )
     if first_ok is None:
         return media_download.DownloadResult(ok=False, message="没有可下载的分P", parts=parts)
@@ -334,7 +371,26 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
         return JobOutcome.success()
     content = db.get(ContentItem, asset.content_id)
     if content is None or not content.url:
-        raise ValueError("内容缺少可下载 URL")
+        # 内容缺失/没有可下载 URL 是数据事实，重试同一素材不会变好：直接确定失败，
+        # 不占用重试额度，也不把素材留在「下载中」。
+        message = "内容缺少可下载 URL"
+        asset.download_status = "error"
+        asset.error = message
+        events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
+        db.commit()
+        return JobOutcome.failure(message, retry=RetryClass.NEVER, code="content_missing")
+    if (content.content_type or "video").strip().lower() != "video":
+        # 文章等非视频内容没有可下载的视频本体；不建失败任务，也不反复重试。
+        # 文章导入时 download_status 已经是 done（抓取即下载），迟到的下载任务
+        # 不能把它降级成 skipped。
+        if asset.download_status == "done":
+            return JobOutcome.success()
+        if asset.download_status != "skipped":
+            asset.download_status = "skipped"
+            asset.error = ""
+            events.publish("asset_status", {"asset_id": asset_id, "download": "skipped"}, db=db)
+            db.commit()
+        return JobOutcome.success(skip_reason=SKIP_REASON_NOT_VIDEO)
 
     asset.download_status = "downloading"
     events.publish("asset_status", {"asset_id": asset_id, "download": "downloading"}, db=db)
@@ -360,11 +416,35 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
         content_id=content.external_id,
     )
     asset.relative_path = rel
-    target_dir = resolve_asset_dir(db, asset)
+    try:
+        target_dir = resolve_asset_dir(db, asset)
+    except StorageUnavailable as exc:
+        message = str(exc)
+        asset.download_status = "error"
+        asset.error = message[:500]
+        events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
+        db.commit()
+        return JobOutcome.failure(message, retry=RetryClass.NEVER, code="storage_unavailable")
 
     # 下载策略按平台分派（见 _download_content）：
     # 抖音走 play_addr 直链 + Cookie（照抄抖小云），B站走 playurl DASH + ffmpeg（照抄 bili-sync）。
     cookie = _content_cookie(db, content)
+    if account is not None:
+        from app.core import search_guard
+
+        remain = search_guard.active_cooldown_remaining(db, content.platform, account.id)
+        if remain > 0:
+            message = f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试下载"
+            asset.download_status = "error"
+            asset.error = message[:500]
+            events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
+            db.commit()
+            return JobOutcome.failure(
+                message,
+                retry=RetryClass.RISK_COOLDOWN,
+                code="download_cooling",
+                retry_after_seconds=remain,
+            )
     # 节流：所有下载共用一条串行通道 + 最小间隔，避免批量同步打爆 CDN 触发限流。
     # 相邻下载随机等待：从设置页配置的区间抽样（每个下载任务各抽一次）。
     from app.core.sync_settings import get_sync_settings, pick_download_gap_seconds
@@ -382,8 +462,46 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
         events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
         db.commit()
         return JobOutcome.failure(str(exc), retry=RetryClass.NEVER, code="download_policy")
+    from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
+
     try:
         result = await _download_content(content, target_dir, cookie, policy=policy)
+    except PlatformAuthError as exc:
+        _mark_content_account_expired(db, content, exc)
+        message = str(exc)
+        asset.download_status = "error"
+        asset.error = message[:500]
+        events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
+        db.commit()
+        return JobOutcome.failure(message, retry=RetryClass.NEVER, code="download_auth")
+    except PlatformRateLimitError as exc:
+        from app.core import search_guard
+
+        message = str(exc)
+        remain = search_guard.record_risk_cooldown(
+            db,
+            content.platform,
+            content.account_id,
+            op="download",
+            kind=search_guard.classify_search_failure(exc),
+        )
+        asset.download_status = "error"
+        asset.error = message[:500]
+        events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
+        db.commit()
+        return JobOutcome.failure(
+            message,
+            retry=RetryClass.RISK_COOLDOWN,
+            code="download_rate_limited",
+            retry_after_seconds=max(1, remain),
+        )
+    except StorageUnavailable as exc:
+        message = str(exc)
+        asset.download_status = "error"
+        asset.error = message[:500]
+        events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
+        db.commit()
+        return JobOutcome.failure(message, retry=RetryClass.NEVER, code="storage_unavailable")
     except ValueError as exc:
         asset.download_status = "error"
         asset.error = str(exc)[:500]
@@ -399,10 +517,33 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
         asset.error = (result.message or "下载失败")[:500]
         events.publish("asset_status", {"asset_id": asset_id, "download": "error"}, db=db)
         db.commit()
+        code = result.error_code or "download_failed"
+        retry_after: int | None = None
+        if code == DOWNLOAD_ERR_RATE_LIMITED:
+            from app.core import search_guard
+
+            retry = RetryClass.RISK_COOLDOWN
+            retry_after = max(
+                1,
+                search_guard.record_risk_cooldown(
+                    db,
+                    content.platform,
+                    content.account_id,
+                    op="download",
+                    kind="rate_limit",
+                ),
+            )
+            db.commit()
+        elif not result.retryable or code == DOWNLOAD_ERR_AUTH:
+            retry = RetryClass.NEVER
+        else:
+            retry = RetryClass.BACKOFF
         return JobOutcome.failure(
             result.message or "下载失败",
-            code="download_failed",
+            retry=retry,
+            code=code,
             parts=tuple(getattr(result, "parts", ()) or ()),
+            retry_after_seconds=retry_after,
         )
     outputs = {"video_file": result.video_file, "audio_file": result.audio_file}
     # 文件输出只从这一处在成功时落库（直接调 handler 的测试也立刻可见）。
@@ -444,31 +585,64 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
     )
 
 
-async def handle_transcribe(db: Session, payload: dict) -> None:
+async def handle_transcribe(db: Session, payload: dict) -> JobOutcome:
+    from app.domain.transcription import NO_SPEECH_STATUS, SKIP_REASON_NO_SPEECH
     from app.modules import transcription
 
     asset_id = payload["asset_id"]
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
-        return
+        return JobOutcome.success()
+    content = db.get(ContentItem, asset.content_id)
+    if content is not None and (content.content_type or "video").strip().lower() != "video":
+        # 文章正文已经作为 Transcript 存在，transcribe_status=done；迟到的转录
+        # 任务不能把完成状态改写成 skipped，否则详情页会误以为正文被清掉。
+        if asset.transcribe_status == "done":
+            return JobOutcome.success()
+        if asset.transcribe_status != "skipped":
+            asset.transcribe_status = "skipped"
+            asset.error = ""
+            events.publish("asset_status", {"asset_id": asset_id, "transcribe": "skipped"}, db=db)
+            db.commit()
+        return JobOutcome.success(skip_reason=SKIP_REASON_NOT_VIDEO)
+
+    def _fail(message: str, code: str) -> JobOutcome:
+        """确定性转录失败：不重试（重试同一素材状态不会变好），如实投影到素材。"""
+        asset.transcribe_status = "error"
+        asset.error = message[:500]
+        events.publish("asset_status", {"asset_id": asset_id, "transcribe": "error"}, db=db)
+        db.commit()
+        return JobOutcome.failure(message, retry=RetryClass.NEVER, code=code)
+
     if asset.download_status != "done":
-        raise ValueError("素材尚未下载完成，无法转录")
+        return _fail("素材尚未下载完成，无法转录", "transcribe_not_ready")
+    try:
+        media_path = resolve_asset_dir(db, asset)
+    except StorageUnavailable as exc:
+        return _fail(str(exc), "storage_unavailable")
+    audio = asset.audio_file or asset.video_file
+    if not audio:
+        return _fail("素材没有可转录的音视频文件", "transcribe_no_media")
+    try:
+        full_media = resolve_asset_file_path(media_path, audio, label="转录文件名")
+    except ValueError as exc:
+        return _fail(f"素材音视频路径不安全：{exc}", "transcribe_unsafe_path")
 
     asset.transcribe_status = "transcribing"
     events.publish("asset_status", {"asset_id": asset_id, "transcribe": "transcribing"}, db=db)
     db.commit()
 
-    media_path = resolve_asset_dir(db, asset)
-    audio = asset.audio_file or asset.video_file
-    if not audio:
-        raise ValueError("素材没有可转录的音视频文件")
     try:
-        full_media = resolve_asset_file_path(media_path, audio, label="转录文件名")
-    except ValueError as exc:
-        raise ValueError(f"素材音视频路径不安全：{exc}") from exc
+        result = await transcription.transcribe(full_media, payload.get("options", {}))
+    except FileNotFoundError as exc:
+        return _fail(str(exc), "transcribe_file_missing")
 
-    result = await transcription.transcribe(full_media, payload.get("options", {}))
-
+    no_speech = bool(result.get("no_speech"))
+    skip_reason = (
+        str(result.get("no_speech_reason") or SKIP_REASON_NO_SPEECH)
+        if no_speech
+        else ""
+    )
     existing = db.query(Transcript).filter(Transcript.asset_id == asset_id).first()
     if existing is None:
         existing = Transcript(asset_id=asset_id)
@@ -477,12 +651,17 @@ async def handle_transcribe(db: Session, payload: dict) -> None:
     existing.model = result["model"]
     existing.segments = result["segments"]
     existing.full_text = result["full_text"]
-    asset.transcribe_status = "done"
+    # 无音轨 / 无人声是内容事实，不是转录失败：状态单独记为 no_speech，
+    # 让工作流跳过下游步骤，不重试、不产生告警。
+    transcribe_status = NO_SPEECH_STATUS if no_speech else "done"
+    asset.transcribe_status = transcribe_status
     # 记录「普通」档：转录即 basic。不得把高级（视频理解）降级回 basic。
     if asset.process_tier != "advanced":
         asset.process_tier = "basic"
     asset.error = ""
-    events.publish("asset_status", {"asset_id": asset_id, "transcribe": "done"}, db=db)
+    events.publish(
+        "asset_status", {"asset_id": asset_id, "transcribe": transcribe_status}, db=db
+    )
     # 转录是「这条素材的文字变多了」的主要来源，向量的文字指纹因此过期。
     # 配了嵌入模型就顺手排一次重建（force 不需要：指纹不等自然重建）；
     # 没配则什么都不发生——这是用户的明确选择，不是失败。
@@ -490,23 +669,27 @@ async def handle_transcribe(db: Session, payload: dict) -> None:
 
     semantic_search.enqueue_asset_index(db, [asset_id])
     db.commit()
+    if no_speech:
+        logger.info("素材 #%s 无人声（%s），转录步骤按内容事实跳过", asset_id, skip_reason)
+        return JobOutcome.success(skip_reason=skip_reason)
     # 下游 analyze / understand / breakdown 由 runner 在转录 job 的 success
     # 终态统一放行；handler 不再维护一套并行的链式触发。
+    return JobOutcome.success()
 
 
-async def handle_analyze(db: Session, payload: dict, job=None) -> None:
+async def handle_analyze(db: Session, payload: dict, job=None) -> JobOutcome:
     from app.modules import analysis
-    from app.services.model_access_service import ModelConfigError
+    from app.services.model_access_service import ModelCallError
 
     asset_id = payload["asset_id"]
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
-        return
+        return JobOutcome.success()
     transcript = db.query(Transcript).filter(Transcript.asset_id == asset_id).first()
     if transcript is None or not (transcript.full_text or "").strip():
         # 没有可分析的文本是素材本身的内容事实（例如纯音乐/无人声），不是
-        # 可重试的运行故障；重试三次只会多出三条失败记录和一条告警。
-        raise queue.NonRetryableJobError("素材尚无转录文本，无法分析")
+        # 运行故障：按跳过结算，不重试也不触发告警。
+        return JobOutcome.success(skip_reason="empty_transcript")
 
     asset.analyze_status = "analyzing"
     db.commit()
@@ -532,10 +715,14 @@ async def handle_analyze(db: Session, payload: dict, job=None) -> None:
             full_text=transcript.full_text,
             call_model=call_model,
         )
-    except ModelConfigError as exc:
-        # Missing/disabled assignments and capability mismatches need a user
-        # change, not three automatic retries and three operational alerts.
-        raise queue.NonRetryableJobError(str(exc)) from exc
+    except ModelCallError as exc:
+        # Deterministic failures (missing/disabled assignments, capability
+        # mismatches, invalid JSON, auth/bad request) need a user change, not
+        # three automatic retries and three operational alerts. Transient
+        # network/timeout/5xx failures still propagate for normal retry.
+        if not exc.retryable:
+            raise queue.NonRetryableJobError(str(exc)) from exc
+        raise
 
     existing = db.query(AnalysisResult).filter(AnalysisResult.asset_id == asset_id).first()
     if existing is None:
@@ -550,47 +737,122 @@ async def handle_analyze(db: Session, payload: dict, job=None) -> None:
     asset.error = ""
     events.publish("asset_status", {"asset_id": asset_id, "analyze": "done"}, db=db)
     db.commit()
+    return JobOutcome.success()
 
 
 async def handle_sync(db: Session, payload: dict, job=None) -> JobOutcome:
+    from app.domain.runs import (
+        AUTH_EXPIRED_ERROR_PREFIX,
+        RATE_LIMIT_ERROR_PREFIX,
+        RUN_SKIPPED,
+        RUN_SUCCESS,
+    )
     from app.models import Subscription
     from app.services.sync_service import run_subscription_sync
 
     sub = db.get(Subscription, payload["subscription_id"])
     if sub is None:
-        return JobOutcome.failure("订阅不存在", retry=RetryClass.NEVER, code="subscription_missing")
+        # 队列里的旧任务指向已物理删除的订阅：确定性跳过，不重试不告警。
+        return JobOutcome.success(skip_reason="订阅不存在")
     run = await run_subscription_sync(
         db,
         sub,
         force=bool(payload.get("force", False)),
         job_id=job.id if job is not None else None,
     )
-    if run.status != "success":
-        return JobOutcome.failure(run.error or "订阅同步失败", code="sync_failed")
+    if run.status == RUN_SKIPPED:
+        # 平台按配置/事实选择不做（账号未启用、未录凭证、来源不支持等）。
+        return JobOutcome.success(skip_reason=(run.error or "订阅同步已跳过")[:64])
+    if run.status != RUN_SUCCESS:
+        message = run.error or "订阅同步失败"
+        if message.startswith(AUTH_EXPIRED_ERROR_PREFIX):
+            return JobOutcome.failure(message, retry=RetryClass.NEVER, code="sync_auth")
+        if message.startswith(RATE_LIMIT_ERROR_PREFIX):
+            from app.core import search_guard
+
+            remain = search_guard.active_cooldown_remaining(db, sub.platform, sub.account_id)
+            return JobOutcome.failure(
+                message,
+                retry=RetryClass.RISK_COOLDOWN,
+                code="sync_rate_limited",
+                retry_after_seconds=remain or None,
+            )
+        return JobOutcome.failure(message, code="sync_failed")
     return JobOutcome.success()
 
 
 async def handle_crawl(db: Session, payload: dict, job=None) -> JobOutcome:
+    from app.domain.runs import (
+        AUTH_EXPIRED_ERROR_PREFIX,
+        RATE_LIMIT_ERROR_PREFIX,
+        RUN_SKIPPED,
+        RUN_SUCCESS,
+    )
     from app.services.crawl_service import run_crawl_task
 
-    run = await run_crawl_task(
-        db, payload["task_id"], job_id=job.id if job is not None else None
-    )
-    if run.status != "success":
-        return JobOutcome.failure(run.error or "关键词采集失败", code="crawl_failed")
+    try:
+        run = await run_crawl_task(
+            db, payload["task_id"], job_id=job.id if job is not None else None
+        )
+    except ValueError as exc:
+        # 任务在排队后被删除，或平台本身不支持采集：确定性事实，跳过而不是重试。
+        return JobOutcome.success(skip_reason=str(exc)[:64] or "采集任务已失效")
+    if run.status == RUN_SKIPPED:
+        return JobOutcome.success(skip_reason=(run.error or "关键词采集已跳过")[:64])
+    if run.status != RUN_SUCCESS:
+        message = run.error or "关键词采集失败"
+        if message.startswith(AUTH_EXPIRED_ERROR_PREFIX):
+            return JobOutcome.failure(message, retry=RetryClass.NEVER, code="crawl_auth")
+        if message.startswith(RATE_LIMIT_ERROR_PREFIX):
+            from app.core import search_guard
+            from app.models import CrawlTask
+
+            task = db.get(CrawlTask, payload["task_id"])
+            remain = (
+                search_guard.active_cooldown_remaining(
+                    db, task.platform, getattr(run, "account_id", None)
+                )
+                if task is not None
+                else 0
+            )
+            return JobOutcome.failure(
+                message,
+                retry=RetryClass.RISK_COOLDOWN,
+                code="crawl_rate_limited",
+                retry_after_seconds=remain or None,
+            )
+        return JobOutcome.failure(message, code="crawl_failed")
     return JobOutcome.success()
 
 
-def _content_cookie(db: Session, content: ContentItem) -> str:
-    """取内容所属账号的 cookie；系统账号/无凭证返回空。"""
-    from app.core.crypto import decrypt_credential
+def _content_account(db: Session, content: ContentItem):
+    """内容所属且当前可调用的账号；不可用（系统/过期/沉默期）返回 None。"""
     from app.models import PlatformAccount
-    from app.services.crawl_service import _account_cookie
+    from app.services.account_state import is_callable
 
     account = db.get(PlatformAccount, content.account_id)
-    if account is None or account.is_system or account.status != "active":
+    return account if is_callable(account) else None
+
+
+def _content_cookie(db: Session, content: ContentItem) -> str:
+    """取内容所属账号的 cookie；账号不可调用（系统/过期/沉默期）/无凭证返回空。"""
+    from app.services.crawl_service import _account_cookie
+
+    account = _content_account(db, content)
+    if account is None:
         return ""
     return _account_cookie(account)
+
+
+def _mark_content_account_expired(db: Session, content: ContentItem, exc: Exception) -> None:
+    """内容所属账号被平台判定登录态失效：标 expired，后续调用在源头被拦截。"""
+    account = db.get(PlatformAccount, content.account_id)
+    if account is None or account.is_system:
+        return
+    account.status = "expired"
+    account.status_message = str(exc)[:512]
+    account.last_checked_at = datetime.utcnow()
+    db.commit()
 
 
 def _ts_to_dt(ts) -> datetime | None:
@@ -600,35 +862,84 @@ def _ts_to_dt(ts) -> datetime | None:
         return None
 
 
-async def handle_fetch_comments(db: Session, payload: dict) -> None:
-    """抓作品一级评论（抖音/B站）：复用账号 cookie，按配置抓 K 页取 Top-N，幂等写库 + state。"""
+async def handle_fetch_comments(db: Session, payload: dict) -> JobOutcome:
+    """抓作品一级评论：复用账号 cookie，幂等写库 + state。
+
+    适配器只在「平台成功响应且确实没有评论」时返回 []；风控/登录失效/信封错误
+    都抛 PlatformError。因此空结果可以安全写 state，不再出现「空结果永远重抓」。
+    """
     from app.core.comment_settings import get_comment_settings
     from app.models import Comment, CommentFetchState, ContentItem
     from app.modules import crawler
+    from app.modules.platform_http import (
+        PlatformApiError,
+        PlatformAuthError,
+        PlatformRateLimitError,
+    )
+    from app.services.comment_gate import COMMENT_PLATFORMS
 
     content_id = payload["content_id"]
     content = db.get(ContentItem, content_id)
     if content is None:
-        return
-    # 仅白名单平台有评论适配器。非白名单 content 直接跳过，避免无适配器时抛错重试。
-    from app.services.comment_gate import COMMENT_PLATFORMS
-
+        return JobOutcome.success(skip_reason="content_missing")
     if content.platform not in COMMENT_PLATFORMS:
         logger.info("跳过非评论平台的内容 %s（platform=%s）", content_id, content.platform)
-        return
+        return JobOutcome.success(skip_reason="platform_not_supported")
 
     cookie = _content_cookie(db, content)
     if not cookie:
-        raise ValueError(f"{content.platform} 无在线账号，无法抓评论")
+        return JobOutcome.success(skip_reason="no_online_account")
+    from app.core import search_guard
+
+    account = _content_account(db, content)
+    if account is not None:
+        remain = search_guard.active_cooldown_remaining(db, content.platform, account.id)
+        if remain > 0:
+            return JobOutcome.failure(
+                f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试评论抓取",
+                retry=RetryClass.RISK_COOLDOWN,
+                code="comments_cooling",
+                retry_after_seconds=remain,
+            )
 
     s = get_comment_settings(db)
-    comments = await crawler.fetch_comments(
-        aweme_id=content.external_id, cookie=cookie,
-        pages=s["pages"], per_page=s["per_page"], top_n=s["top_n"], interval=s["interval"],
-        platform=content.platform,
-        extra={**(getattr(content, "extra", None) or {}), "url": content.url},
-        with_sub_comments=bool(s.get("with_sub_comments")),
-    )
+    try:
+        comments = await crawler.fetch_comments(
+            aweme_id=content.external_id, cookie=cookie,
+            pages=s["pages"], per_page=s["per_page"], top_n=s["top_n"], interval=s["interval"],
+            platform=content.platform,
+            extra={**(getattr(content, "extra", None) or {}), "url": content.url},
+            with_sub_comments=bool(s.get("with_sub_comments")),
+        )
+    except PlatformAuthError as exc:
+        _mark_content_account_expired(db, content, exc)
+        return JobOutcome.failure(str(exc), retry=RetryClass.NEVER, code="comments_auth")
+    except PlatformRateLimitError as exc:
+        from app.core import search_guard
+
+        remain = search_guard.record_risk_cooldown(
+            db,
+            content.platform,
+            account.id if account is not None else content.account_id,
+            op="comments",
+            kind=search_guard.classify_search_failure(exc),
+        )
+        db.commit()
+        return JobOutcome.failure(
+            str(exc),
+            retry=RetryClass.RISK_COOLDOWN,
+            code="comments_rate_limited",
+            retry_after_seconds=max(1, remain),
+        )
+    except PlatformApiError as exc:
+        # 平台业务错误（参数/权限/内容不存在）确定性失败不重试；5xx/408 等
+        # 瞬时上游故障交给队列退避重试。异常路径不写 CommentFetchState，
+        # 门控之后仍会重抓，不会被「半截失败」永久跳过。
+        return JobOutcome.failure(
+            str(exc),
+            retry=RetryClass.BACKOFF if exc.retryable else RetryClass.NEVER,
+            code="comments_api_error",
+        )
 
     existing = {c.comment_id for c in db.query(Comment).filter(Comment.content_id == content_id).all()}
     added = 0
@@ -645,37 +956,83 @@ async def handle_fetch_comments(db: Session, payload: dict) -> None:
         existing.add(it["comment_id"])
         added += 1
 
-    # 空结果不落 state：fetch_comments 在「被风控/封禁」与「确实无评论」两种情况下都返回 []，
-    # 二者无法区分。若此时新落 CommentFetchState，门控 D4「已有 state 即跳过」会让该作品
-    # 永久不再重抓。仅在确有新评论入库时写 state，空结果留待下次重试。
-    if added == 0:
-        return
-
+    # 成功响应即代表平台确认过状态：即使没有评论也写 state，避免门控反复重抓；
+    # 已有 state 且本次全是重复评论时保留原计数，不被清零。
     st = db.get(CommentFetchState, content_id)
     if st is None:
-        st = CommentFetchState(content_id=content_id)
+        st = CommentFetchState(content_id=content_id, fetched_count=0)
         db.add(st)
     st.last_fetched_at = datetime.utcnow()
-    st.fetched_count = added
+    if added:
+        st.fetched_count = added
+    elif st.fetched_count is None:
+        st.fetched_count = 0
     db.commit()
+    if not comments:
+        return JobOutcome.success(skip_reason="no_comments")
+    return JobOutcome.success()
 
 
-async def handle_refresh_metrics(db: Session, payload: dict) -> None:
+async def handle_refresh_metrics(db: Session, payload: dict) -> JobOutcome:
     """刷新单条内容的互动指标快照（评论门控/趋势分析依赖最新值）。"""
     from app.models import ContentMetricSnapshot, ContentItem
     from app.modules import content_metrics
+    from app.modules.platform_http import (
+        PlatformApiError,
+        PlatformAuthError,
+        PlatformRateLimitError,
+    )
 
     content = db.get(ContentItem, payload["content_id"])
     if content is None:
-        return
+        return JobOutcome.success(skip_reason="content_missing")
+    if content.platform not in content_metrics.METRIC_PLATFORMS:
+        return JobOutcome.success(skip_reason="metrics_not_supported")
     cookie = _content_cookie(db, content)
     if not cookie:
-        raise ValueError(f"{content.platform} 无在线账号，无法刷新指标")
-    metrics = await content_metrics.fetch_metrics(
-        content.platform, content.external_id, cookie, getattr(content, "extra", None)
-    )
+        return JobOutcome.success(skip_reason="no_online_account")
+    from app.core import search_guard
+
+    account = _content_account(db, content)
+    if account is not None:
+        remain = search_guard.active_cooldown_remaining(db, content.platform, account.id)
+        if remain > 0:
+            return JobOutcome.failure(
+                f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后重试指标刷新",
+                retry=RetryClass.RISK_COOLDOWN,
+                code="metrics_cooling",
+                retry_after_seconds=remain,
+            )
+    try:
+        metrics = await content_metrics.fetch_metrics(
+            content.platform, content.external_id, cookie, getattr(content, "extra", None)
+        )
+    except PlatformAuthError as exc:
+        _mark_content_account_expired(db, content, exc)
+        return JobOutcome.failure(str(exc), retry=RetryClass.NEVER, code="metrics_auth")
+    except PlatformRateLimitError as exc:
+        remain = search_guard.record_risk_cooldown(
+            db,
+            content.platform,
+            account.id if account is not None else content.account_id,
+            op="metrics",
+            kind=search_guard.classify_search_failure(exc),
+        )
+        db.commit()
+        return JobOutcome.failure(
+            str(exc),
+            retry=RetryClass.RISK_COOLDOWN,
+            code="metrics_rate_limited",
+            retry_after_seconds=max(1, remain),
+        )
+    except PlatformApiError as exc:
+        return JobOutcome.failure(
+            str(exc),
+            retry=RetryClass.BACKOFF if exc.retryable else RetryClass.NEVER,
+            code="metrics_api_error",
+        )
     if not metrics:
-        raise ValueError(f"{content.platform} 暂不支持指标刷新或返回为空")
+        return JobOutcome.success(skip_reason="metrics_unavailable")
     from app.domain.metrics import normalize_metrics
 
     values = normalize_metrics(metrics)
@@ -684,9 +1041,10 @@ async def handle_refresh_metrics(db: Session, payload: dict) -> None:
         **values,
     ))
     db.commit()
+    return JobOutcome.success()
 
 
-async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
+async def handle_understand_video(db: Session, payload: dict, job=None) -> JobOutcome:
     """高级档视频理解：判类 → 类型专属提示词 → 调 vision → 写 VideoUnderstanding。
 
     外派模式下这个 job 本来不该存在（``understand_dispatch.decide`` 返回 external 时
@@ -700,20 +1058,27 @@ async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
         VideoTooLarge,
         run_understand,
     )
-    from app.services.model_access_service import ModelConfigError
+    from app.services.model_access_service import ModelCallError
 
     asset_id = payload["asset_id"]
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
-        return
+        return JobOutcome.success()
+    content = db.get(ContentItem, asset.content_id)
+    if content is not None and (content.content_type or "video").strip().lower() != "video":
+        asset.understand_status = "skipped"
+        asset.error = ""
+        events.publish("asset_status", {"asset_id": asset_id, "understand": "skipped"}, db=db)
+        db.commit()
+        return JobOutcome.success(skip_reason=SKIP_REASON_NOT_VIDEO)
 
-    if not payload.get("fallback") and not _is_fallback_job(db, asset_id):
+    if not payload.get("fallback") and not _is_fallback_job(db, asset_id, job=job):
         from app.core.understand_settings import EXECUTOR_EXTERNAL, get_understand_settings
 
         if get_understand_settings(db)["executor"] == EXECUTOR_EXTERNAL:
             _park_understand_external(db, asset_id, job=job)
             db.commit()
-            return
+            return JobOutcome.success()
 
     try:
         await run_understand(
@@ -730,26 +1095,45 @@ async def handle_understand_video(db: Session, payload: dict, job=None) -> None:
         # 压到画质下限仍超限是**确定性**失败：同样的文件重跑三遍结果完全一样，
         # 只会把一次失败放大成三次 + 三条告警。修复要用户改配置或换素材。
         raise queue.NonRetryableJobError(str(exc)) from exc
-    except ModelConfigError as exc:
-        # 配置可修复但不是瞬时故障；自动重试只会制造三倍失败与告警。
-        raise queue.NonRetryableJobError(str(exc)) from exc
+    except ModelCallError as exc:
+        # 配置/格式等确定性失败不可重试；瞬时网络/超时/5xx 仍走正常重试。
+        if not exc.retryable:
+            raise queue.NonRetryableJobError(str(exc)) from exc
+        raise
+    return JobOutcome.success()
 
 
-def _is_fallback_job(db: Session, asset_id: int) -> bool:
+def _is_fallback_job(db: Session, asset_id: int, *, job=None) -> bool:
     """这个 job 是不是「外部没交作业 → 用户开了兜底 → 改由平台跑」的那一次。
 
-    判据是步骤上的 ``FALLBACK_ERROR_PREFIX`` 标记（由 ``mark_step_internal`` 写入），
-    而不是 payload：兜底 job 是回收流程正常入队的，入队点没有 payload 可加。
+    兜底标记有两个载体：步骤 payload 的 ``fallback``（入队清空 error 后仍保留），
+    以及步骤 error 的 ``FALLBACK_ERROR_PREFIX``（兼容旧数据）。优先定位本 job
+    自己的步骤行，避免同素材多轮运行/多条历史步骤时取错行。
     """
     from app.models import PipelineRun, PipelineStep
+    from app.services import workflow_engine
     from app.services.workflow_engine import FALLBACK_ERROR_PREFIX
 
-    step = db.scalar(
-        select(PipelineStep)
-        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
-        .where(PipelineRun.asset_id == asset_id, PipelineStep.step == "understand_video")
+    step = None
+    if job is not None:
+        step = workflow_engine.step_for_job(db, job, require_owner=False)
+    if step is None or step.step != "understand_video":
+        step = db.scalar(
+            select(PipelineStep)
+            .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
+            .where(
+                PipelineRun.asset_id == asset_id,
+                PipelineStep.step == "understand_video",
+            )
+            .order_by(PipelineStep.id.desc())
+            .limit(1)
+        )
+    if step is None:
+        return False
+    return bool(
+        (step.payload or {}).get("fallback")
+        or (step.error or "").startswith(FALLBACK_ERROR_PREFIX)
     )
-    return bool(step is not None and (step.error or "").startswith(FALLBACK_ERROR_PREFIX))
 
 
 def _park_understand_external(db: Session, asset_id: int, *, job=None) -> None:
@@ -766,7 +1150,7 @@ def _park_understand_external(db: Session, asset_id: int, *, job=None) -> None:
     )
 
 
-async def handle_breakdown(db: Session, payload: dict, job=None) -> None:
+async def handle_breakdown(db: Session, payload: dict, job=None) -> JobOutcome:
     """爆款拆解：拼装转录/L3/评论/确定性数字 → 调 LLM → 写 ViralBreakdown。
 
     外部执行器下这个 job 不该存在（``breakdown_dispatch`` 不入队），但手动
@@ -775,20 +1159,24 @@ async def handle_breakdown(db: Session, payload: dict, job=None) -> None:
       避免「用户以为交给了外部，平台却偷偷花了一次大模型钱」；
     - ``internal`` 或兜底：照旧跑内部链路。
     """
+    from app.modules.breakdown import BreakdownFormatError
     from app.services.breakdown_dispatch import is_external
     from app.services.breakdown_service import BreakdownInputError, run_breakdown
-    from app.services.model_access_service import ModelConfigError
+    from app.services.model_access_service import ModelCallError
 
     asset_id = payload["asset_id"]
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
-        return
+        return JobOutcome.success()
+    content = db.get(ContentItem, asset.content_id)
+    if content is not None and (content.content_type or "video").strip().lower() != "video":
+        return JobOutcome.success(skip_reason=SKIP_REASON_NOT_VIDEO)
     fallback = bool(payload.get("fallback"))
     if is_external(db) and not fallback:
         from app.services import workflow_engine
-        from app.services.breakdown_dispatch import prepare_external
+        from app.services.breakdown_dispatch import ensure_pending
 
-        prepare_external(db, asset_id, force=bool(payload.get("force", False)))
+        ensure_pending(db, asset_id, force=bool(payload.get("force", False)))
         # 执行器在入队之后被切到了外部：这不是「平台做完了」，而是「改由外部做」。
         # 把步骤退回 external 并摘掉 job_id；随后 job 收尾时按归属校验找不到它，
         # 不会再把仍在等报告的步骤标成 done（审计：报告 pending、步骤却已 DONE）。
@@ -805,8 +1193,14 @@ async def handle_breakdown(db: Session, payload: dict, job=None) -> None:
     except BreakdownInputError as exc:
         # 数据问题（素材/内容缺失）不可重试，直接置 error，避免无谓重试。
         raise queue.NonRetryableJobError(str(exc)) from exc
-    except ModelConfigError as exc:
+    except BreakdownFormatError as exc:
+        # 模型两轮都没产出合法 JSON：确定性结果格式失败，重试只会再花一次钱。
         raise queue.NonRetryableJobError(str(exc)) from exc
+    except ModelCallError as exc:
+        if not exc.retryable:
+            raise queue.NonRetryableJobError(str(exc)) from exc
+        raise
+    return JobOutcome.success()
 
 
 async def _assign_after_probe(db: Session) -> None:
@@ -907,18 +1301,32 @@ async def handle_embed_assets(db: Session, payload: dict, job=None) -> JobOutcom
     force = bool(payload.get("force"))
     if isinstance(asset_ids, list) and asset_ids:
         ids = [int(x) for x in asset_ids if isinstance(x, int) or str(x).isdigit()]
-        result = await semantic_search.index_assets(db, ids, force=force)
+        try:
+            result = await semantic_search.index_assets(db, ids, force=force)
+        except semantic_search.SemanticSearchUnavailable:
+            # 没配向量模型是用户的选择，不是任务失败：走「内容/配置事实跳过」，
+            # 不重试、不告警，素材其他加工步骤不受影响。
+            _log_embed_result(
+                db,
+                job,
+                {"indexed": 0, "skipped": len(ids), "failed": 0, "reason": "no_embedding_model"},
+            )
+            return JobOutcome.success(skip_reason="no_embedding_model")
         _log_embed_result(db, job, result.as_dict())
-        return JobOutcome.success()
+        return _embed_outcome(result)
 
     if not payload.get("all"):
         raise queue_mod.NonRetryableJobError("embed_assets 需要 asset_ids 或 all=true")
 
     resolved = semantic_search.resolve_retrieval_model(db, "embedding")
     if resolved is None:
-        # 没有向量模型是**用户还没配**，不是任务失败。标记为非重试，让队列别
-        # 反复试三次再告警——那正是「留空被当成故障」的老问题。
-        raise queue_mod.NonRetryableJobError("没有可用的向量模型，语义检索索引已跳过")
+        # 与 asset_ids 分支同一语义：没配模型是跳过，不是失败。
+        _log_embed_result(
+            db,
+            job,
+            {"indexed": 0, "skipped": 0, "failed": 0, "reason": "no_embedding_model"},
+        )
+        return JobOutcome.success(skip_reason="no_embedding_model")
     model_key = resolved[0].model_key
 
     cursor = int(payload.get("cursor") or 0)
@@ -944,6 +1352,16 @@ async def handle_embed_assets(db: Session, payload: dict, job=None) -> JobOutcom
         )
         or 0
     )
+    outcome = _embed_outcome(result)
+    if not outcome.ok:
+        # 本批有失败时不能悄悄成功，也不能把 cursor 推过去：已成功的不需要重做
+        # （下次按内容指纹跳过），失败的要靠重试本批补回来。
+        _log_embed_result(
+            db,
+            job,
+            {**result.as_dict(), "remaining": remaining, "done": False, "model_key": model_key},
+        )
+        return outcome
     if remaining:
         # 续跑：cursor 前进到本批最后一条；force/batch_size 原样带上，否则续跑的
         # 批次会在 force 语义上不同（用户要全量重建，后一半却按指纹跳过）。
@@ -969,6 +1387,24 @@ async def handle_embed_assets(db: Session, payload: dict, job=None) -> JobOutcom
             "model_key": model_key,
         },
     )
+    return outcome
+
+
+def _embed_outcome(result) -> JobOutcome:
+    """把批量索引进度翻译成任务结果：有失败就必须暴露，不能记成绿色成功。"""
+    if result.failed:
+        reasons = "；".join(
+            f"{reason}（{count} 条）" for reason, count in result.errors.items()
+        ) or "未知错误"
+        if result.indexed == 0 and result.skipped == 0:
+            message = f"向量索引失败 {result.failed} 条：{reasons}"
+        else:
+            message = (
+                f"向量索引部分失败 {result.failed} 条（成功 {result.indexed} 条）：{reasons}"
+            )
+        return JobOutcome.failure(
+            message[:500], retry=RetryClass.BACKOFF, code="embed_failed"
+        )
     return JobOutcome.success()
 
 

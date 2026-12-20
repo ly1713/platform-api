@@ -20,13 +20,15 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core import security
+from app.core import events, security
 from app.core.authz import Action, require
 from app.core.archive_avatar import ArchiveAvatarInvalid, resolve_archive_avatar
 from app.core.queue import enqueue
 from app.core import storage
 from app.core.egress import EgressContentTypeBlocked, is_public_image_url
 from app.db import get_db
+from app.domain.transcription import is_transcribe_content_skip
+from app.domain.workflow import SKIP_REASON_NOT_VIDEO
 from app import schemas
 from app.services import asset_service
 from app.services import queries
@@ -57,27 +59,40 @@ def _ai_schedule_hold(db: Session) -> dict:
     }
 
 
-def _understand_skip_out(db: Session, asset: MediaAsset, result) -> dict | None:
-    """把「平台跳过了理解」如实回给前端，并把素材状态标成 ``skipped``。
+def _step_skip_out(
+    db: Session,
+    asset: MediaAsset,
+    result,
+    step: str,
+    *,
+    stage: str,
+    preserve_no_speech: bool = False,
+) -> dict | None:
+    """把「平台明确跳过某一步」如实回给前端，并把素材状态与步骤对齐。
 
-    写 ``understand_status="pending"`` 的前提是**真的排进队列**了。跳过的情形下写
-    pending，界面就会显示「排队中」直到用户永远等下去——NAS 上实测过 277 条这种。
+    写 ``status="pending"`` 的前提是**真的排进队列**了。跳过的情形下写 pending，
+    界面就会显示「排队中」直到用户永远等下去——NAS 上实测过 277 条这种。
     """
-    if "understand_video" not in result.skipped_steps:
+    if step not in result.skipped_steps:
         return None
     from app.services.understand_dispatch import Decision, SKIP, setup_hint
 
     row = db.scalar(
         select(PipelineStep)
-        .where(PipelineStep.run_id == result.run.id, PipelineStep.step == "understand_video")
+        .where(PipelineStep.run_id == result.run.id, PipelineStep.step == step)
         .limit(1)
     )
     reason = (row.skip_reason if row is not None else "") or "skipped"
-    # 素材层与步骤层说同一件事。写 pending 会让界面显示「排队中」直到用户永远等下去
-    # （NAS 上实测过 277 条这种）；写 ``skipped`` 而不是留空，是因为留空在界面上读作
-    # 「还没开始」——用户看不出是自己关的、还是缺配置。
-    asset_service.mark_skipped(db, asset, stage="understand", commit=False)
-    return {"skipped": reason, "hint": setup_hint(db, Decision(SKIP, reason))}
+    slot = "video_understanding" if step == "understand_video" else ""
+    # 转录的「无人声」是内容事实（no_speech），不能被通用的 skipped 覆盖。
+    if not (preserve_no_speech and is_transcribe_content_skip(reason)):
+        asset_service.mark_skipped(db, asset, stage=stage, commit=False)
+    return {"skipped": reason, "hint": setup_hint(db, Decision(SKIP, reason, slot))}
+
+
+def _understand_skip_out(db: Session, asset: MediaAsset, result) -> dict | None:
+    """把「平台跳过了理解」如实回给前端，并把素材状态标成 ``skipped``。"""
+    return _step_skip_out(db, asset, result, "understand_video", stage="understand")
 
 
 # 导出格式全集。**加新格式只改这一处**：``ExportRequest`` 校验它，
@@ -222,6 +237,61 @@ def _live_asset_or_404(db: Session, asset_id: int) -> MediaAsset:
     if asset is None:
         raise HTTPException(status_code=404, detail="素材不存在")
     return asset
+
+
+def _content_type_of(content: ContentItem | None) -> str:
+    """内容类型；缺失数据按历史默认 ``video`` 处理，与工作流引擎同一口径。"""
+    if content is None:
+        return "video"
+    value = (content.content_type or "video").strip().lower()
+    return value or "video"
+
+
+def _is_video_content(content: ContentItem | None) -> bool:
+    return _content_type_of(content) == "video"
+
+
+def _non_video_transcribe_out(db: Session, asset: MediaAsset) -> dict:
+    """非视频内容没有可转录的音视频：不建任务，也不覆盖已有的正文转录。
+
+    文章导入时正文就写在 ``Transcript`` 且 ``transcribe_status=done``；过去
+    手动「重新转录」会强制重跑 workflow，把完成步骤重置成 ``not_video``，
+    素材状态随之从 done 变成 skipped，阅读页的正文看起来像被清掉了。这里把
+    「内容不是视频」作为终态直接回答，并顺手修复历史上被误标成 skipped、
+    但实际已有正文的行。
+    """
+    from app.services.understand_dispatch import Decision, SKIP, setup_hint
+
+    if not _is_video_content(db.get(ContentItem, asset.content_id)):
+        transcript = db.scalar(
+            select(Transcript).where(Transcript.asset_id == asset.id).limit(1)
+        )
+        has_text = transcript is not None and bool((transcript.full_text or "").strip())
+        if asset.transcribe_status == "done":
+            pass
+        elif has_text:
+            asset_service.mark_done(db, asset, stage="transcribe", commit=False)
+            # 文本类内容的正文已经保存在 Transcript 里，等价于「内容已就绪」；
+            # 历史上被下载按钮误标成 skipped 的正文素材顺手补回 done。
+            if asset.download_status in ("skipped", "pending", ""):
+                asset_service.mark_done(db, asset, stage="download", commit=False)
+            events.publish(
+                "asset_status", {"asset_id": asset.id, "transcribe": "done"}, db=db
+            )
+            db.commit()
+        elif asset.transcribe_status != "no_speech":
+            asset_service.mark_skipped(db, asset, stage="transcribe", commit=False)
+            asset.error = ""
+            events.publish(
+                "asset_status", {"asset_id": asset.id, "transcribe": "skipped"}, db=db
+            )
+            db.commit()
+    return {
+        "job_id": None,
+        "run_id": None,
+        "skipped": SKIP_REASON_NOT_VIDEO,
+        "hint": setup_hint(db, Decision(SKIP, SKIP_REASON_NOT_VIDEO)),
+    }
 
 
 @router.get(
@@ -416,6 +486,7 @@ def get_asset(asset_id: int, db: Session = Depends(get_db)):
         "content": {
             "id": content.id,
             "platform": content.platform,
+            "content_type": _content_type_of(content),
             "title": content.title,
             "author_name": content.author_name,
             "author_id": content.author_id,
@@ -793,6 +864,9 @@ def list_comments(
 @router.post("/assets/{asset_id}/transcribe", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_transcribe(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
+    content = db.get(ContentItem, asset.content_id)
+    if content is not None and not _is_video_content(content):
+        return _non_video_transcribe_out(db, asset)
     from app.services.workflow_engine import WorkflowInputError, register_workflow
 
     try:
@@ -802,15 +876,47 @@ def enqueue_transcribe(asset_id: int, db: Session = Depends(get_db)):
     except WorkflowInputError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if result.queued_jobs:
+    skipped = _step_skip_out(
+        db, asset, result, "transcribe", stage="transcribe", preserve_no_speech=True
+    )
+    if result.queued_jobs and skipped is None:
         asset_service.mark_pending(db, asset, stage="transcribe", commit=False)
     db.commit()
-    return {"job_id": result.queued_jobs[0] if result.queued_jobs else None, "run_id": result.run.id}
+    return {
+        "job_id": result.queued_jobs[0] if result.queued_jobs else None,
+        "run_id": result.run.id,
+        **(skipped or {}),
+    }
 
 
 @router.post("/assets/{asset_id}/analyze", response_model=schemas.JobRefOut, dependencies=[Depends(require(Action.ASSET_MANAGE))])
 def enqueue_analyze(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
+    content = db.get(ContentItem, asset.content_id)
+    if content is not None and not _is_video_content(content):
+        transcript = db.scalar(
+            select(Transcript).where(Transcript.asset_id == asset.id).limit(1)
+        )
+        if transcript is None or not (transcript.full_text or "").strip():
+            # 非视频且没有正文（例如纯图片）：没有可做速览的文本，直接按
+            # empty_transcript 终态回答，不让入口校验报「尚未下载」让人以为能补。
+            from app.services.understand_dispatch import Decision, SKIP, setup_hint
+
+            if asset.analyze_status != "done":
+                asset_service.mark_skipped(db, asset, stage="analyze", commit=False)
+                asset.error = ""
+                events.publish(
+                    "asset_status",
+                    {"asset_id": asset_id, "analyze": "skipped"},
+                    db=db,
+                )
+                db.commit()
+            return {
+                "job_id": None,
+                "run_id": None,
+                "skipped": "empty_transcript",
+                "hint": setup_hint(db, Decision(SKIP, "empty_transcript")),
+            }
     from app.services.workflow_engine import WorkflowInputError, register_workflow
 
     # 顺序不能反：先登记任务，成功排队后才把素材标成 pending。反过来写时，
@@ -822,14 +928,14 @@ def enqueue_analyze(asset_id: int, db: Session = Depends(get_db)):
     except WorkflowInputError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    if result.queued_jobs:
+    skipped = _step_skip_out(db, asset, result, "analyze", stage="analyze")
+    if result.queued_jobs and skipped is None:
         asset_service.mark_pending(db, asset, stage="analyze", commit=False)
-    elif "analyze" in result.skipped_steps:
-        asset_service.mark_skipped(db, asset, stage="analyze", commit=False)
     db.commit()
     return {
         "job_id": result.queued_jobs[0] if result.queued_jobs else None,
         "run_id": result.run.id,
+        **(skipped or {}),
         **_ai_schedule_hold(db),
     }
 
@@ -838,21 +944,41 @@ def enqueue_analyze(asset_id: int, db: Session = Depends(get_db)):
 def enqueue_download(asset_id: int, db: Session = Depends(get_db)):
     asset = _live_asset_or_404(db, asset_id)
     content = db.get(ContentItem, asset.content_id)
-    quality = "best"
-    if content is not None:
-        from app.models import Subscription
+    if content is None:
+        raise HTTPException(status_code=404, detail="素材内容不存在")
+    if not _is_video_content(content):
+        # 文章等非视频内容没有可下载的视频本体：和 workflow 的 not_video 保持
+        # 同一语义，不建必然失败的下载任务，也不把素材留在 pending。
+        # 但文章导入时 download_status 已是 done（抓取即下载），不能因为用户
+        # 误点重新下载就把 done 抹成 skipped。
+        if asset.download_status not in ("done", "skipped"):
+            asset.download_status = "skipped"
+            asset.error = ""
+            events.publish("asset_status", {"asset_id": asset_id, "download": "skipped"}, db=db)
+            db.commit()
+        from app.services.understand_dispatch import Decision, SKIP, setup_hint
 
-        sub = (
-            db.get(Subscription, content.source_id)
-            if content.source_kind == "subscription" and content.source_id
-            else None
-        )
-        if sub is not None:
-            quality = sub.download_quality
+        return {
+            "job_id": None,
+            "skipped": SKIP_REASON_NOT_VIDEO,
+            "hint": setup_hint(db, Decision(SKIP, SKIP_REASON_NOT_VIDEO)),
+        }
+    if not (content.url or "").strip():
+        raise HTTPException(status_code=409, detail="内容缺少可下载 URL")
+    quality = "best"
+    from app.models import Subscription
+
+    sub = (
+        db.get(Subscription, content.source_id)
+        if content.source_kind == "subscription" and content.source_id
+        else None
+    )
+    if sub is not None:
+        quality = sub.download_quality
     job = enqueue(
         db,
         "download",
-        {"asset_id": asset_id, "url": content.url if content else "", "quality": quality},
+        {"asset_id": asset_id, "url": content.url, "quality": quality},
         commit=False,
     )
     # 先拿到 job（真正排进队列）再写 pending；写入与入队同一个事务提交。
@@ -876,20 +1002,58 @@ def enqueue_refresh_metrics(asset_id: int, db: Session = Depends(get_db)):
 def get_understanding(asset_id: int, db: Session = Depends(get_db)):
     """高级档视频理解结果；尚未生成时返回 status=pending（含素材当前状态）。"""
     asset = _live_asset_or_404(db, asset_id)
+    content = db.get(ContentItem, asset.content_id)
+    is_video = _is_video_content(content)
     row = db.scalar(select(VideoUnderstanding).where(VideoUnderstanding.asset_id == asset_id))
-    if row is None:
+    if row is None or (not is_video and row.status != "done"):
+        from app.services.workflow_engine import public_status
+
+        pipeline = public_status(db, asset_id)
+        step = next(
+            (s for s in ((pipeline or {}).get("steps") or []) if s["step"] == "understand_video"),
+            None,
+        )
+        if not is_video:
+            reason = (
+                (step.get("skip_reason") or "")
+                if step is not None and step["status"] == "skipped"
+                else ""
+            )
+            return {
+                "asset_id": asset_id,
+                "status": "skipped",
+                "skip_reason": reason or SKIP_REASON_NOT_VIDEO,
+                "process_tier": asset.process_tier,
+                "understand_status": asset.understand_status,
+                "error": "",
+            }
+        status = "pending"
+        skip_reason = ""
+        error = asset.error or ""
+        if step is not None and step["status"] == "skipped":
+            status = "skipped"
+            skip_reason = step.get("skip_reason") or ""
+            error = ""
+        elif asset.understand_status == "skipped":
+            status = "skipped"
+            skip_reason = (step.get("skip_reason") or "") if step is not None else ""
+            error = ""
+        elif asset.understand_status == "error":
+            status = "error"
         return {
             "asset_id": asset_id,
-            "status": "pending",
+            "status": status,
+            "skip_reason": skip_reason,
             "process_tier": asset.process_tier,
             "understand_status": asset.understand_status,
-            "error": asset.error or "",
+            "error": error,
         }
     return {
         "asset_id": asset_id,
         "status": row.status,
         "process_tier": asset.process_tier,
         "understand_status": asset.understand_status,
+        "skip_reason": "",
         "category": row.category,
         "category_confidence": row.category_confidence,
         "category_reason": row.category_reason,
@@ -1004,20 +1168,37 @@ def enqueue_breakdown(
 )
 def get_breakdown(asset_id: int, db: Session = Depends(get_db)):
     """读取爆款拆解报告；素材不存在 404，尚未生成返回 ``{"status":"pending"}``。"""
-    _live_asset_or_404(db, asset_id)
+    asset = _live_asset_or_404(db, asset_id)
     from app.services import breakdown_dispatch as dispatch_mod
     from app.services.workflow_engine import public_status
 
     pipeline = public_status(db, asset_id)
     row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
     if row is None or row.status != "done":
-        # 未生成 / 进行中 / 失败：给轻量状态（失败附 error 与认领信息），
-        # 不返回半成品报告。
+        # 未生成 / 进行中 / 失败 / 不适用：给轻量状态（失败附 error 与认领信息），
+        # 不返回半成品报告。步骤被平台跳过时以步骤为准，避免没有 row 时永远
+        # 显示 pending（例如文章、前置被跳过、没配模型）。
+        step = next(
+            (s for s in ((pipeline or {}).get("steps") or []) if s["step"] == "breakdown"),
+            None,
+        )
+        status = row.status if row is not None else "pending"
+        skip_reason = ""
+        error = (row.error or "") if row is not None else ""
+        if step is not None and step["status"] == "skipped":
+            status = "skipped"
+            skip_reason = step.get("skip_reason") or ""
+            error = ""
+        elif not _is_video_content(db.get(ContentItem, asset.content_id)):
+            status = "skipped"
+            skip_reason = SKIP_REASON_NOT_VIDEO
+            error = ""
         return {
             "claim": _claim_view(db, asset_id),
             "asset_id": asset_id,
-            "status": row.status if row is not None else "pending",
-            "error": (row.error or "") if row is not None else "",
+            "status": status,
+            "skip_reason": skip_reason,
+            "error": error,
             "pipeline": pipeline,
             "executor": dispatch_mod.current_executor(db),
         }
@@ -1041,6 +1222,9 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
         raise HTTPException(status_code=422, detail="tier 仅支持 basic / advanced")
 
     if tier == "basic":
+        content = db.get(ContentItem, asset.content_id)
+        if content is not None and not _is_video_content(content):
+            return {**_non_video_transcribe_out(db, asset), "tier": tier}
         from app.services.workflow_engine import WorkflowInputError, register_workflow
 
         try:
@@ -1050,7 +1234,10 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
         except WorkflowInputError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        if result.queued_jobs:
+        skipped = _step_skip_out(
+            db, asset, result, "transcribe", stage="transcribe", preserve_no_speech=True
+        )
+        if result.queued_jobs and skipped is None:
             asset_service.mark_pending(db, asset, stage="transcribe", commit=False)
         # 记录「普通」档（不得把已完成的「高级」降级回 basic）。
         if asset.process_tier != "advanced":
@@ -1060,6 +1247,7 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
             "job_id": result.queued_jobs[0] if result.queued_jobs else None,
             "run_id": result.run.id,
             "tier": tier,
+            **(skipped or {}),
         }
 
     payload: dict = {"asset_id": asset_id}
@@ -1082,7 +1270,7 @@ def enqueue_process(asset_id: int, body: ProcessRequest, db: Session = Depends(g
     except WorkflowInputError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     skipped = _understand_skip_out(db, asset, result)
-    if result.queued_jobs:
+    if result.queued_jobs and skipped is None:
         asset_service.mark_pending(db, asset, stage="understand", commit=False)
     db.commit()
     return {
@@ -1122,7 +1310,7 @@ def enqueue_reclassify(
     except WorkflowInputError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     skipped = _understand_skip_out(db, asset, result)
-    if result.queued_jobs:
+    if result.queued_jobs and skipped is None:
         asset_service.mark_pending(db, asset, stage="understand", commit=False)
     db.commit()
     return {

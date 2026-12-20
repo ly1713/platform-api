@@ -14,16 +14,24 @@
 - 本模块只负责"开关状态"，不在这里发起拉取；"是否真的同步了"看 sync_run（含 updated）。
 """
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core import search_guard
 from app.core.crypto import decrypt_credential
 from app.db import get_db
 from app.core.db_ops import commit_or_conflict
 from app.models import PlatformAccount, Subscription
 from app.modules import get_adapter
+from app.modules.platform_http import (
+    PlatformApiError,
+    PlatformAuthError,
+    PlatformRateLimitError,
+)
 from app.services.subscription_service import get_or_create_singleton, get_singleton
 from app import schemas
 from app.core.authz import Action, require
@@ -174,11 +182,63 @@ async def update_switch(account_id: int, key: str, body: SwitchIn, db: Session =
     sub = _singleton_sub(db, account.id, key)
     if sub is None:
         # 收藏是"整个账号"级别的单例源，remote_id 由平台决定（抖音为 sec_user_id）。
+        if account.is_system or account.status not in ("active", "unchecked"):
+            raise HTTPException(status_code=422, detail="账号已停用、系统账号或不可用")
+        if not bool(account.sync_enabled):
+            from app.services.account_state import SILENT_MESSAGE
+
+            raise HTTPException(status_code=409, detail=SILENT_MESSAGE)
         if account.credential is None:
             raise HTTPException(status_code=400, detail="账号未录入凭证，请先在账号中心登录")
+        remain = search_guard.active_cooldown_remaining(db, account.platform, account.id)
+        if remain > 0:
+            raise HTTPException(
+                status_code=429,
+                detail=f"平台风控冷却中，约 {max(1, remain // 60)} 分钟后可再试",
+                headers={"Retry-After": str(remain)},
+            )
         adapter = get_adapter(account.platform)
         credential = decrypt_credential(account.credential.ciphertext)
-        sources = await adapter.list_sources(credential, key)
+        try:
+            sources = await adapter.list_sources(credential, key)
+        except PlatformAuthError as exc:
+            account.status = "expired"
+            account.status_message = str(exc)[:512]
+            account.last_checked_at = datetime.utcnow()
+            db.commit()
+            raise HTTPException(
+                status_code=409,
+                detail=f"账号登录态已失效，请重新登录：{exc}",
+            ) from exc
+        except PlatformRateLimitError as exc:
+            kind = search_guard.classify_search_failure(exc)
+            remain = search_guard.record_risk_cooldown(
+                db, account.platform, account.id, op="sources", kind=kind
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=429 if kind == "rate_limit" else 503,
+                detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
+                headers={"Retry-After": str(remain)},
+            ) from exc
+        except PlatformApiError as exc:
+            raise HTTPException(
+                status_code=503 if exc.retryable else 422,
+                detail=f"拉取订阅源失败：{exc}",
+            ) from exc
+        except Exception as exc:  # noqa: BLE001
+            kind = search_guard.classify_search_failure(exc)
+            if kind in ("risk", "rate_limit"):
+                remain = search_guard.record_risk_cooldown(
+                    db, account.platform, account.id, op="sources", kind=kind
+                )
+                db.commit()
+                raise HTTPException(
+                    status_code=429 if kind == "rate_limit" else 503,
+                    detail=f"平台风控：{exc}（已冷却约 {max(1, remain // 60)} 分钟）",
+                    headers={"Retry-After": str(remain)},
+                ) from exc
+            raise HTTPException(status_code=502, detail=f"拉取订阅源失败：{exc}") from exc
         if not sources:
             raise HTTPException(status_code=400, detail=f"未取到「{_KIND_LABELS[key][0]}」的来源标识，请稍后重试")
         remote_id = str(sources[0].get("remote_id") or "").strip()

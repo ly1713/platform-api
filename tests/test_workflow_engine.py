@@ -486,3 +486,45 @@ def test_runner_releases_next_step_only_after_success(_engine, monkeypatch):
 
 def _unexpected():
     raise AssertionError("downstream handler must not run in the same runner turn")
+
+
+def test_park_external_fallback_only_touches_active_run(session):
+    """按 asset_id 兜底找步骤时，不能命中已结束的旧 run 里的 external 步骤。"""
+    from app.services import workflow_engine
+
+    _content, asset = _asset(session)
+    old_run = PipelineRun(asset_id=asset.id, status="cancelled")
+    session.add(old_run)
+    session.flush()
+    old_step = PipelineStep(
+        run_id=old_run.id, step="breakdown", status="external", job_id=None
+    )
+    session.add(old_step)
+    session.commit()
+
+    assert (
+        workflow_engine.park_external(
+            session, asset_id=asset.id, step="breakdown"
+        )
+        is None
+    )
+    session.refresh(old_step)
+    assert old_step.status == "external"
+
+    active_run = PipelineRun(asset_id=asset.id, status="running")
+    session.add(active_run)
+    session.flush()
+    active_step = PipelineStep(
+        run_id=active_run.id, step="breakdown", status="ready", job_id=None
+    )
+    session.add(active_step)
+    session.commit()
+
+    parked = workflow_engine.park_external(
+        session, asset_id=asset.id, step="breakdown"
+    )
+
+    assert parked is not None
+    assert parked.id == active_step.id
+    assert parked.status == "external"
+    assert parked.job_id is None

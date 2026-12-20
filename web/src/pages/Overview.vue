@@ -81,6 +81,7 @@
     <div class="ov-sub">
       <span><b>{{ num(todayCrawled) }}</b> 今日入库</span>
       <span><b>{{ num(processing.understood) }}</b> 已视频理解</span>
+      <span><b>{{ num(processing.no_speech) }}</b> 无人声</span>
       <span><b>{{ num(storageRoots.length) }}</b> 存储根</span>
       <span class="ov-sub-root" :title="storageRootText">{{ storageRootText }}</span>
     </div>
@@ -115,6 +116,7 @@
               <th style="text-align: right">视频</th>
               <th style="text-align: right">文章</th>
               <th style="text-align: right">已转录</th>
+              <th style="text-align: right">无人声</th>
               <th style="text-align: right">已判类</th>
               <th style="text-align: right">占用</th>
             </tr>
@@ -130,6 +132,7 @@
               <td class="num">{{ num(p.video) }}</td>
               <td class="num">{{ num(p.article) }}</td>
               <td class="num">{{ num(p.transcribed) }}</td>
+              <td class="num">{{ num(p.no_speech) }}</td>
               <td class="num">{{ num(p.categorized) }}</td>
               <td class="num">{{ bytes(storageByPlatform[p.platform] || 0) }}</td>
             </tr>
@@ -307,6 +310,7 @@ const platforms = ref<DashboardPlatform[]>([])
 const categories = ref<DashboardCategory[]>([])
 const processing = ref<DashboardSummary['processing']>({
   transcribed: 0,
+  no_speech: 0,
   understood: 0,
   pending: 0,
   failed: 0,

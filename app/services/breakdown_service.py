@@ -497,7 +497,9 @@ async def run_breakdown(
         )
         parsed = result.get("data") or {}
         if not isinstance(parsed, dict):
-            raise ValueError("拆解返回不是 JSON 对象")
+            from app.modules.breakdown import BreakdownFormatError
+
+            raise BreakdownFormatError("拆解返回不是 JSON 对象")
 
         row.score = _clamp_score(parsed.get("score"))
         row.verdict = _str_or_empty(parsed.get("verdict"))
@@ -540,12 +542,26 @@ async def run_breakdown(
         return row
     except Exception as exc:
         db.rollback()
-        row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
-        if row is None:
-            row = ViralBreakdown(asset_id=asset_id)
-            db.add(row)
-        row.status = "error"
-        row.error = str(exc)[:512]
-        events.publish("breakdown_status", {"asset_id": asset_id, "status": "error"}, db=db)
-        db.commit()
+        if _breakdown_failure_is_terminal(exc):
+            row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
+            if row is None:
+                row = ViralBreakdown(asset_id=asset_id)
+                db.add(row)
+            row.status = "error"
+            row.error = str(exc)[:512]
+            events.publish("breakdown_status", {"asset_id": asset_id, "status": "error"}, db=db)
+            db.commit()
+        else:
+            # 可重试失败：行保持 doing，由重试或最终终态结算决定结果。
+            logger.info("爆款拆解失败（可重试），保持处理中: %s", exc)
         raise
+
+
+def _breakdown_failure_is_terminal(exc: BaseException) -> bool:
+    """该异常是否确定不会靠自动重试恢复。"""
+    from app.modules.breakdown import BreakdownFormatError
+    from app.services.model_access_service import ModelCallError
+
+    if isinstance(exc, ModelCallError):
+        return not exc.retryable
+    return isinstance(exc, (BreakdownInputError, BreakdownFormatError))

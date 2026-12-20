@@ -12,8 +12,14 @@ import pytest
 from app.services import breakdown_claim as claim_svc
 
 
-def _seed(session):
-    from app.models import ContentItem, MediaAsset
+def _seed(session, *, parked=True, run_status="running"):
+    from app.models import (
+        ContentItem,
+        MediaAsset,
+        PipelineRun,
+        PipelineStep,
+        ViralBreakdown,
+    )
 
     c = ContentItem(
         account_id=1, platform="douyin", external_id="c1", content_type="video", author_id="A"
@@ -22,11 +28,27 @@ def _seed(session):
     session.flush()
     a = MediaAsset(content_id=c.id, relative_path="d/1", video_file="v.mp4", download_status="done")
     session.add(a)
+    session.flush()
+    if parked:
+        run = PipelineRun(asset_id=a.id, status=run_status)
+        session.add(run)
+        session.flush()
+        session.add(
+            PipelineStep(
+                run_id=run.id,
+                step="breakdown",
+                status="external",
+                depends_on=["transcribe", "understand_video"],
+                payload={"asset_id": a.id},
+            )
+        )
+        session.add(ViralBreakdown(asset_id=a.id, status="pending"))
     session.commit()
     return a
 
 
-# ``_ensure_breakdown_row`` 会建行，所以这里不需要预先插入 ViralBreakdown。
+# ``_ensure_breakdown_row`` 会建行；这里预置 external 步骤，因为认领只允许
+# 「活动运行里停在 external 的拆解步骤」。
 
 
 def test_claim_creates_lease_with_token(session):
@@ -141,3 +163,37 @@ def test_expired_claims_lists_only_live_tokens(session):
 def test_claim_on_missing_asset_raises(session):
     with pytest.raises(claim_svc.ClaimConflict):
         claim_svc.claim_breakdown(session, 9999, agent_name="a1")
+
+
+def test_claim_requires_external_step(session):
+    """不在活动运行的 external 步骤中：拒绝认领，避免与平台内部处理抢写报告。"""
+    a = _seed(session, parked=False)
+    with pytest.raises(claim_svc.ClaimConflict, match="等待外部拆解"):
+        claim_svc.claim_breakdown(session, a.id, agent_name="a1")
+
+
+def test_claim_rejected_after_run_cancelled(session):
+    a = _seed(session, parked=True, run_status="cancelled")
+    with pytest.raises(claim_svc.ClaimConflict, match="等待外部拆解"):
+        claim_svc.claim_breakdown(session, a.id, agent_name="a1")
+
+
+def test_reconcile_skips_claim_when_external_step_is_gone(session):
+    """运行被取消后，迟到的过期认领只清 token，不得把报告/步骤改回 pending 或兜底。"""
+    from app.models import PipelineRun, ViralBreakdown
+
+    a = _seed(session)
+    claim, _ = claim_svc.claim_breakdown(session, a.id, agent_name="a1")
+    run = session.query(PipelineRun).filter_by(asset_id=a.id).one()
+    run.status = "cancelled"
+    session.commit()
+    claim.lease_until = datetime.utcnow() - timedelta(minutes=1)
+    session.commit()
+
+    out = claim_svc.reconcile_claims(session)
+
+    assert out == {"released": 0, "exhausted": 0, "fallback": 0}
+    session.refresh(claim)
+    assert claim.lease_token == ""
+    row = session.query(ViralBreakdown).filter_by(asset_id=a.id).one()
+    assert row.status == "doing"  # 不再被改回 pending

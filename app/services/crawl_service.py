@@ -32,6 +32,15 @@ from app.modules import crawler
 from app.modules.platform_http import PlatformAuthError, PlatformRateLimitError
 from app.services import content_service, foundation
 from app.domain.metrics import normalize_metrics
+from app.domain.runs import (
+    AUTH_EXPIRED_ERROR_PREFIX,
+    RATE_LIMIT_ERROR_PREFIX,
+    RUN_ERROR,
+    RUN_RUNNING,
+    RUN_SKIPPED,
+    RUN_SUCCESS,
+    item_failure_status,
+)
 
 
 def _eligible_crawl_accounts(db: Session, platform: str) -> list[PlatformAccount]:
@@ -398,19 +407,9 @@ async def search_platform(
                 ) from exc
 
             if kind in ("risk", "rate_limit"):
-                cooldown = (
-                    settings.search_risk_cooldown_seconds
-                    if kind == "risk"
-                    else settings.search_rate_limit_cooldown_seconds
+                remain = search_guard.record_risk_cooldown(
+                    db, platform, account.id, op="search", kind=kind
                 )
-                remain = search_guard.set_cooldown_at_least(
-                    db, search_guard.platform_risk_key(platform), cooldown
-                )
-                for key in search_guard.account_cooldown_keys(platform, account.id):
-                    remain = max(
-                        remain,
-                        search_guard.set_cooldown_at_least(db, key, cooldown),
-                    )
                 db.commit()
                 minutes = max(1, math.ceil(remain / 60))
                 if kind == "risk":
@@ -565,7 +564,7 @@ async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None
     run = CrawlRun(
         task_id=task.id,
         job_id=job_id,
-        status="running",
+        status=RUN_RUNNING,
         started_at=now,
         heartbeat_at=now,
     )
@@ -579,7 +578,50 @@ async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None
 
     if account is None:
         want = f"指定的账号 #{task.account_id}" if task.account_id else "该平台没有可用的 active 账号"
-        return _finish(db, run, "error", error=f"没有可用于采集的账号：{want}")
+        return _finish(db, run, RUN_SKIPPED, error=f"没有可用于采集的账号：{want}")
+
+    # 统一冷却闸门：平台级或账号级命中风控/限流后，采集任务不再出站。
+    # 自动选号时优先换一个未冷却的账号；全部冷却或指定账号冷却则记失败并延后。
+    platform_remain = search_guard.platform_cooldown_remaining(db, task.platform)
+    if platform_remain > 0:
+        minutes = max(1, math.ceil(platform_remain / 60))
+        return _finish(
+            db,
+            run,
+            RUN_ERROR,
+            error=f"{RATE_LIMIT_ERROR_PREFIX}平台 {task.platform} 处于风控冷却中，约 {minutes} 分钟后恢复",
+        )
+    account_remain = search_guard.account_cooldown_remaining(db, task.platform, account.id)
+    if account_remain > 0 and task.account_id is None:
+        usable = [
+            a
+            for a in _eligible_crawl_accounts(db, task.platform)
+            if a.id != account.id
+            and search_guard.account_cooldown_remaining(db, task.platform, a.id) <= 0
+        ]
+        if usable:
+            random.shuffle(usable)
+            usable.sort(
+                key=lambda a: (
+                    a.last_crawl_used_at is not None,
+                    a.last_crawl_used_at or datetime.min,
+                )
+            )
+            account = usable[0]
+            run.account_id = account.id
+            db.commit()
+            account_remain = 0
+    if account_remain > 0:
+        minutes = max(1, math.ceil(account_remain / 60))
+        return _finish(
+            db,
+            run,
+            RUN_ERROR,
+            error=(
+                f"{RATE_LIMIT_ERROR_PREFIX}账号 #{account.id} 处于风控冷却中，"
+                f"约 {minutes} 分钟后恢复"
+            ),
+        )
 
     try:
         cookie = _account_cookie(account)
@@ -595,42 +637,79 @@ async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None
         account.status = "expired"
         account.status_message = str(exc)[:512]
         account.last_checked_at = datetime.utcnow()
-        return _finish(db, run, "error", error=f"账号登录态已失效，请重新登录：{exc}")
-    except PlatformRateLimitError as exc:
-        from app.core import fetch_cache
-
-        fetch_cache.set_cooldown(db, f"cooldown:{task.platform}:{account.id}:crawl")
-        # 搜索与采集共用平台级风控冷却：采集撞风控后，搜索也不要继续打同一平台。
-        search_guard.set_cooldown_at_least(
-            db,
-            search_guard.platform_risk_key(task.platform),
-            settings.search_risk_cooldown_seconds,
-        )
-        return _finish(db, run, "error", error=f"平台风控冷却：{exc}")
+        return _finish(db, run, RUN_ERROR, error=f"{AUTH_EXPIRED_ERROR_PREFIX}{exc}")
     except Exception as exc:  # noqa: BLE001 抓取异常不应让平台崩
-        return _finish(db, run, "error", error=f"抓取失败: {exc}")
+        kind = search_guard.classify_search_failure(exc)
+        if kind == "auth":
+            account.status = "expired"
+            account.status_message = str(exc)[:512]
+            account.last_checked_at = datetime.utcnow()
+            return _finish(db, run, RUN_ERROR, error=f"{AUTH_EXPIRED_ERROR_PREFIX}{exc}")
+        if kind in ("risk", "rate_limit"):
+            search_guard.record_risk_cooldown(
+                db, task.platform, account.id, op="crawl", kind=kind
+            )
+            db.commit()
+            return _finish(db, run, RUN_ERROR, error=f"{RATE_LIMIT_ERROR_PREFIX}{exc}")
+        return _finish(db, run, RUN_ERROR, error=f"抓取失败: {exc}")
 
     added = 0
+    attempted = 0
+    failed = 0
+    first_failure = ""
     touched: list[ContentItem] = []
     for item in items:
-        if (
-            task.min_play
-            and item.get("metrics", {}).get("play") is not None
-            and item["metrics"]["play"] < task.min_play
-        ):
+        try:
+            if task.min_play:
+                metrics = item.get("metrics") if isinstance(item, dict) else None
+                play = metrics.get("play") if isinstance(metrics, dict) else None
+                if play is not None and play < task.min_play:
+                    continue
+        except Exception as exc:  # noqa: BLE001 脏条目的门槛判断失败也只算该条失败
+            attempted += 1
+            failed += 1
+            if not first_failure:
+                first_failure = f"min_play 判断失败: {exc}"
+            logging.getLogger("platform.crawl").exception("单条采集结果门槛判断失败，已跳过")
             continue
-        content, is_new = _upsert(db, task, item, account.id if account else None)
-        _persist_foundation(db, task.platform, "crawl", content, item)
-        _record_metric(db, content, item)
+        attempted += 1
+        try:
+            # 单条隔离：坏条目只回滚自己的保存点，已入库条目和任务继续推进。
+            with db.begin_nested():
+                content, is_new = _upsert(db, task, item, account.id if account else None)
+                _persist_foundation(db, task.platform, "crawl", content, item)
+                _record_metric(db, content, item)
+                if is_new and task.to_candidate and content.content_type == "video":
+                    _ensure_download(db, content)
+        except Exception as exc:  # noqa: BLE001 单条数据错误必须隔离
+            failed += 1
+            if not first_failure:
+                ext = item.get("external_id") if isinstance(item, dict) else ""
+                first_failure = f"{ext or '?'}: {exc}"
+            logging.getLogger("platform.crawl").exception(
+                "单条采集结果入库失败，已跳过（external_id=%s）",
+                item.get("external_id") if isinstance(item, dict) else "?",
+            )
+            continue
         touched.append(content)
         if is_new:
             added += 1
-            if task.to_candidate and content.content_type == "video":
-                _ensure_download(db, content)
+    failure_status, failure_error = item_failure_status(attempted, failed, first_failure)
+    if failure_status == RUN_ERROR:
+        return _finish(
+            db,
+            run,
+            RUN_ERROR,
+            fetched=len(items),
+            added=added,
+            error=failure_error,
+        )
     task.last_run_at = datetime.utcnow()
     if account is not None:
         account.last_crawl_used_at = datetime.utcnow()
-    events.publish("crawl_done", {"task_id": task.id, "added": added}, db=db)
+    events.publish(
+        "crawl_done", {"task_id": task.id, "added": added, "failed": failed}, db=db
+    )
     db.commit()
     # 评论富集：动态门控后入队（不阻塞，worker 抓）。指标快照已在上方 commit，门控才读得到。
     from app.core.comment_settings import get_comment_settings
@@ -657,7 +736,9 @@ async def run_crawl_task(db: Session, task_id: int, *, job_id: int | None = None
     except Exception:  # noqa: BLE001 分档加工是增强项，失败不得翻转本次采集的成功状态
         db.rollback()
         logging.getLogger("platform.crawl").exception("分档入队失败，已忽略（不影响本次采集）")
-    return _finish(db, run, "success", fetched=len(items), added=added)
+    return _finish(
+        db, run, RUN_SUCCESS, fetched=len(items), added=added, error=failure_error
+    )
 
 
 def _upsert(

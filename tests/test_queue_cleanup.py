@@ -9,7 +9,16 @@ from datetime import datetime
 
 from sqlalchemy import select
 
-from app.models import Alert, JobQueue, MediaAsset, PipelineRun, PipelineStep, SyncRun
+from app.models import (
+    Alert,
+    CrawlRun,
+    CrawlTask,
+    JobQueue,
+    MediaAsset,
+    PipelineRun,
+    PipelineStep,
+    SyncRun,
+)
 
 
 def _failed_job(db, job_type="download", payload=None, error="boom"):
@@ -179,6 +188,24 @@ def test_download_asset_stuck_in_pending_is_marked_failed(session):
     assert result["settled"]["media_asset"] == 1
 
 
+def test_download_asset_stuck_in_downloading_is_marked_failed(session):
+    """handler 真正写入的进行中状态是 downloading，也必须被清理收尾。"""
+    from app.services.queue_cleanup import dismiss_failed
+
+    asset = _asset(session)
+    asset.download_status = "downloading"
+    job = _failed_job(session, job_type="download", payload={"asset_id": asset.id})
+    session.commit()
+
+    result = dismiss_failed(session)
+
+    session.expire_all()
+    row = session.get(MediaAsset, asset.id)
+    assert row.download_status == "error"
+    assert "清理" in row.error
+    assert result["settled"]["media_asset"] == 1
+
+
 def test_finished_download_asset_is_not_touched(session):
     """已经下好的素材不能因为清掉一条失败任务就被改坏。"""
     from app.services.queue_cleanup import dismiss_failed
@@ -287,3 +314,70 @@ def test_dismissed_jobs_disappear_from_the_default_queue_listing(session):
     # 但按 status 精确筛 "error" 时也不该出现
     errors = session.scalars(select(JobQueue).where(JobQueue.status == "error")).all()
     assert errors == []
+
+
+def test_dismiss_jobs_cancels_active_crawl_job_and_settles_run(session):
+    """删除采集任务时取消活跃 job：置 dismissed、写取消原因、收尾 CrawlRun。"""
+    from app.services.queue_cleanup import dismiss_jobs
+
+    task = CrawlTask(platform="xhs", keyword="k", enabled=True)
+    session.add(task)
+    session.flush()
+    job = JobQueue(
+        job_type="crawl",
+        payload={"task_id": task.id},
+        status="running",
+        dedup_key=f"crawl:{task.id}",
+        locked_at=datetime.utcnow(),
+        heartbeat_at=datetime.utcnow(),
+    )
+    session.add(job)
+    session.flush()
+    run = CrawlRun(
+        task_id=task.id,
+        job_id=job.id,
+        status="running",
+        started_at=datetime.utcnow(),
+        heartbeat_at=datetime.utcnow(),
+    )
+    session.add(run)
+    session.commit()
+
+    result = dismiss_jobs(
+        session,
+        [job],
+        reason="采集任务已删除，任务已取消",
+        fill_error=True,
+    )
+
+    assert result["dismissed"] == 1
+    assert result["settled"]["crawl_run"] == 1
+    session.expire_all()
+    row = session.get(JobQueue, job.id)
+    assert row.status == "dismissed"
+    assert row.error == "采集任务已删除，任务已取消"
+    assert row.dedup_key is None
+    assert row.locked_at is None
+    assert row.heartbeat_at is None
+    crawl_run = session.get(CrawlRun, run.id)
+    assert crawl_run.status == "error"
+    assert crawl_run.error == "采集任务已删除，任务已取消"
+    assert crawl_run.finished_at is not None
+    assert crawl_run.heartbeat_at is None
+
+
+def test_dismiss_jobs_keeps_existing_error_and_skips_already_dismissed(session):
+    from app.services.queue_cleanup import dismiss_jobs
+
+    queued = JobQueue(job_type="crawl", payload={"task_id": 1}, status="queued")
+    already = JobQueue(job_type="crawl", payload={"task_id": 1}, status="dismissed")
+    session.add_all([queued, already])
+    session.commit()
+
+    result = dismiss_jobs(session, [queued, already], fill_error=True)
+
+    assert result["dismissed"] == 1
+    session.expire_all()
+    assert session.get(JobQueue, queued.id).status == "dismissed"
+    assert session.get(JobQueue, queued.id).error
+    assert session.get(JobQueue, already.id).status == "dismissed"

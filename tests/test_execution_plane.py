@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
-from app.domain.jobs import JobOutcome, RetryClass
+from app.domain.jobs import JobFinalOutcome, JobOutcome, RetryClass
 from app.models import (
     AccountCredential,
     AiModel,
@@ -312,7 +312,7 @@ def test_real_sync_service_error_marks_job_error_not_done(_engine, monkeypatch):
 
     Session = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     db = Session()
-    # No credential is attached, so the real sync service returns an error run.
+    # No credential is attached, so the real sync service records a skipped run.
     acc = PlatformAccount(platform="bilibili", display_name="a", status="active")
     db.add(acc)
     db.flush()
@@ -336,8 +336,11 @@ def test_real_sync_service_error_marks_job_error_not_done(_engine, monkeypatch):
     db = Session()
     job = db.scalar(select(JobQueue))
     run = db.scalar(select(SyncRun).where(SyncRun.subscription_id == sub_id))
-    assert job.status == "error" and "凭证" in job.error
-    assert run is not None and run.status == "error" and run.job_id == job.id
+    # 未录凭证是配置事实，不是故障：job 成功结束并带跳过原因，不重试不告警。
+    assert job.status == "done"
+    assert job.error in (None, "")
+    assert run is not None and run.status == "skipped" and run.job_id == job.id
+    assert "凭证" in (run.error or "")
     db.close()
 
 
@@ -361,8 +364,10 @@ def test_real_crawl_service_error_marks_job_error_not_done(_engine, monkeypatch)
     db = Session()
     job = db.scalar(select(JobQueue))
     run = db.scalar(select(CrawlRun).where(CrawlRun.task_id == task_id))
-    assert job.status == "error" and "账号" in job.error
-    assert run is not None and run.status == "error" and run.job_id == job.id
+    assert job.status == "done"
+    assert job.error in (None, "")
+    assert run is not None and run.status == "skipped" and run.job_id == job.id
+    assert "账号" in (run.error or "")
     db.close()
 
 
@@ -432,3 +437,143 @@ def test_model_attempt_owned_by_live_job_is_left_running(session):
     assert reconcile_runs(session, older_than_minutes=30) == {}
     session.refresh(row)
     assert row.status == "running"
+
+
+def test_finalize_job_never_revives_a_dismissed_job(session):
+    """已取消（dismissed）的任务迟到结算：不改状态、不清取消原因、不投影业务。"""
+    from app.core import queue
+    from app.models import EventOutbox
+
+    acc = _account(session)
+    content = ContentItem(
+        account_id=acc.id,
+        platform="bilibili",
+        external_id="dismissed-1",
+        content_type="video",
+        title="x",
+        url="https://example.test/v",
+    )
+    session.add(content)
+    session.flush()
+    asset = MediaAsset(content_id=content.id, download_status="pending")
+    session.add(asset)
+    session.flush()
+    failed_job = JobQueue(
+        job_type="download",
+        payload={"asset_id": asset.id},
+        status="dismissed",
+        error="采集任务已删除，任务已取消",
+        attempts=1,
+        max_attempts=3,
+    )
+    succeeded_job = JobQueue(
+        job_type="download",
+        payload={"asset_id": asset.id},
+        status="dismissed",
+        error="采集任务已删除，任务已取消",
+        attempts=1,
+        max_attempts=3,
+    )
+    session.add_all([failed_job, succeeded_job])
+    session.commit()
+    before_events = session.query(EventOutbox).filter_by(event="job_finished").count()
+
+    returned = queue.finalize_job(
+        session,
+        failed_job,
+        JobFinalOutcome.FAILED,
+        error="late worker failure",
+        retry=True,
+    )
+    returned_ok = queue.finalize_job(
+        session,
+        succeeded_job,
+        JobFinalOutcome.SUCCEEDED,
+        outputs={"ignored": True},
+    )
+    session.commit()
+    session.expire_all()
+
+    assert returned is JobFinalOutcome.FAILED
+    assert returned_ok is JobFinalOutcome.SUCCEEDED
+    for job_id in (failed_job.id, succeeded_job.id):
+        row = session.get(JobQueue, job_id)
+        assert row.status == "dismissed"
+        assert row.error == "采集任务已删除，任务已取消"
+        assert row.attempts == 1
+        assert row.locked_at is None
+        assert row.heartbeat_at is None
+    # 迟到失败不能把素材写成 error，迟到成功也不能写 done
+    assert session.get(MediaAsset, asset.id).download_status == "pending"
+    after_events = session.query(EventOutbox).filter_by(event="job_finished").count()
+    assert after_events == before_events
+
+
+def test_finalize_failure_propagates_real_error_to_sync_run(session):
+    """同步任务终态失败时，SyncRun 要拿到真实失败原因而不是笼统的「超时」。"""
+    from app.core import queue
+
+    acc = _account(session)
+    sub = _subscription(session, acc)
+    job = JobQueue(
+        job_type="sync",
+        payload={"subscription_id": sub.id},
+        status="running",
+        attempts=1,
+        max_attempts=1,
+    )
+    session.add(job)
+    session.flush()
+    run = SyncRun(
+        subscription_id=sub.id,
+        job_id=job.id,
+        status="running",
+        started_at=datetime.utcnow(),
+        heartbeat_at=datetime.utcnow(),
+    )
+    session.add(run)
+    session.commit()
+
+    queue.finalize_job(
+        session,
+        job,
+        JobFinalOutcome.FAILED,
+        error="上游 HTTP 502：origin timeout",
+        retry=False,
+    )
+    session.expire_all()
+
+    row = session.get(SyncRun, run.id)
+    assert row.status == "error"
+    assert "上游 HTTP 502：origin timeout" in row.error
+    assert "可重新触发" in row.error
+    assert row.finished_at is not None
+    assert row.heartbeat_at is None
+
+
+def test_reconcile_terminal_run_falls_back_when_no_error_text(session):
+    from app.services.run_reconciler import reconcile_terminal_run
+
+    task = CrawlTask(platform="xhs", keyword="k", enabled=True)
+    session.add(task)
+    session.flush()
+    run = CrawlRun(
+        task_id=task.id,
+        job_id=424242,
+        status="running",
+        started_at=datetime.utcnow(),
+        heartbeat_at=datetime.utcnow(),
+    )
+    session.add(run)
+    session.commit()
+
+    changed = reconcile_terminal_run(
+        session, "crawl", {}, job_id=424242, error=""
+    )
+
+    assert changed is True
+    session.refresh(run)
+    assert run.status == "error"
+    assert "运行超时" in run.error
+    assert run.finished_at is not None
+    assert run.heartbeat_at is None

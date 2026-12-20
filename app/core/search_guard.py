@@ -103,16 +103,32 @@ def save_search_cache(db: Session, key: str, payload: dict) -> None:
 # ---------------- 冷却 ----------------
 
 
+#: 账号级冷却的读侧 key 集合。除各操作自己的 key 外还包含 ``all``：
+#: 任何入口（搜索/采集/订阅同步/关注列表/评论/指标）命中风控或限流后写
+#: ``all``，所有出站调用都按同一个账号冷却期统一拦截，避免换入口绕过冷却。
+_ACCOUNT_COOLDOWN_OPS = (
+    "all",
+    "search",
+    "crawl",
+    "videos",
+    "followings",
+    "sources",
+    "comments",
+    "metrics",
+    "download",
+)
+
+
 def platform_risk_key(platform: str) -> str:
     return f"cooldown:platform:{platform}:risk"
 
 
+def account_cooldown_key(platform: str, account_id: int, op: str = "all") -> str:
+    return f"cooldown:{platform}:{account_id}:{op}"
+
+
 def account_cooldown_keys(platform: str, account_id: int) -> list[str]:
-    return [
-        f"cooldown:{platform}:{account_id}:search",
-        f"cooldown:{platform}:{account_id}:crawl",
-        f"cooldown:{platform}:{account_id}:videos",
-    ]
+    return [account_cooldown_key(platform, account_id, op) for op in _ACCOUNT_COOLDOWN_OPS]
 
 
 def platform_cooldown_remaining(db: Session, platform: str) -> int:
@@ -126,6 +142,14 @@ def account_cooldown_remaining(db: Session, platform: str, account_id: int) -> i
     )
 
 
+def active_cooldown_remaining(db: Session, platform: str, account_id: int | None) -> int:
+    """该平台（以及指定账号）当前还剩多少秒冷却；平台级与账号级取最大值。"""
+    remain = platform_cooldown_remaining(db, platform)
+    if account_id is not None:
+        remain = max(remain, account_cooldown_remaining(db, platform, account_id))
+    return remain
+
+
 def set_cooldown_at_least(db: Session, key: str, seconds: int) -> int:
     """只延长不缩短已有冷却；返回设置后的剩余秒数。"""
     seconds = max(1, int(seconds))
@@ -134,6 +158,38 @@ def set_cooldown_at_least(db: Session, key: str, seconds: int) -> int:
         fetch_cache.set_cooldown(db, key, seconds=seconds)
         return seconds
     return existing
+
+
+def record_risk_cooldown(
+    db: Session,
+    platform: str,
+    account_id: int | None = None,
+    *,
+    op: str | None = None,
+    kind: str = "risk",
+    seconds: int | None = None,
+) -> int:
+    """统一记录一次风控/限流冷却，返回本次后最长的剩余秒数。
+
+    - 平台级 key：整个平台暂停出站（不换账号硬试）；
+    - 账号级 ``all`` key：该账号所有入口（搜索/采集/同步/关注/评论/指标）都看到；
+    - 操作级 key（如 ``search``/``crawl``）保留可读性与旧数据兼容。
+    """
+    if seconds is None:
+        seconds = (
+            settings.search_rate_limit_cooldown_seconds
+            if kind == "rate_limit"
+            else settings.search_risk_cooldown_seconds
+        )
+    seconds = max(1, int(seconds))
+    remain = set_cooldown_at_least(db, platform_risk_key(platform), seconds)
+    if account_id is not None:
+        keys = [account_cooldown_key(platform, account_id, "all")]
+        if op and op != "all":
+            keys.append(account_cooldown_key(platform, account_id, op))
+        for key in keys:
+            remain = max(remain, set_cooldown_at_least(db, key, seconds))
+    return remain
 
 
 # ---------------- 跨进程共享令牌桶 ----------------

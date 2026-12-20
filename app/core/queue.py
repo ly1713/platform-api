@@ -246,6 +246,7 @@ def finalize_job(
     retry: bool = True,
     retry_delay_seconds: int = 60,
     outputs: dict | None = None,
+    skip_reason: str = "",
     commit: bool = True,
 ) -> JobFinalOutcome:
     """任务本次尝试结束的**唯一出口**：runner、janitor、启动回收、手动队列操作共用。
@@ -262,6 +263,15 @@ def finalize_job(
     全部改动在同一事务内，最后由 ``commit=True`` 一次提交。
     """
     final = outcome if isinstance(outcome, JobFinalOutcome) else JobFinalOutcome(str(outcome))
+    # 任务行可能已被外部取消（例如删除采集任务时把 running job 置为 dismissed）。
+    # 正在跑的 worker 手里拿的是旧内存对象；迟到结算绝不能把它改回 done/error，
+    # 也不能重新投影素材/步骤/告警。先读一次数据库里的真实状态再说。
+    live_status = db.scalar(select(JobQueue.status).where(JobQueue.id == job.id))
+    if live_status == "dismissed":
+        job.status = "dismissed"
+        job.error = (job.error or "")  # 保留取消原因
+        return final
+    skip_reason = (skip_reason or "").strip()[:64] if final is JobFinalOutcome.SUCCEEDED else ""
     job_type = job.job_type
     payload = dict(job.payload or {})
     spec = job_specs.get_spec(job_type)
@@ -323,22 +333,40 @@ def finalize_job(
     if "run_reconciler" in hooks and final in (JobFinalOutcome.FAILED, JobFinalOutcome.STALE):
         from app.services.run_reconciler import reconcile_terminal_run
 
-        reconcile_terminal_run(db, job_type, payload, job_id=job.id, commit=False)
+        reconcile_terminal_run(
+            db,
+            job_type,
+            payload,
+            job_id=job.id,
+            error=job.error or error,
+            commit=False,
+        )
+
+    # 带工作流身份（payload 含 run_id+step）的任务，其终态只有在仍然占有对应
+    # 步骤行时才有资格投影到素材。步骤被外派摘掉 job_id、被新运行接管或已被
+    # 外部路径收尾后，旧任务迟到的成功/失败都不能再覆盖素材状态——否则「等外部
+    # agent」的素材会被旧 job 写成 done/error。
+    has_workflow_identity = payload.get("run_id") is not None and bool(payload.get("step"))
+    workflow_hook_owned: bool | None = None
 
     if "workflow" in hooks:
         from app.services import workflow_engine
 
         if succeeded:
-            workflow_engine.complete_step(db, job=job, failed=False)
+            owned = workflow_engine.complete_step(
+                db, job=job, failed=False, skip_reason=skip_reason
+            )
         elif terminal:
-            workflow_engine.complete_step(
+            owned = workflow_engine.complete_step(
                 db, job=job, failed=True, error=job.error or "任务失败"
             )
         else:
             # 可重试失败 / 卡死重排 / 取消：步骤保持 queued，下游继续等待。
-            workflow_engine.retry_step(db, job)
+            owned = workflow_engine.retry_step(db, job)
+        if has_workflow_identity:
+            workflow_hook_owned = bool(owned)
 
-    if "asset_state" in hooks:
+    if "asset_state" in hooks and workflow_hook_owned is not False:
         from app.services import asset_state
 
         if succeeded:
@@ -346,7 +374,12 @@ def finalize_job(
                 db, payload.get("asset_id"), outputs, commit=False
             )
             asset_state.refresh_asset_after_step(
-                db, job_type, payload, failed=False, commit=False
+                db,
+                job_type,
+                payload,
+                failed=False,
+                skip_reason=skip_reason,
+                commit=False,
             )
         elif terminal:
             asset_state.refresh_asset_after_step(
@@ -359,6 +392,9 @@ def finalize_job(
             )
             asset_state.reconcile_job_terminal(
                 db, job_type, payload, failed=True, commit=False
+            )
+            asset_state.reconcile_domain_terminal(
+                db, job_type, payload, error=job.error, commit=False
             )
             if job_type == "probe_model":
                 asset_state.reconcile_model_probe_terminal(db, payload, commit=False)

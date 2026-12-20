@@ -478,7 +478,8 @@ def test_run_breakdown_orphan_asset_is_input_error(session):
         asyncio.run(svc.run_breakdown(session, a.id))
 
 
-def test_run_breakdown_llm_error_persists_error_and_raises(monkeypatch, session):
+def test_run_breakdown_retryable_llm_error_keeps_doing_and_raises(monkeypatch, session):
+    """可重试失败不能提前落 error：任务会自动重试，行应保持 doing 等最终结算。"""
     from sqlalchemy import select
 
     from app.models import ViralBreakdown
@@ -496,8 +497,34 @@ def test_run_breakdown_llm_error_persists_error_and_raises(monkeypatch, session)
         asyncio.run(svc.run_breakdown(session, a.id))
 
     row = session.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == a.id))
+    session.refresh(row)
+    assert row is not None and row.status == "doing"
+    assert not row.error
+
+
+def test_run_breakdown_format_error_persists_error_and_raises(monkeypatch, session):
+    """确定性格式失败不再重试，立即落 error 供用户/排查看到。"""
+    from sqlalchemy import select
+
+    from app.models import ViralBreakdown
+    from app.modules.breakdown import BreakdownFormatError
+
+    _llm_settings(session)
+    c = _seed_content(session)
+    a = _seed_asset(session, c)
+    session.commit()
+
+    async def boom(system, user, *, call_model, timeout=90):
+        raise BreakdownFormatError("模型两次都未返回合法 JSON")
+
+    monkeypatch.setattr(svc.breakdown, "run_llm", boom)
+    with pytest.raises(BreakdownFormatError):
+        asyncio.run(svc.run_breakdown(session, a.id))
+
+    row = session.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == a.id))
+    session.refresh(row)
     assert row is not None and row.status == "error"
-    assert "503" in row.error
+    assert "合法 JSON" in row.error
 
 
 def test_run_breakdown_no_model_assignment_marks_actionable_error(session):

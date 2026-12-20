@@ -212,7 +212,9 @@ def test_frontend_api_literals_resolve_to_registered_routes():
 def test_breakdown_page_prefers_terminal_domain_state_over_workflow_step():
     """A failed breakdown must remain visible even if its step is queued/waiting."""
     page = (ROOT / "web" / "src" / "pages" / "Assets.vue").read_text(encoding="utf-8")
-    assert "['done', 'error'].includes(data.status)" in page
+    # ``skipped`` is a terminal state too: an article / skipped prerequisite
+    # must not be overwritten by a lingering waiting step.
+    assert "['done', 'error', 'skipped'].includes(data.status)" in page
 
 
 def test_every_ui_api_call_uses_a_generated_typed_response():

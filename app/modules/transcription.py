@@ -13,8 +13,36 @@ import threading
 from pathlib import Path
 
 from app.config import settings
+from app.domain.transcription import SKIP_REASON_NO_AUDIO, SKIP_REASON_NO_SPEECH
 
 logger = logging.getLogger("platform.transcription")
+
+
+class NoAudioContentError(Exception):
+    """素材没有可解码的音频内容（无音轨/音轨为空），属于内容事实而非转录故障。"""
+
+
+#: ffmpeg 在输入没有音频流时的错误特征（不同版本措辞略有差异）。
+_NO_AUDIO_STDERR_MARKERS = (
+    "does not contain any stream",
+    "matches no streams",
+)
+
+
+def _is_no_audio_ffmpeg_error(stderr: str) -> bool:
+    lowered = (stderr or "").lower()
+    return any(marker in lowered for marker in _NO_AUDIO_STDERR_MARKERS)
+
+
+def _no_speech_result(reason: str) -> dict:
+    return {
+        "language": "",
+        "model": "",
+        "segments": [],
+        "full_text": "",
+        "no_speech": True,
+        "no_speech_reason": reason,
+    }
 
 _model = None  # 进程内缓存的 WhisperModel
 _model_key: tuple | None = None
@@ -125,11 +153,13 @@ async def _decode_audio(media_path: str) -> "np.ndarray":
                 stderr = err_path.read_text("utf-8", errors="replace")
             except OSError:
                 stderr = ""
+            if _is_no_audio_ffmpeg_error(stderr):
+                raise NoAudioContentError("ffmpeg 未在文件中找到音频流")
             tail = (stderr or "ffmpeg failed").strip().splitlines()[-2:]
             raise RuntimeError("解码音频失败: " + " | ".join(tail))
         size = raw_path.stat().st_size if raw_path.exists() else 0
         if size < 2:
-            raise RuntimeError("解码音频失败: ffmpeg 没有输出音频数据（该文件可能没有音轨）")
+            raise NoAudioContentError("ffmpeg 没有输出音频数据")
         return await asyncio.to_thread(_read_pcm_float32, raw_path)
 
 
@@ -158,7 +188,7 @@ def _read_pcm_float32(raw_path: Path):
             if block:
                 chunks.append(np.frombuffer(block, dtype=np.int16).astype(np.float32))
     if not chunks:
-        raise RuntimeError("解码音频失败: ffmpeg 没有输出音频数据（该文件可能没有音轨）")
+        raise NoAudioContentError("ffmpeg 没有输出音频数据")
     # 拼接后**原地**归一：`audio = audio / 32768.0` 会再复制一整份。
     audio = chunks[0] if len(chunks) == 1 else np.concatenate(chunks)
     del chunks
@@ -270,8 +300,27 @@ def _run_window(model, model_name: str, audio, options: dict, *, offset: float) 
 
 
 async def transcribe(media_path: str, options: dict | None = None) -> dict:
-    """异步入口：ffmpeg 解码走 proc.run_tool（可超时/取消），模型推理丢线程池。"""
+    """异步入口：ffmpeg 解码走 proc.run_tool（可超时/取消），模型推理丢线程池。
+
+    返回结构固定包含 ``no_speech`` / ``no_speech_reason``：
+
+    - 文件没有音轨或音轨为空 → ``no_speech=True, no_speech_reason="no_audio"``；
+    - 有音轨但 Whisper/VAD 没有产出任何文本 → ``no_speech=True,
+      no_speech_reason="no_speech"``；
+    - 其余真正的解码失败（ffmpeg 非零且不是「无音频流」）仍抛异常，保持失败语义。
+    """
     if not Path(media_path).exists():
         raise FileNotFoundError(f"待转录文件不存在: {media_path}")
-    audio = await _decode_audio(media_path)
-    return await asyncio.to_thread(_transcribe_audio_sync, audio, options or {})
+    try:
+        audio = await _decode_audio(media_path)
+    except NoAudioContentError:
+        logger.info("素材没有可解码的音频流，标记为无人声: %s", media_path)
+        return _no_speech_result(SKIP_REASON_NO_AUDIO)
+    result = await asyncio.to_thread(_transcribe_audio_sync, audio, options or {})
+    no_speech = not (result.get("full_text") or "").strip()
+    result["no_speech"] = no_speech
+    result["no_speech_reason"] = SKIP_REASON_NO_SPEECH if no_speech else ""
+    if no_speech:
+        result["full_text"] = ""
+        result["segments"] = result.get("segments") or []
+    return result

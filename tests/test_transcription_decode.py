@@ -69,7 +69,7 @@ def test_decode_audio_output_scale_and_rate(tmp_path, monkeypatch):
 
 
 def test_decode_audio_raises_clear_error_without_audio_track(tmp_path):
-    """无音轨时给出可诊断的错误，而不是零长度数组。"""
+    """无音轨是内容事实：抛专用异常，由 transcribe() 转成 no_speech 结果。"""
     import subprocess
 
     silent = tmp_path / "noaudio.mp4"
@@ -80,8 +80,85 @@ def test_decode_audio_raises_clear_error_without_audio_track(tmp_path):
         ],
         check=True,
     )
-    with pytest.raises(RuntimeError, match="音频"):
+    with pytest.raises(transcription.NoAudioContentError, match="音频"):
         asyncio.run(transcription._decode_audio(str(silent)))
+
+
+def test_transcribe_without_audio_track_returns_no_speech_result(tmp_path):
+    """无音轨视频不再让转录任务失败，而是返回 no_speech/no_audio。"""
+    import subprocess
+
+    silent = tmp_path / "noaudio.mp4"
+    subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "color=c=black:s=64x64:d=1", "-an", str(silent),
+        ],
+        check=True,
+    )
+    result = asyncio.run(transcription.transcribe(str(silent), {}))
+    assert result["no_speech"] is True
+    assert result["no_speech_reason"] == "no_audio"
+    assert result["full_text"] == ""
+    assert result["segments"] == []
+    assert result["language"] == ""
+    assert result["model"] == ""
+
+
+def test_decode_audio_invalid_file_still_raises_runtime_error(tmp_path):
+    """真正的解码损坏仍是运行故障，不能被误判成无人声。"""
+    bad = tmp_path / "broken.mp4"
+    bad.write_bytes(b"this is not a media file")
+    with pytest.raises(RuntimeError, match="解码音频失败"):
+        asyncio.run(transcription._decode_audio(str(bad)))
+
+
+def test_transcribe_empty_whisper_result_marks_no_speech(tmp_path, monkeypatch):
+    """有音轨但 Whisper/VAD 没产出文字 → no_speech/no_speech，而不是空 done。"""
+    media = tmp_path / "video.mp4"
+    media.write_bytes(b"placeholder")
+
+    async def fake_decode(_path):
+        return np.zeros(16000, dtype=np.float32)
+
+    def fake_transcribe_sync(_audio, _options):
+        return {
+            "language": "zh",
+            "model": "base",
+            "segments": [{"start": 0.0, "end": 1.0, "text": "  "}],
+            "full_text": "  \n ",
+        }
+
+    monkeypatch.setattr(transcription, "_decode_audio", fake_decode)
+    monkeypatch.setattr(transcription, "_transcribe_audio_sync", fake_transcribe_sync)
+    result = asyncio.run(transcription.transcribe(str(media), {}))
+    assert result["no_speech"] is True
+    assert result["no_speech_reason"] == "no_speech"
+    assert result["full_text"] == ""
+
+
+def test_transcribe_with_speech_marks_no_speech_false(tmp_path, monkeypatch):
+    """正常转写结果显式带 no_speech=False，调用方不需要猜。"""
+    media = tmp_path / "video.mp4"
+    media.write_bytes(b"placeholder")
+
+    async def fake_decode(_path):
+        return np.zeros(16000, dtype=np.float32)
+
+    def fake_transcribe_sync(_audio, _options):
+        return {
+            "language": "zh",
+            "model": "base",
+            "segments": [{"start": 0.0, "end": 1.0, "text": "你好"}],
+            "full_text": "你好",
+        }
+
+    monkeypatch.setattr(transcription, "_decode_audio", fake_decode)
+    monkeypatch.setattr(transcription, "_transcribe_audio_sync", fake_transcribe_sync)
+    result = asyncio.run(transcription.transcribe(str(media), {}))
+    assert result["no_speech"] is False
+    assert result["no_speech_reason"] == ""
+    assert result["full_text"] == "你好"
 
 
 def test_decode_audio_streams_instead_of_buffering(tmp_path, monkeypatch):

@@ -21,13 +21,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core import events
 from app.core.breakdown_settings import get_breakdown_settings
-from app.models import BreakdownClaim, MediaAsset, ViralBreakdown
+from app.domain.workflow import ACTIVE_RUN_STATES, StepState
+from app.models import (
+    BreakdownClaim,
+    MediaAsset,
+    PipelineRun,
+    PipelineStep,
+    ViralBreakdown,
+)
 from app.services import claim_lease
 from app.services.claim_lease import (
     ClaimConflict,
@@ -58,6 +65,26 @@ _lease_deadline = lease_deadline
 
 def get_claim(db: Session, asset_id: int) -> BreakdownClaim | None:
     return db.scalar(select(BreakdownClaim).where(BreakdownClaim.asset_id == asset_id))
+
+
+def _external_step(db: Session, asset_id: int) -> PipelineStep | None:
+    """该素材当前停在 ``external`` 的拆解步骤（必须属于活动运行）。
+
+    认领/回收都必须以这个步骤为唯一真相：只看 ``viral_breakdown`` 会把已取消
+    运行留下的旧步骤、或内部处理中的素材再次外放，导致两边同时写同一份报告。
+    """
+    return db.scalar(
+        select(PipelineStep)
+        .join(PipelineRun, PipelineRun.id == PipelineStep.run_id)
+        .where(
+            PipelineRun.asset_id == asset_id,
+            PipelineRun.status.in_(ACTIVE_RUN_STATES),
+            PipelineStep.step == "breakdown",
+            PipelineStep.status == StepState.EXTERNAL.value,
+        )
+        .order_by(PipelineStep.id.desc())
+        .limit(1)
+    )
 
 
 def _ensure_breakdown_row(db: Session, asset_id: int) -> ViralBreakdown:
@@ -159,6 +186,11 @@ def claim_breakdown(
     if asset is None or asset.deleted_at is not None:
         raise ClaimConflict(f"素材不存在: {asset_id}")
 
+    if _external_step(db, asset_id) is None:
+        raise ClaimConflict(
+            f"素材 {asset_id} 当前不在「等待外部拆解」状态（可能已由平台完成或被关闭）"
+        )
+
     outcome = claim_lease.claim(
         _BreakdownStore(db),
         asset_id,
@@ -184,7 +216,11 @@ def release_claim(
     claim = verify_lease(db, asset_id, lease_token, now=now)
     claim_lease.clear(claim, now=now)
     row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
-    if row is not None and row.status == "doing":
+    if (
+        row is not None
+        and row.status == "doing"
+        and _external_step(db, asset_id) is not None
+    ):
         row.status = "pending"
         row.error = reason[:512] if reason else ""
     db.commit()
@@ -209,6 +245,28 @@ def expired_claims(db: Session, *, now: datetime | None = None) -> list[Breakdow
     return list(rows)
 
 
+def _reclaimable_claims(
+    db: Session, *, now: datetime, max_attempts: int
+) -> list[BreakdownClaim]:
+    """过期租约 + 「已释放但次数已用尽」的认领（后者不能永远卡在 pending）。"""
+    return list(
+        db.scalars(
+            select(BreakdownClaim).where(
+                or_(
+                    and_(
+                        BreakdownClaim.lease_token != "",
+                        BreakdownClaim.lease_until <= now,
+                    ),
+                    and_(
+                        BreakdownClaim.lease_token == "",
+                        BreakdownClaim.attempts >= max_attempts,
+                    ),
+                )
+            )
+        ).all()
+    )
+
+
 def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, int]:
     """回收过期租约：还回队列，或用尽次数后落成可见 error / 兜底。
 
@@ -224,10 +282,19 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
     max_attempts = int(settings_map.get("max_attempts") or 3)
     out = {"released": 0, "exhausted": 0, "fallback": 0}
 
-    for claim in expired_claims(db, now=current):
+    for claim in _reclaimable_claims(
+        db, now=current, max_attempts=max_attempts
+    ):
         attempts = claim.attempts or 0
         agent = claim.agent_name or "unknown"
+        had_live_token = bool(claim.lease_token)
         claim_lease.clear(claim, now=current)
+
+        # 步骤已不在活动运行的 external（已回传/被取消/执行器切回内部）：迟到的
+        # 过期认领只清 token，不能把步骤或报告改回 pending / 触发兜底。
+        if _external_step(db, claim.asset_id) is None:
+            db.commit()
+            continue
 
         row = db.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == claim.asset_id))
         if row is not None and row.status == "done":
@@ -237,7 +304,8 @@ def reconcile_claims(db: Session, *, now: datetime | None = None) -> dict[str, i
         if attempts < max_attempts:
             if row is not None and row.status == "doing":
                 row.status = "pending"
-            out["released"] += 1
+            if had_live_token:
+                out["released"] += 1
             db.commit()
             continue
 

@@ -173,6 +173,11 @@ def build_external_prompt(
     text = (transcript or "").strip()
     if text:
         body += f"\n【参考转录】\n{text}"
+    else:
+        # 与内部提示词同源：无人声/无字幕视频没有转录是内容事实，不是可留空的理由。
+        from app.core.evidence_class import NO_TRANSCRIPT_GUIDANCE
+
+        body += "\n【无转录说明】" + NO_TRANSCRIPT_GUIDANCE
     return body
 
 

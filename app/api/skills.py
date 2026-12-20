@@ -17,7 +17,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.assets import ExportRequest, export_assets
-from app.application.commands.crawl_task import CrawlTaskCommand, create_crawl_task
+from app.application.commands.crawl_task import (
+    CrawlTaskCommand,
+    create_crawl_task,
+    delete_crawl_task,
+)
 from app.core.authz import Action, require
 from app.db import get_db
 from app.models import (
@@ -1011,9 +1015,15 @@ def skill_delete_crawl_task(
     if task is None:
         _log(db, key.id, "delete_crawl_task", f"task={task_id}", "error", int((time.time() - t0) * 1000))
         raise HTTPException(status_code=404, detail="任务不存在")
-    db.delete(task)
-    db.commit()
-    _log(db, key.id, "delete_crawl_task", f"task={task_id}", "ok", int((time.time() - t0) * 1000))
+    result = delete_crawl_task(db, task)
+    _log(
+        db,
+        key.id,
+        "delete_crawl_task",
+        f"task={task_id} jobs_dismissed={result.get('dismissed', 0)}",
+        "ok",
+        int((time.time() - t0) * 1000),
+    )
     return {"ok": True, "task_id": task_id, "confirmed": True}
 
 

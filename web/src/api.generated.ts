@@ -265,6 +265,7 @@ export interface AssetCommentPage {
 export interface AssetContentBrief {
   "id": number
   "platform": string
+  "content_type"?: string
   "title": string
   "author_name": string
   "author_id": string
@@ -439,15 +440,18 @@ export interface BreakdownDispatchOut {
   "ai_schedule_held"?: boolean | null
   "ai_next_open_at"?: string | null
   "skipped"?: string | null
+  "hint"?: string | null
   "executor"?: "internal" | "external"
   "prerequisites"?: string | null
+  "skip_reason"?: string
 }
 
 /** BreakdownPending */
 export interface BreakdownPending {
   "asset_id": number
-  "status": "pending" | "doing" | "error"
+  "status": "pending" | "doing" | "error" | "skipped"
   "error"?: string
+  "skip_reason"?: string
   "pipeline"?: AssetWorkflow | null
   "claim"?: BreakdownClaimView | null
   "executor"?: string
@@ -713,6 +717,7 @@ export interface DashboardPlatform {
   "comment"?: number | null
   "favorite"?: number | null
   "transcribed": number
+  "no_speech"?: number
   "categorized": number
 }
 
@@ -721,6 +726,7 @@ export interface DashboardProcessing {
   "pending": number
   "failed": number
   "transcribed": number
+  "no_speech"?: number
   "understood": number
 }
 
@@ -923,6 +929,7 @@ export interface JobRefOut {
   "ai_schedule_held"?: boolean | null
   "ai_next_open_at"?: string | null
   "skipped"?: string | null
+  "hint"?: string | null
 }
 
 /** JobStatusOut */
@@ -1896,6 +1903,7 @@ export interface UnderstandingOut {
   "status"?: string
   "understand_status": string
   "process_tier"?: string
+  "skip_reason"?: string
   "category"?: string
   "category_confidence"?: number
   "category_reason"?: string

@@ -98,6 +98,7 @@ class PartResult:
     outputs: dict[str, Any] = field(default_factory=dict)
     error: str = ""
     code: str = ""
+    retryable: bool = True
 
 
 @dataclass(frozen=True)
@@ -112,10 +113,18 @@ class JobOutcome:
     outputs: dict[str, Any] = field(default_factory=dict)
     #: 多子项任务的逐项结果，用于汇总成败与定位是哪一P失败。
     parts: tuple[PartResult, ...] = ()
+    #: 成功但该步骤按内容事实跳过（例如素材没有音轨/没有人声）。不是失败：
+    #: 任务行为 done、不重试、不告警，工作流步骤与素材状态按跳过语义投影。
+    skip_reason: str = ""
+    #: 需要延后重试时的最小等待秒数（如平台风控冷却剩余时间）。runner 优先使用它，
+    #: 避免 RISK_COOLDOWN 被立即重排、在冷却期内空转烧完重试额度。
+    retry_after_seconds: int | None = None
 
     def __post_init__(self) -> None:
         if self.ok and self.retry is not RetryClass.NEVER:
             raise ValueError("成功的任务不能携带重试策略")
+        if self.skip_reason and not self.ok:
+            raise ValueError("只有成功的任务可以携带跳过原因")
 
     @property
     def retry_allowed(self) -> bool:
@@ -127,8 +136,14 @@ class JobOutcome:
         *,
         outputs: dict[str, Any] | None = None,
         parts: Sequence[PartResult] = (),
+        skip_reason: str = "",
     ) -> "JobOutcome":
-        return cls(ok=True, outputs=dict(outputs or {}), parts=tuple(parts))
+        return cls(
+            ok=True,
+            outputs=dict(outputs or {}),
+            parts=tuple(parts),
+            skip_reason=(skip_reason or "").strip()[:64],
+        )
 
     @classmethod
     def failure(
@@ -139,6 +154,7 @@ class JobOutcome:
         code: str = "",
         outputs: dict[str, Any] | None = None,
         parts: Sequence[PartResult] = (),
+        retry_after_seconds: int | None = None,
     ) -> "JobOutcome":
         return cls(
             ok=False,
@@ -147,6 +163,9 @@ class JobOutcome:
             message=message,
             outputs=dict(outputs or {}),
             parts=tuple(parts),
+            retry_after_seconds=(
+                max(1, int(retry_after_seconds)) if retry_after_seconds is not None else None
+            ),
         )
 
     @classmethod

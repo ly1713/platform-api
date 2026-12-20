@@ -17,7 +17,23 @@ from urllib.parse import parse_qs, urlparse
 
 import httpx
 
-from app.modules.base import CheckResult, QrPoll, QrStart, register
+from app.modules.base import (
+    CHECK_FAILURE_AUTH,
+    CHECK_FAILURE_RISK,
+    CHECK_FAILURE_TRANSIENT,
+    CHECK_FAILURE_UNKNOWN,
+    CheckResult,
+    QrPoll,
+    QrStart,
+    failure_from_exception,
+    register,
+)
+from app.modules.platform_http import (
+    PlatformError,
+    looks_like_auth,
+    looks_like_risk,
+    raise_for_http_status,
+)
 
 _MP = "https://mp.weixin.qq.com"
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -77,17 +93,56 @@ class WechatMpAdapter:
         }
         from app.core.egress import managed_client
 
-        async with managed_client(
-            "wechat_mp", headers=_headers(credential.get("cookie", "")), timeout=15
-        ) as client:
-            resp = await client.get(f"{_MP}/cgi-bin/searchbiz", params=params)
-            data = resp.json()
-            ret = data.get("base_resp", {}).get("ret")
-            if ret == 0:
-                return CheckResult(ok=True, message="在线")
-            if ret == 200003:
-                return CheckResult(ok=False, message="登录态已失效（ret=200003）")
-            return CheckResult(ok=False, message=f"异常返回 ret={ret}: {data.get('base_resp', {}).get('err_msg', '')}")
+        try:
+            async with managed_client(
+                "wechat_mp", headers=_headers(credential.get("cookie", "")), timeout=15
+            ) as client:
+                resp = await client.get(f"{_MP}/cgi-bin/searchbiz", params=params)
+                raise_for_http_status(
+                    getattr(resp, "status_code", 200),
+                    platform="wechat_mp",
+                    context="公众号登录态校验失败",
+                    risk_statuses=(403, 412),
+                )
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    return CheckResult(
+                        ok=False,
+                        message=f"请求失败: 公众号返回非 JSON 响应（{exc}）",
+                        failure_kind=CHECK_FAILURE_TRANSIENT,
+                    )
+        except PlatformError as exc:
+            return failure_from_exception(exc)
+        except httpx.HTTPError as exc:
+            return failure_from_exception(exc, message=f"请求失败: {exc}")
+        if not isinstance(data, dict):
+            return CheckResult(
+                ok=False, message="请求失败: 公众号返回格式异常", failure_kind=CHECK_FAILURE_TRANSIENT
+            )
+        base = data.get("base_resp") if isinstance(data.get("base_resp"), dict) else {}
+        ret = base.get("ret")
+        err_text = str(base.get("err_msg") or "")
+        if ret == 0:
+            return CheckResult(ok=True, message="在线")
+        if ret == 200003:
+            return CheckResult(
+                ok=False,
+                message="登录态已失效（ret=200003）",
+                failure_kind=CHECK_FAILURE_AUTH,
+            )
+        combined = f"{err_text} ret={ret}"
+        if looks_like_risk(combined):
+            kind = CHECK_FAILURE_RISK
+        elif looks_like_auth(combined):
+            kind = CHECK_FAILURE_AUTH
+        else:
+            kind = CHECK_FAILURE_UNKNOWN
+        return CheckResult(
+            ok=False,
+            message=f"异常返回 ret={ret}: {err_text}",
+            failure_kind=kind,
+        )
 
     async def qr_start(self) -> QrStart:
         from app.core.egress import managed_client

@@ -1036,6 +1036,8 @@ function finishSync(opts: { run: SyncRunRow | null; timedOut: boolean }) {
     const upd = run.updated ? `，全量刷新 ${run.updated} 条` : ''
     const q = run.queued ? `，补下载 ${run.queued} 条` : ''
     ElMessage.success(`同步完成：抓取 ${run.fetched} 条，新增 ${run.added} 条${upd}${q}`)
+  } else if (run?.status === 'skipped') {
+    ElMessage.warning(`本次同步已跳过：${run.error || '当前配置不满足同步条件'}`)
   } else if (run?.status === 'error') {
     ElMessage.error(run.error || '同步失败')
   }

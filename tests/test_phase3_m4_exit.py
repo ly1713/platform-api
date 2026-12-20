@@ -215,7 +215,14 @@ def test_claim_race_same_agent_renews_same_token():
 
 def test_breakdown_claim_db_race_returns_conflict(session, monkeypatch):
     """库级竞态：本轮没看到已提交的租约，插入撞唯一约束 → ClaimRetry → 409 文案。"""
-    from app.models import BreakdownClaim, ContentItem, MediaAsset
+    from app.models import (
+        BreakdownClaim,
+        ContentItem,
+        MediaAsset,
+        PipelineRun,
+        PipelineStep,
+        ViralBreakdown,
+    )
     from app.services import breakdown_claim
 
     c = ContentItem(
@@ -228,6 +235,19 @@ def test_breakdown_claim_db_race_returns_conflict(session, monkeypatch):
     )
     session.add(asset)
     session.flush()
+    run = PipelineRun(asset_id=asset.id, status="running")
+    session.add(run)
+    session.flush()
+    session.add(
+        PipelineStep(
+            run_id=run.id,
+            step="breakdown",
+            status="external",
+            depends_on=["transcribe", "understand_video"],
+            payload={"asset_id": asset.id},
+        )
+    )
+    session.add(ViralBreakdown(asset_id=asset.id, status="pending"))
     session.add(
         BreakdownClaim(
             asset_id=asset.id,

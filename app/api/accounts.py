@@ -129,12 +129,19 @@ async def _verify_after_login(db: Session, account: PlatformAccount) -> bool:
         # 探活通过才是真的"在线"——这条 status 有平台返回值背书，不是我们编的。
         account.status_message = f"在线（已通过真实验证）：{account.status_message or '探活成功'}"
     else:
-        # 探活没通过：把原因说清楚，并指明下一步（重新扫码 / 手动配置）。
+        # 探活没通过：把原因说清楚，并指明下一步。只有确认登录态失效才引导重新登录；
+        # 网络/风控等临时失败引导稍后重试体检，避免用户被错误催着重扫码。
         reason = account.status_message or "平台未返回有效登录态"
         account.status = account.status if account.status in ("expired", "error") else "error"
-        account.status_message = (
-            f"{reason}。请重新扫码登录，或在「更新凭证」里手动粘贴 Cookie 后重试"
-        )
+        if account.status == "expired":
+            account.status_message = (
+                f"{reason}。登录态已失效，请重新扫码登录，或在「更新凭证」里手动粘贴 Cookie 后重试"
+            )
+        else:
+            account.status_message = (
+                f"{reason}。登录态暂未判定（可能是网络、平台风控或接口异常），请稍后重试体检；"
+                "若持续失败可重新扫码登录"
+            )
     # 身份冲突保护：探活可能带回 external_id，若已被别的账号占用则不覆盖（与 _run_check 同口径）。
     if (account.external_id or "").strip() and account.external_id != before:
         attempted = account.external_id

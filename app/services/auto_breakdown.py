@@ -90,15 +90,10 @@ def enqueue_auto_breakdown(
     if want_breakdown:
         steps.append("breakdown")
     if steps:
+        # 外部执行器下拆解的 pending 记录由工作流闸门在「前置都完成、拆解可开工」
+        # 时创建；这里不再提前建行，否则缺前置的素材会在外部队列里永远挂着。
         register_workflow(db, asset.id, steps, options={"force": False})
         db.commit()
-        # 外部执行器下 `breakdown` 步骤不会入队跑模型（handle_breakdown 会短路），
-        # 但仍要有一条待处理记录，否则列表端点看不到这条素材。
-        from app.services.breakdown_dispatch import is_external, prepare_external
-
-        if want_breakdown and is_external(db):
-            prepare_external(db, asset.id)
-            db.commit()
 
     logger.info(
         "自动爆款命中 asset=%s play=%s like=%s rate=%.4f (understand=%s breakdown=%s)",

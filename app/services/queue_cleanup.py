@@ -27,13 +27,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.events import publish
-from app.models import Alert, JobQueue, MediaAsset, PipelineRun, PipelineStep, SyncRun
+from app.models import (
+    Alert,
+    CrawlRun,
+    JobQueue,
+    MediaAsset,
+    PipelineRun,
+    PipelineStep,
+    SyncRun,
+)
 
 # 一次最多清多少条。与批量重试同样的分片思路：不把无上限的一批塞进一个事务。
 _CLEAN_BATCH = 500
+_CLEAN_REASON = "任务已被清理（用户在处理队列里清除失败任务）"
 
 
-def _settle_business_state(db: Session, job: JobQueue) -> dict:
+def _settle_business_state(
+    db: Session, job: JobQueue, *, reason: str = _CLEAN_REASON
+) -> dict:
     """把任务代表的业务状态收尾，别让「已清掉」的东西还显示成在跑。
 
     只碰**明显由这条任务驱动**的状态；拿不准的一律不动（宁可留一条待收拾的
@@ -41,6 +52,7 @@ def _settle_business_state(db: Session, job: JobQueue) -> dict:
     """
     touched: dict[str, int] = {}
     payload = job.payload or {}
+    reason = reason or _CLEAN_REASON
 
     # 同步：SyncRun 停在 running 的话，同步历史里会永远挂一条「执行中」。
     sync_rows = db.scalars(
@@ -48,11 +60,24 @@ def _settle_business_state(db: Session, job: JobQueue) -> dict:
     ).all()
     for run in sync_rows:
         run.status = "error"
-        run.error = "任务已被清理（用户在处理队列里清除失败任务）"
+        run.error = reason
         run.finished_at = datetime.utcnow()
         run.heartbeat_at = None
     if sync_rows:
         touched["sync_run"] = len(sync_rows)
+
+    # 采集：CrawlRun 同理；已删除任务时 run 可能随后被级联删除，但先收尾可避免
+    # 调用方在删除前观察到一个「执行中」的残影。
+    crawl_rows = db.scalars(
+        select(CrawlRun).where(CrawlRun.job_id == job.id, CrawlRun.status == "running")
+    ).all()
+    for run in crawl_rows:
+        run.status = "error"
+        run.error = reason
+        run.finished_at = datetime.utcnow()
+        run.heartbeat_at = None
+    if crawl_rows:
+        touched["crawl_run"] = len(crawl_rows)
 
     # 工作流步骤：这条任务对应的那一步标成 error，并把 run 的状态跟着收尾，
     # 否则素材页的进度条会一直停在「执行中」。
@@ -61,7 +86,7 @@ def _settle_business_state(db: Session, job: JobQueue) -> dict:
     for step in steps:
         if step.status in ("running", "queued", "ready"):
             step.status = "error"
-            step.error = (step.error or "任务已被清理")[:512]
+            step.error = (step.error or reason)[:512]
             step.finished_at = datetime.utcnow()
         run_ids.add(step.run_id)
     if steps:
@@ -78,9 +103,13 @@ def _settle_business_state(db: Session, job: JobQueue) -> dict:
         asset_id = payload.get("asset_id")
         if asset_id is not None:
             asset = db.get(MediaAsset, int(asset_id))
-            if asset is not None and asset.download_status in ("pending", "running"):
+            if asset is not None and asset.download_status in ("pending", "running", "downloading"):
                 asset.download_status = "error"
-                asset.error = "下载任务已被清理（用户在处理队列里清除失败任务）"
+                asset.error = (
+                    "下载任务已被清理（用户在处理队列里清除失败任务）"
+                    if reason == _CLEAN_REASON
+                    else reason
+                )
                 asset.updated_at = datetime.utcnow()
                 touched["media_asset"] = 1
 
@@ -96,6 +125,53 @@ def _settle_business_state(db: Session, job: JobQueue) -> dict:
         touched["alert"] = len(alerts)
 
     return touched
+
+
+def dismiss_jobs(
+    db: Session,
+    jobs: list[JobQueue],
+    *,
+    reason: str = _CLEAN_REASON,
+    fill_error: bool = False,
+    commit: bool = True,
+) -> dict:
+    """把明确失效的任务行统一置为 ``dismissed`` 并收尾业务状态。
+
+    与 ``dismiss_failed`` 的「清用户可见的失败任务」不同，这里是**所属对象被删除时
+    取消其排队中/运行中的任务**（例如删除关键词采集任务）。任务行同样不物理删除：
+    历史日志/告警仍指向它；清掉 dedup_key 后同一个业务主键将来可以重新投递。
+    ``fill_error=True`` 时把取消原因记进原本为空的 ``error``；已有失败原因保留。
+    """
+    reason = reason or _CLEAN_REASON
+    dismissed: list[int] = []
+    by_type: dict[str, int] = {}
+    settled: dict[str, int] = {}
+    for job in jobs:
+        if job.status == "dismissed":
+            continue
+        for key, count in _settle_business_state(db, job, reason=reason).items():
+            settled[key] = settled.get(key, 0) + count
+        job.status = "dismissed"
+        publish(
+            "job_status",
+            {"job_id": job.id, "job_type": job.job_type, "status": "dismissed"},
+            db=db,
+        )
+        job.dedup_key = None
+        job.locked_at = None
+        job.heartbeat_at = None
+        if fill_error and not (job.error or "").strip():
+            job.error = reason[:2000]
+        dismissed.append(job.id)
+        by_type[job.job_type] = by_type.get(job.job_type, 0) + 1
+    if commit:
+        db.commit()
+    return {
+        "dismissed": len(dismissed),
+        "job_ids": dismissed,
+        "by_type": by_type,
+        "settled": settled,
+    }
 
 
 def dismiss_failed(
@@ -126,23 +202,13 @@ def dismiss_failed(
         jobs = db.scalars(stmt).all()
         if not jobs:
             break
-        for job in jobs:
-            last_id = job.id
-            for key, count in _settle_business_state(db, job).items():
-                settled[key] = settled.get(key, 0) + count
-            job.status = "dismissed"
-            publish(
-                "job_status",
-                {"job_id": job.id, "job_type": job.job_type, "status": "dismissed"},
-                db=db,
-            )
-            # 清掉去重键：这条命令的身份不存在了，同一个任务以后还能重新投递。
-            job.dedup_key = None
-            job.locked_at = None
-            job.heartbeat_at = None
-            # 失败原因**保留**在 job.error 里，只是这条不再算「失败任务」。
-            dismissed.append(job.id)
-            by_type[job.job_type] = by_type.get(job.job_type, 0) + 1
+        last_id = jobs[-1].id
+        result = dismiss_jobs(db, jobs, commit=False)
+        dismissed.extend(result["job_ids"])
+        for key, count in result["by_type"].items():
+            by_type[key] = by_type.get(key, 0) + count
+        for key, count in result["settled"].items():
+            settled[key] = settled.get(key, 0) + count
         db.commit()
     return {
         "dismissed": len(dismissed),
@@ -164,4 +230,4 @@ def counts_by_type(db: Session) -> dict[str, int]:
     return {str(job_type): int(count) for job_type, count in rows}
 
 
-__all__ = ["dismiss_failed", "counts_by_type"]
+__all__ = ["dismiss_failed", "dismiss_jobs", "counts_by_type"]

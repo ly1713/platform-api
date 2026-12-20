@@ -14,7 +14,14 @@ from contextlib import asynccontextmanager
 
 import httpx
 
-from app.modules.base import CheckResult, QrPoll, QrStart, register
+from app.modules.base import (
+    CHECK_FAILURE_AUTH,
+    CheckResult,
+    QrPoll,
+    QrStart,
+    failure_from_exception,
+    register,
+)
 from app.modules.platform_http import (
     PlatformApiError,
     PlatformAuthError,
@@ -46,6 +53,15 @@ def _int_or_zero(value) -> int:
         return int(value)
     except (TypeError, ValueError):
         return 0
+
+
+def _list_http_error(context: str, exc: Exception) -> PlatformApiError:
+    """列表接口的网络/解析失败统一成可分类的平台异常。"""
+    if isinstance(exc, httpx.HTTPError):
+        return PlatformApiError(
+            f"{context}：网络错误（{exc}）", platform="douyin", retryable=True
+        )
+    return PlatformApiError(f"{context}：响应解析失败（{exc}）", platform="douyin")
 
 
 _HOST = "https://www.douyin.com"
@@ -662,11 +678,15 @@ class DouyinAdapter:
             else:
                 data = await list_collection(cookie)
         except PlatformError as exc:
-            return CheckResult(ok=False, message=str(exc))
+            return failure_from_exception(exc)
         except httpx.HTTPError as exc:
-            return CheckResult(ok=False, message=f"请求失败: {exc}")
+            return failure_from_exception(exc, message=f"请求失败: {exc}")
         if not data:
-            return CheckResult(ok=False, message="Cookie 已失效或被风控")
+            return CheckResult(
+                ok=False,
+                message="Cookie 已失效或被风控",
+                failure_kind=CHECK_FAILURE_AUTH,
+            )
         external_id = sec_user_id or my_user_id
         display_name = ""
         if not external_id:
@@ -740,8 +760,10 @@ class DouyinAdapter:
                     break
                 cursor = str(data.get("cursor", "0"))
                 await _pace()
-        except (httpx.HTTPError, ValueError):
-            return out[:limit]
+        except PlatformError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            raise _list_http_error("抖音订阅源列表拉取失败", exc) from exc
         return out[:limit]
 
     async def _list_collect_folders(self, cookie: str, limit: int = 100) -> list[dict]:
@@ -768,8 +790,10 @@ class DouyinAdapter:
                     break
                 cursor = str(data.get("cursor", "0"))
                 await _pace()
-        except (httpx.HTTPError, ValueError):
-            return out[:limit]
+        except PlatformError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            raise _list_http_error("抖音订阅源列表拉取失败", exc) from exc
         return out[:limit]
 
     async def _list_series(self, cookie: str, limit: int = 100) -> list[dict]:
@@ -796,8 +820,10 @@ class DouyinAdapter:
                     break
                 cursor = str(data.get("cursor", "0"))
                 await _pace()
-        except (httpx.HTTPError, ValueError):
-            return out[:limit]
+        except PlatformError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            raise _list_http_error("抖音订阅源列表拉取失败", exc) from exc
         return out[:limit]
 
     async def _list_followings(self, cookie: str, sec_user_id: str, limit: int | None = 50) -> list[dict]:
@@ -837,8 +863,10 @@ class DouyinAdapter:
                     break
                 offset = nxt
                 await _pace()      # 翻页之间随机等待（照抄抖小云）
-        except (httpx.HTTPError, ValueError):
-            pass
+        except PlatformError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            raise _list_http_error("抖音关注列表拉取失败", exc) from exc
         return out if limit is None else out[:limit]
 
     async def list_followings(self, credential: dict, limit: int | None = None) -> list[dict]:
@@ -920,8 +948,10 @@ class DouyinAdapter:
                     break
                 offset = nxt
                 await _pace()      # 翻页之间随机等待（照抄抖小云）
-        except (httpx.HTTPError, ValueError):
-            pass
+        except PlatformError:
+            raise
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            raise _list_http_error("抖音关注列表拉取失败", exc) from exc
         return out if limit is None else out[:limit]
 
     async def fetch_source(

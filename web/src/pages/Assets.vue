@@ -101,7 +101,10 @@
       </el-select>
       <el-select v-model="filters.transcribe_status" placeholder="转录状态" clearable size="small" style="width: 130px" @change="reloadFromFirstPage">
         <el-option label="待转录" value="pending" />
+        <el-option label="转录中" value="transcribing" />
         <el-option label="已完成" value="done" />
+        <el-option label="无人声" value="no_speech" />
+        <el-option label="已跳过" value="skipped" />
         <el-option label="失败" value="error" />
       </el-select>
       <!-- 排序：全部倒序，默认「按发布时间」（作品发布先后，不是入库先后） -->
@@ -202,17 +205,17 @@
                 <span
                   class="ui-badge"
                   :class="statusTone(a.transcribe_status)"
-                  :title="'转录：' + s(a.transcribe_status)"
+                  :title="transcribeTitle(a)"
                 >转录 {{ s(a.transcribe_status) }}</span>
                 <span
                   class="ui-badge"
                   :class="statusTone(a.analyze_status)"
-                  :title="'分析速览：' + s(a.analyze_status)"
+                  :title="analyzeTitle(a)"
                 >速览 {{ s(a.analyze_status) }}</span>
                 <span
                   class="ui-badge"
                   :class="statusTone(a.download_status)"
-                  :title="a.download_status === 'error' ? (a.error || '下载失败') : ''"
+                  :title="downloadTitle(a)"
                 >{{ s(a.download_status) }}</span>
               </span>
               <span class="grow" />
@@ -231,6 +234,7 @@
                 {{ a.download_status === 'error' ? '重新下载' : '开始下载' }}
               </button>
               <button
+                v-if="a.content_type === 'video'"
                 class="ui-btn sm"
                 :disabled="a.download_status !== 'done'"
                 @click="act(a.asset_id, 'transcribe')"
@@ -239,7 +243,7 @@
               </button>
               <button
                 class="ui-btn sm"
-                :disabled="a.download_status !== 'done'"
+                :disabled="a.content_type === 'video' && a.download_status !== 'done'"
                 title="生成速览：一段摘要 + 标签，快速了解内容"
                 @click="act(a.asset_id, 'analyze')"
               >
@@ -343,7 +347,7 @@
             <div v-for="step in pipelineSteps" :key="step.step" class="wf-step" :class="stepTone(step.status)">
               <span class="wf-dot" aria-hidden="true" />
               <span class="wf-name">{{ stepLabel(step.step) }}</span>
-              <span class="wf-state">{{ stepStateText(step.status) }}</span>
+              <span class="wf-state">{{ stepStateLabel(step) }}</span>
               <span v-if="step.status === 'waiting_prerequisite' && step.blocked_by?.length" class="wf-blocked">
                 等待 {{ step.blocked_by.map(stepLabel).join('、') }}
               </span>
@@ -361,7 +365,7 @@
               </span>
             </div>
           </div>
-          <div class="tier-actions">
+          <div v-if="isVideoDetail" class="tier-actions">
             <el-button size="small" :loading="procBusy" :disabled="procBusy" @click="runProcess('basic')">转录（普通）</el-button>
             <el-button size="small" type="primary" :loading="procBusy" :disabled="procBusy" @click="runProcess('advanced')">视频理解（高级）</el-button>
             <el-checkbox v-model="proc.use_cover">判类用封面</el-checkbox>
@@ -370,6 +374,9 @@
             </el-select>
             <el-button size="small" :loading="procBusy" :disabled="!proc.force_category || procBusy" @click="runReclassify">按类型重跑</el-button>
           </div>
+          <p v-else class="dt-hint">
+            这类内容不是视频：正文已经作为文本保存，不需要转录或视频理解；需要速览时在卡片上点「速览」。
+          </p>
         </section>
 
         <!-- 横向 tab -->
@@ -411,7 +418,36 @@
 
         <!-- Tab: 转录 -->
         <section v-show="detailTab === 'transcript'" class="dt-pane">
-          <el-input v-if="detail.transcript" type="textarea" :rows="18" :model-value="detail.transcript.full_text" readonly />
+          <p v-if="detail.status?.transcribe === 'error'" class="err">
+            最近一次转录失败：{{ detail.status?.error || '可重新触发' }}
+          </p>
+          <el-empty
+            v-if="detail.status?.transcribe === 'no_speech'"
+            description="无人声：视频没有音轨或未检测到人声，没有可转录的文字"
+            :image-size="60"
+          />
+          <el-input
+            v-else-if="detail.transcript && detail.transcript.full_text"
+            type="textarea"
+            :rows="18"
+            :model-value="detail.transcript.full_text"
+            readonly
+          />
+          <el-empty
+            v-else-if="transcribeSkipped"
+            :description="transcribeSkipText"
+            :image-size="60"
+          />
+          <el-empty
+            v-else-if="detail.status?.transcribe === 'error'"
+            description="转录失败，暂无转录结果"
+            :image-size="60"
+          />
+          <el-empty
+            v-else-if="detail.transcript"
+            description="转录结果为空（没有可分析的文字）"
+            :image-size="60"
+          />
           <el-empty v-else description="尚无转录" :image-size="60" />
         </section>
 
@@ -427,7 +463,15 @@
               <el-tag v-for="tag in detail.analysis.tags" :key="tag" size="small">{{ tag }}</el-tag>
             </div>
           </div>
-          <el-empty v-else description="尚无速览（可在卡片上点「分析」）" :image-size="60" />
+          <div v-else-if="analyzeSkipped">
+            <el-empty :description="analyzeSkipText" :image-size="60">
+              <el-button v-if="skipNeedsSetup(analyzeSkipReason)" size="small" @click="goModels">去配置模型</el-button>
+            </el-empty>
+          </div>
+          <p v-else-if="detail.status?.analyze === 'error'" class="err">
+            速览失败：{{ detail.status?.error || '可重新触发' }}
+          </p>
+          <el-empty v-else description="尚无速览（可在卡片上点「速览」）" :image-size="60" />
         </section>
 
         <!-- Tab: 视频理解 -->
@@ -515,7 +559,16 @@
           <p class="c-meta">模型 {{ understanding.model }} · 版本 {{ understanding.prompt_version }}</p>
           <p v-if="understanding.error" class="err">{{ understanding.error }}</p>
         </div>
-        <p v-else-if="proc.understand_status === 'error'" class="err">理解失败：{{ understandError || detail.status?.error }}</p>
+        <div v-else-if="understandSkipped">
+          <el-empty :description="understandSkipText" :image-size="60">
+            <el-button v-if="skipNeedsSetup(understandSkipReason)" size="small" @click="goModels">去配置模型</el-button>
+          </el-empty>
+        </div>
+        <p v-else-if="understandIsError" class="err">
+          理解失败：{{ understandError || detail.status?.error || '可重新触发' }}
+        </p>
+        <p v-else-if="understandInFlight" class="dt-hint">视频理解正在处理中，完成后会自动刷新…</p>
+        <el-empty v-else description="尚无视频理解结果（点上方「视频理解（高级）」开始）" :image-size="60" />
         </section>
 
         <!-- Tab: 评论 -->
@@ -561,6 +614,7 @@
           </el-tag>
           <el-tag v-else-if="bdStatus === 'waiting_prerequisite'" size="small" type="info">等待前置步骤</el-tag>
           <el-tag v-else-if="bdStatus === 'error'" size="small" type="danger">失败</el-tag>
+          <el-tag v-else-if="bdStatus === 'skipped'" size="small" type="info">已跳过</el-tag>
           <span class="c-meta">复用转录 / 视频理解 / 评论 / 指标，产出「为什么火 + 怎么复刻」</span>
         </div>
 
@@ -580,6 +634,12 @@
         </p>
         <p v-if="bdStatus === 'waiting_prerequisite'" class="dt-hint">
           拆解需要先完成转录和视频理解；完成后会自动继续，不需要重复点击。
+        </p>
+        <p v-if="bdStatus === 'skipped'" class="dt-hint bd-state">
+          {{ bdSkipText }}
+          <a v-if="skipNeedsSetup(bdSkipReason)" class="ui-link-btn" href="#/models" @click.prevent="goModels">
+            去配置模型
+          </a>
         </p>
         <p v-if="bdStatus === 'error' && bdError" class="err">{{ bdError }}</p>
 
@@ -694,7 +754,7 @@
             <ul class="bd-list"><li v-for="(x, i) in breakdown.sections.replication_tips" :key="i">{{ x }}</li></ul>
           </div>
         </div>
-        <el-empty v-else-if="!isBdActive() && bdStatus !== 'error'" description="尚无拆解报告" :image-size="60" />
+        <el-empty v-else-if="!isBdActive() && bdStatus !== 'error' && bdStatus !== 'skipped'" description="尚无拆解报告" :image-size="60" />
         </section>
       </div>
     </el-drawer>
@@ -829,8 +889,25 @@ function onCoverClick(a: AssetCard) {
   else openArticle(a.asset_id)
 }
 // 已转录 / 已分析：决定按钮显示「转录」还是「重新转录」。
+// 无人声也是转录链路走完后的终态，再点应显示「重新转录」而不是「转录」。
 function isTranscribed(a: AssetCard) {
-  return a.transcribe_status === 'done'
+  return a.transcribe_status === 'done' || a.transcribe_status === 'no_speech'
+}
+function transcribeTitle(a: AssetCard) {
+  if (a.transcribe_status === 'no_speech') return '转录：无人声（视频没有音轨或未检测到人声，没有可转录的文字）'
+  if (a.transcribe_status === 'skipped') return '转录：已跳过（这类内容不需要转录）'
+  if (a.transcribe_status === 'error') return '转录：失败' + (a.error ? `（${a.error}）` : '')
+  return '转录：' + s(a.transcribe_status)
+}
+function analyzeTitle(a: AssetCard) {
+  if (a.analyze_status === 'skipped') return '分析速览：已跳过'
+  if (a.analyze_status === 'error') return '分析速览：失败' + (a.error ? `（${a.error}）` : '')
+  return '分析速览：' + s(a.analyze_status)
+}
+function downloadTitle(a: AssetCard) {
+  if (a.download_status === 'error') return a.error || '下载失败'
+  if (a.download_status === 'skipped') return '无需下载（这类内容不是视频）'
+  return ''
 }
 function isAnalyzed(a: AssetCard) {
   return a.analyze_status === 'done'
@@ -861,6 +938,8 @@ const commentOffset = ref(0)
 // 分档加工
 const proc = reactive<any>({ understand_status: '', use_cover: false, force_category: '' })
 const understanding = ref<any>(null)
+const understandState = ref('')
+const understandSkipReason = ref('')
 const understandError = ref('')
 const taxonomy = ref<Record<string, string>>({})
 const commonDimensions = ref<any[]>([])
@@ -871,11 +950,50 @@ const globalUseCover = ref(false)
 const procBusy = ref(false)
 const pipelineSteps = ref<any[]>([])
 
+// 详情里的内容类型：非视频不展示「转录 / 视频理解 / 按类型重跑」这些视频专属操作。
+const isVideoDetail = computed(() => (detail.value?.content?.content_type || 'video') === 'video')
+
+const transcribeStep = computed(() =>
+  pipelineSteps.value.find((step: any) => step.step === 'transcribe') || null,
+)
+const analyzeStep = computed(() =>
+  pipelineSteps.value.find((step: any) => step.step === 'analyze') || null,
+)
+const transcribeSkipped = computed(() =>
+  transcribeStep.value?.status === 'skipped' || detail.value?.status?.transcribe === 'skipped',
+)
+const transcribeSkipText = computed(() => {
+  const reason = transcribeStep.value?.skip_reason || ''
+  if (reason) return skipReasonText(reason)
+  return (detail.value?.content?.content_type || 'video') !== 'video'
+    ? '这条内容不是视频，无需转录'
+    : '转录已跳过'
+})
+const analyzeSkipReason = computed(() => analyzeStep.value?.skip_reason || '')
+const analyzeSkipped = computed(() =>
+  analyzeStep.value?.status === 'skipped' || detail.value?.status?.analyze === 'skipped',
+)
+const analyzeSkipText = computed(() => skipReasonText(analyzeSkipReason.value) || '分析速览已跳过')
+
+const understandSkipped = computed(() =>
+  understandState.value === 'skipped' || proc.understand_status === 'skipped' || !!understandSkipReason.value,
+)
+const understandSkipText = computed(() =>
+  skipReasonText(understandSkipReason.value) || '视频理解已跳过',
+)
+const understandIsError = computed(() =>
+  understandState.value === 'error' || proc.understand_status === 'error',
+)
+const understandInFlight = computed(() =>
+  understandState.value === 'doing' || ['pending', 'doing'].includes(proc.understand_status || ''),
+)
+
 let procTimer: number | undefined
 
 // 爆款拆解：报告 / 状态 / 轮询。
 const breakdown = ref<any>(null)
 const bdStatus = ref('')
+const bdSkipReason = ref('')
 const bdError = ref('')
 const bdBusy = ref(false)
 // 外部认领状态（谁在做、还剩多久）。非空即「已接管」，按钮要禁用并说明原因。
@@ -935,6 +1053,8 @@ const isFallbackReport = computed(() => (breakdown.value?.produced_by || '') ===
  * 平台正常 / 平台兜底 / 外部（附 agent 名）三种含义完全不同：兜底那份要让
  * 用户知道「外部没人接，平台自己做了」，否则会误以为外部链路一直正常。
  */
+const bdSkipText = computed(() => skipReasonText(bdSkipReason.value) || '爆款拆解已跳过')
+
 const producerLabel = computed(() => {
   const raw = breakdown.value?.produced_by || ''
   if (raw.startsWith('external:')) return `外部 Agent · ${raw.slice('external:'.length) || '未知'}`
@@ -981,7 +1101,17 @@ const SKIP_REASON_TEXT: Record<string, string> = {
   no_assignment: '没有分配模型',
   no_base_url: '模型供应商没填地址',
   model_unusable: '已分配的模型当前不可用',
+  no_audio: '视频没有音轨，无需转录',
+  no_speech: '没有音轨或未检测到人声，无需转录',
   empty_transcript: '转录结果为空（没有可分析的文字），这一步不运行',
+  adopted_by_new_run: '已由新一轮加工接管，这一轮不再运行',
+  not_video: '这条内容不是视频，这一步不适用',
+}
+const SLOT_SKIP_TEXT: Record<string, string> = {
+  left_empty: '模型已留空',
+  no_assignment: '没有分配模型',
+  no_base_url: '模型供应商没填地址',
+  model_unusable: '已分配的模型当前不可用',
 }
 const WORK_TYPE_LABELS: Record<string, string> = {
   text_analysis: '文字分析', cover_classify: '封面判类',
@@ -997,8 +1127,8 @@ function skipReasonText(reason: string) {
   if (reason.startsWith('slot:')) {
     const [, slot, why] = reason.split(':')
     const label = WORK_TYPE_LABELS[slot] || slot
-    const what = why === 'left_empty' ? '已留空' : '没有分配模型'
-    return `${label}${what}，这一步不运行`
+    const what = SLOT_SKIP_TEXT[why || ''] || SKIP_REASON_TEXT[why || ''] || why || '配置不可用'
+    return `${label}：${what}，这一步不运行`
   }
   return SKIP_REASON_TEXT[reason] || reason
 }
@@ -1006,6 +1136,12 @@ function skipReasonText(reason: string) {
 // 而不是自己从设置里翻出「工作分配」。
 const SETUP_REASONS = new Set(['no_assignment', 'no_base_url', 'model_unusable'])
 function skipNeedsSetup(reason: string) {
+  // 槽位跳过只有「确实缺配置」才催用户去补；用户主动留空（left_empty）不催。
+  if (!reason) return false
+  if (reason.startsWith('slot:')) {
+    const [, , why] = reason.split(':')
+    return SETUP_REASONS.has(why || '')
+  }
   return SETUP_REASONS.has(reason)
 }
 
@@ -1020,9 +1156,16 @@ const STEP_STATE_TEXT: Record<string, string> = {
   external: '等 Agent 认领',
 }
 function stepStateText(v: string) { return STEP_STATE_TEXT[v] || v }
+const NO_SPEECH_REASONS = new Set(['no_audio', 'no_speech'])
+function stepStateLabel(step: any) {
+  if (step.status === 'skipped' && step.step === 'transcribe' && NO_SPEECH_REASONS.has(step.skip_reason)) {
+    return '无人声'
+  }
+  return stepStateText(step.status)
+}
 function stepTone(v: string) {
   return ({
-    done: 'ok', error: 'bad', running: 'run', queued: 'warn',
+    done: 'ok', error: 'bad', running: 'run', queued: 'warn', ready: 'warn',
     waiting_prerequisite: 'wait',
     // 跳过与外派都不是故障：用中性色（``mute``），红色留给真的失败了的那一步。
     // 把「你还没配模型」画成红色，是这份界面过去最误导人的地方。
@@ -1072,13 +1215,31 @@ async function loadProcess(assetId: number, opts: { resetInputs?: boolean; silen
     proc.force_category = ''
   }
   understanding.value = null
+  understandState.value = ''
+  understandSkipReason.value = ''
   understandError.value = ''
   const u = await apiCall('get_understanding_api_assets__asset_id__understanding_get', { asset_id: assetId }, { silent: opts.silent })
-  proc.understand_status = u.understand_status
+  proc.understand_status = u.understand_status || (u.status !== 'pending' ? u.status : '')
   if (detail.value?.status && u.process_tier) detail.value.status.tier = u.process_tier
-  understanding.value = u.status === 'pending' ? null : u
+  understanding.value = u.status === 'done' ? u : null
+  understandState.value = u.status || ''
+  understandSkipReason.value = u.skip_reason || ''
   understandError.value = u.error || ''
   syncProcTimer()
+}
+
+/** 统一处理入队接口的诚实结果：跳过就说明原因，绝不把 skipped 报成「已加入队列」。 */
+function notifyJobRef(res: any, successText: string) {
+  const skipped = res?.skipped || ''
+  if (skipped) {
+    ElMessage.info(res?.hint || skipReasonText(skipped) || '这一步已跳过')
+    return
+  }
+  if (res?.job_id) {
+    ElMessage.success(successText)
+    return
+  }
+  ElMessage.info(res?.hint || '这一步当前不需要重新排队')
 }
 
 async function runProcess(tier: string) {
@@ -1088,13 +1249,14 @@ async function runProcess(tier: string) {
   if (tier === 'basic' && !(await ensureTranscribeReady())) return
   procBusy.value = true
   try {
-    await apiCall('enqueue_process_api_assets__asset_id__process_post', { asset_id: detail.value.asset_id }, { body: {
+    const res = await apiCall('enqueue_process_api_assets__asset_id__process_post', { asset_id: detail.value.asset_id }, { body: {
       tier,
       force_category: proc.force_category || undefined,
       use_cover: proc.use_cover,
     } })
-    ElMessage.success('已加入队列')
+    notifyJobRef(res, tier === 'basic' ? '已加入转录队列' : '已加入视频理解队列')
     await loadProcess(detail.value.asset_id)
+    await loadBreakdown(detail.value.asset_id, { silent: true })
   } finally {
     procBusy.value = false
   }
@@ -1104,12 +1266,13 @@ async function runReclassify() {
   if (!detail.value || !proc.force_category || procBusy.value) return
   procBusy.value = true
   try {
-    await apiCall('enqueue_reclassify_api_assets__asset_id__reclassify_post', { asset_id: detail.value.asset_id }, { body: {
+    const res = await apiCall('enqueue_reclassify_api_assets__asset_id__reclassify_post', { asset_id: detail.value.asset_id }, { body: {
       force_category: proc.force_category,
       use_cover: proc.use_cover,
     } })
-    ElMessage.success('已按新类型重跑')
+    notifyJobRef(res, '已按新类型重跑')
     await loadProcess(detail.value.asset_id)
+    await loadBreakdown(detail.value.asset_id, { silent: true })
   } finally {
     procBusy.value = false
   }
@@ -1141,12 +1304,14 @@ async function loadBreakdown(assetId: number, opts: { silent?: boolean } = {}) {
   // The domain row is the source of truth for terminal success/failure.  A
   // workflow step may still say queued/waiting while the worker has already
   // recorded a terminal error; letting the step win hides the error card.
-  bdStatus.value = ['done', 'error'].includes(data.status)
+  bdStatus.value = ['done', 'error', 'skipped'].includes(data.status)
     ? data.status
     : (breakdownStep?.status || data.status)
   pipelineSteps.value = data.pipeline?.steps || []
+  bdSkipReason.value = data.skip_reason || breakdownStep?.skip_reason || ''
   if (data.status === 'done') {
     breakdown.value = data
+    bdSkipReason.value = ''
     bdError.value = ''
     bdClaim.value = null
     bdExternal.value = false
@@ -1164,10 +1329,23 @@ async function runBreakdown(force: boolean) {
   bdBusy.value = true
   bdRequested.value = true
   try {
-    await apiCall('enqueue_breakdown_api_assets__asset_id__breakdown_post', { asset_id: detail.value.asset_id }, {
+    const res = await apiCall('enqueue_breakdown_api_assets__asset_id__breakdown_post', { asset_id: detail.value.asset_id }, {
       body: { force },
     })
-    ElMessage.success('已加入拆解队列')
+    const status = res?.status || ''
+    if (res?.skipped || status === 'skipped') {
+      ElMessage.info(res?.hint || skipReasonText(res?.skip_reason || '') || '这一步已跳过')
+    } else if (status === 'waiting_prerequisite') {
+      ElMessage.info(res?.hint || '已登记，等待前置步骤完成')
+    } else if (res?.executor === 'external' && status === 'external') {
+      ElMessage.info('已登记，等待外部 Agent 认领')
+    } else if (res?.job_id) {
+      ElMessage.success('已加入拆解队列')
+    } else if (status === 'done') {
+      ElMessage.info('已有拆解报告')
+    } else {
+      ElMessage.info(res?.hint || '已登记，等待处理')
+    }
     await loadBreakdown(detail.value.asset_id)
   } finally {
     bdBusy.value = false
@@ -1205,7 +1383,7 @@ async function doImport() {
 
 const statusText: Record<string, string> = {
   pending: '待处理', downloading: '下载中', transcribing: '转录中', analyzing: '分析中', done: '完成', error: '失败',
-  skipped: '已跳过',
+  skipped: '已跳过', no_speech: '无人声',
 }
 function s(v: string) { return statusText[v] ?? v }
 // 只有真正的失败才给红色。``skipped`` 落在默认的 info（中性灰）上——
@@ -1501,6 +1679,7 @@ async function openDetail(id: number) {
   await loadProcess(id, { resetInputs: true })
   breakdown.value = null
   bdStatus.value = ''
+  bdSkipReason.value = ''
   bdError.value = ''
   bdRequested.value = false
   bdClaim.value = null
@@ -1649,8 +1828,8 @@ async function ensureTranscribeReady(): Promise<boolean> {
 async function act(id: number, kind: keyof typeof ASSET_ACTIONS) {
   // 转录必须先过能力闸门：绝不允许"点了没反应/排进一个永远跑不了的任务"。
   if (kind === 'transcribe' && !(await ensureTranscribeReady())) return
-  await apiCall(ASSET_ACTIONS[kind], { asset_id: id })
-  ElMessage.success('已加入队列')
+  const res = await apiCall(ASSET_ACTIONS[kind], { asset_id: id })
+  notifyJobRef(res, '已加入队列')
   await load()
 }
 

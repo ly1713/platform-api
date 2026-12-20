@@ -16,6 +16,8 @@ import json
 import logging
 from typing import Callable
 
+from app.modules.json_output import parse_json_object
+
 logger = logging.getLogger("platform.analysis")
 
 _SYSTEM_PROMPT = (
@@ -54,12 +56,28 @@ async def analyze(
 
 
 def _parse_analysis(raw, model: str = "") -> dict:
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError:
-        parsed = {"summary": str(raw)[:200], "tags": []}
+    if not isinstance(raw, str):
+        raise ValueError(f"分析返回文本类型非法: {type(raw).__name__}")
+    parsed = parse_json_object(raw)
+    if parsed is None:
+        # 非 JSON 输出不能伪装成“摘要”：交给网关按 invalid_json 尝试备用模型，
+        # 主备都失败时显式失败并进入重试/告警路径。
+        raise json.JSONDecodeError("分析返回内容不是合法 JSON 对象", raw.strip(), 0)
+    summary = parsed.get("summary", "")
+    if not isinstance(summary, str):
+        summary = ""
+    tags = parsed.get("tags", [])
+    if not isinstance(tags, list):
+        tags = []
+    clean_tags = [
+        str(tag).strip()
+        for tag in tags
+        if isinstance(tag, (str, int, float))
+        and not isinstance(tag, bool)
+        and str(tag).strip()
+    ]
     return {
-        "summary": parsed.get("summary", ""),
-        "tags": parsed.get("tags", []),
+        "summary": summary,
+        "tags": clean_tags,
         "model": model,
     }

@@ -122,6 +122,7 @@ async def fetch_zhihu_creator(
     平台改为滚动分页，可在受管浏览器层统一扩展，而不改变本函数的返回结构。
     """
     from app.modules import browser_fetch
+    from app.modules.platform_http import check_envelope
 
     token = str(url_token or "").strip()
     if not token or limit <= 0:
@@ -136,6 +137,7 @@ async def fetch_zhihu_creator(
         platform="zhihu",
         pages=max(1, (limit + _PAGE_SIZE - 1) // _PAGE_SIZE),
     )
+    check_envelope("zhihu", data, context="知乎博主内容抓取失败")
     out: list[dict] = []
     for obj in data.get("data") or []:
         item = _normalize_zhihu(obj, kind, token)
@@ -184,6 +186,7 @@ def _normalize_xhs(note: dict, fallback_author_id: str) -> dict | None:
 async def fetch_xhs_creator(user_id: str, cookie: str, *, limit: int = 50) -> list[dict]:
     """拉取小红书博主主页笔记列表。"""
     from app.modules import browser_fetch
+    from app.modules.platform_http import check_envelope
 
     uid = str(user_id or "").strip()
     if not uid or limit <= 0:
@@ -196,6 +199,7 @@ async def fetch_xhs_creator(user_id: str, cookie: str, *, limit: int = 50) -> li
         platform="xhs",
         pages=max(1, (limit + _PAGE_SIZE - 1) // _PAGE_SIZE),
     )
+    check_envelope("xhs", response, context="小红书博主内容抓取失败")
     # 线上响应常见形状：{success, data: {notes, has_more, cursor}}；
     # 旧版/测试替身也可能直接给 {notes: [...]}，两种都兼容。
     data = response.get("data") if isinstance(response.get("data"), dict) else response

@@ -120,9 +120,11 @@ def test_post_breakdown_enqueues(client, _engine):
     assert jobs[0].payload["asset_id"] == asset_id
     assert jobs[0].payload["step"] == "transcribe"
     assert db.query(JobQueue).filter_by(job_type="breakdown").count() == 0
-    row = db.query(ViralBreakdown).filter(ViralBreakdown.asset_id == asset_id).one()
-    assert row.status == "pending"  # 入队即置 pending，GET 立刻可读
+    # 不再提前落 pending 行：没有 job 真正开始时不留下「假待处理」残留；
+    # GET 在行不存在时会合成 pending。
+    assert db.query(ViralBreakdown).filter(ViralBreakdown.asset_id == asset_id).count() == 0
     db.close()
+    assert client.get(f"/api/assets/{asset_id}/breakdown").json()["status"] == "pending"
 
 
 def test_post_breakdown_force_payload(client, _engine):

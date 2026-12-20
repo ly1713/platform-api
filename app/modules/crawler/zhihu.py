@@ -107,6 +107,7 @@ async def search_zhihu(keyword: str, cookie: str, limit: int, sort: str) -> list
     通过受管浏览器打开搜索页并监听平台自身的 search_v3 响应，由平台页面完成签名。
     """
     from app.modules import browser_fetch
+    from app.modules.platform_http import check_envelope
 
     sort_value = "created_time" if sort == "latest" else ""
     search_url = browser_fetch.build_search_url("https://www.zhihu.com", keyword, sort)
@@ -121,6 +122,7 @@ async def search_zhihu(keyword: str, cookie: str, limit: int, sort: str) -> list
 
     items: list[dict] = []
     for data in responses:
+        check_envelope("zhihu", data, context="知乎搜索失败")
         for row in data.get("data") or []:
             norm = _normalize_item(row)
             if norm is None:

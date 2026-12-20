@@ -36,8 +36,13 @@ from app.core.process_settings import (
     get_taxonomy,
     get_type_prompts,
 )
-from app.core.evidence_class import evidence_class_of, evidence_guidance
+from app.core.evidence_class import (
+    NO_TRANSCRIPT_GUIDANCE,
+    evidence_class_of,
+    evidence_guidance,
+)
 from app.core.storage import resolve_asset_dir
+from app.domain.transcription import NO_SPEECH_STATUS
 from app.models import ContentItem, MediaAsset, Transcript, VideoUnderstanding
 from app.modules import prefilter, understand_rollup, video_chunking, video_signals, vision
 from app.modules.classify import classify
@@ -149,6 +154,8 @@ def build_prompt(
     text = (transcript or "").strip()[:_TRANSCRIPT_LIMIT]
     if text:
         body += f"\n【参考转录】\n{text}"
+    else:
+        body += "\n【无转录说明】" + NO_TRANSCRIPT_GUIDANCE
     return body
 
 
@@ -198,12 +205,20 @@ async def _classify_category(
         #   惩罚一个他明确要做的功能。
         # - 配了但那个模型停用/能力不够 → 是真坏了，必须抛出来，不能用一个
         #   绿色的「跑完了」把它盖住。
-        from app.services.model_access_service import ModelConfigError, is_left_empty
+        from app.services.model_access_service import (
+            ModelConfigError,
+            assignment_configured,
+            is_left_empty,
+        )
 
         if isinstance(exc, ModelConfigError):
-            if is_left_empty(db, "cover_classify"):
-                logger.info("封面判类已留空，理解降级为通用模板")
-                return "other", 0.0, "封面判类已留空，使用通用模板"
+            # 判类是可选槽位：没分配（从未配置或主动留空）都视为「不做判类」，
+            # 降级成通用模板；只有「配了但当前不可用」才是真配置故障要抛出。
+            if is_left_empty(db, "cover_classify") or not assignment_configured(
+                db, "cover_classify"
+            ):
+                logger.info("封面判类未配置/已留空，理解降级为通用模板")
+                return "other", 0.0, "封面判类未配置或已留空，使用通用模板"
             raise
         logger.warning("判类失败，回退 other: %s", exc)
         return "other", 0.0, f"判类失败，回退通用：{exc}"
@@ -805,15 +820,20 @@ async def run_understand(
     """跑完整高级档链路，返回并落库 `VideoUnderstanding`。
 
     Raises:
-        UnderstandInputError: 素材不存在 / 无关联内容（数据问题，不可重试）。
+        UnderstandInputError: 素材不存在 / 无关联内容 / 转录尚未完成（数据问题，不可重试）。
         Exception: 理解链路任何失败——落 `status=error` 后原样抛出（worker 负责重试）。
+
+    转录只是视频理解的补充材料，不是硬前置：素材无人声（``no_speech``，内容事实）
+    或历史空转录时仍以空转录继续跑，靠视频画面与声音信号产出理解；只有「转录还没
+    跑完且没有任何文本」才视为前置未完成。
     """
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
         raise UnderstandInputError(f"素材不存在: {asset_id}")
 
     transcript = db.scalar(select(Transcript).where(Transcript.asset_id == asset_id))
-    if transcript is None or not (transcript.full_text or "").strip():
+    has_text = transcript is not None and bool((transcript.full_text or "").strip())
+    if not has_text and asset.transcribe_status not in ("done", NO_SPEECH_STATUS):
         _record_understand_error(db, asset_id, "视频理解前置未完成：需要先完成转录")
         raise UnderstandInputError("视频理解前置未完成：需要先完成转录")
 
@@ -1011,12 +1031,27 @@ async def run_understand(
         return existing
     except Exception as exc:
         db.rollback()
-        _record_understand_error(db, asset_id, str(exc))
-        events.publish("asset_status", {"asset_id": asset_id, "understand": "error"}, db=db)
-        db.commit()
+        if _understand_failure_is_terminal(exc):
+            _record_understand_error(db, asset_id, str(exc))
+            events.publish("asset_status", {"asset_id": asset_id, "understand": "error"}, db=db)
+            db.commit()
+        else:
+            # 可重试失败不能提前把状态写成 error：任务还会自动重试，前端应继续
+            # 显示「处理中」。只有终态失败（重试耗尽）由 queue.finalize_job 的
+            # reconcile_domain_terminal 写最终 error。
+            logger.info("视频理解失败（可重试），保持处理中: %s", exc)
         raise
     finally:
         workspace.cleanup()
+
+
+def _understand_failure_is_terminal(exc: BaseException) -> bool:
+    """该异常是否确定不会靠自动重试恢复。"""
+    from app.services.model_access_service import ModelCallError
+
+    if isinstance(exc, ModelCallError):
+        return not exc.retryable
+    return isinstance(exc, (UnderstandInputError, VideoTooLarge))
 
 
 def _record_understand_error(db: Session, asset_id: int, message: str) -> None:

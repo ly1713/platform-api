@@ -62,12 +62,15 @@ class PlatformError(RuntimeError):
         platform: str = "",
         code: Any = None,
         http_status: int | None = None,
+        retryable: bool = False,
     ) -> None:
         super().__init__(message)
         self.platform = platform
         self.code = code
         self.http_status = http_status
         self.message = message
+        # 业务/内容事实错误默认不重试；5xx/408 等瞬时上游故障才值得重试。
+        self.retryable = bool(retryable or (http_status is not None and (http_status >= 500 or http_status in (408, 425))))
 
 
 class PlatformAuthError(PlatformError):
@@ -112,7 +115,13 @@ def classify_failure(
         return PlatformRateLimitError(detail, platform=platform, code=code, http_status=http_status)
     if looks_like_auth(msg, code):
         return PlatformAuthError(detail, platform=platform, code=code, http_status=http_status)
-    return PlatformApiError(detail, platform=platform, code=code, http_status=http_status)
+    return PlatformApiError(
+        detail,
+        platform=platform,
+        code=code,
+        http_status=http_status,
+        retryable=http_status is not None and (http_status >= 500 or http_status in (408, 425)),
+    )
 
 
 def raise_for_http_status(
@@ -146,7 +155,37 @@ def raise_for_http_status(
         f"{prefix}：平台请求失败（HTTP {status}）",
         platform=platform,
         http_status=status,
+        retryable=status >= 500 or status in (408, 425),
     )
+
+
+def read_json_response(
+    response: Any,
+    *,
+    platform: str,
+    context: str = "",
+    risk_statuses: tuple[int, ...] = (),
+) -> Any:
+    """先校验 HTTP 状态、再解析 JSON；两件事失败都转成 ``PlatformError``。
+
+    以前适配器直接 ``resp.json()``：HTTP 500/401 的 HTML 错误页会抛裸
+    ``JSONDecodeError``，被上层当普通异常重试三次；HTTP 200 但信封失败又可能被
+    当成空数据。统一收口后，上层只需按 ``PlatformError`` 的类别处理。
+    """
+    status = getattr(response, "status_code", 200)
+    raise_for_http_status(
+        status, platform=platform, context=context or f"{platform} 请求失败", risk_statuses=risk_statuses
+    )
+    try:
+        return response.json()
+    except Exception as exc:  # noqa: BLE001 不同 HTTP 客户端异常类型不同
+        retryable = isinstance(status, int) and (status >= 500 or status in (408, 425))
+        raise PlatformApiError(
+            f"{context or platform + ' 接口'}：平台返回非 JSON 响应（HTTP {status}）",
+            platform=platform,
+            http_status=status if isinstance(status, int) else None,
+            retryable=retryable,
+        ) from exc
 
 
 def _check_douyin(payload: dict, *, context: str) -> dict:
@@ -159,8 +198,12 @@ def _check_douyin(payload: dict, *, context: str) -> dict:
     )
 
 
-_BILI_AUTH_CODES = {-101, -102, -400}
-_BILI_RISK_CODES = {-352, -412, -509, -799, -4129, -403}
+# B站公开错误码约定：
+# -101 账号未登录、-102 账号被封停；
+# -352/-412/-509/-799/-4129 风控/限流类。
+# -400 是请求参数错误、-403 是权限不足（如评论区关闭/UP主限制），不能当登录态失效。
+_BILI_AUTH_CODES = {-101, -102}
+_BILI_RISK_CODES = {-352, -412, -509, -799, -4129}
 
 
 def _check_bilibili(payload: dict, *, context: str) -> dict:
@@ -200,6 +243,50 @@ def _check_xhs(payload: dict, *, context: str) -> dict:
 
 
 def _check_kuaishou(payload: dict, *, context: str) -> dict:
+    result = payload.get("result")
+    if result is None or result == 1:
+        return payload
+    raise classify_failure(
+        "kuaishou",
+        payload.get("message") or payload.get("error_msg") or payload.get("error") or "",
+        code=result,
+        context=context or "快手接口返回错误",
+    )
+
+
+def _check_zhihu(payload: dict, *, context: str) -> dict:
+    """知乎接口错误信封。
+
+    知乎常见两种失败形状：
+    - ``{"error": {"code": 10000, "message": "..."}}``（搜索/评论/列表）；
+    - ``{"code": 40001, "message": "..."}``（旧接口）。
+    以前调用方只取 ``data``，错误响应被当成空列表，表现为「成功但 0 条」。
+    """
+    error = payload.get("error")
+    if error:
+        code = error.get("code") if isinstance(error, dict) else None
+        message = error.get("message") if isinstance(error, dict) else str(error)
+        raise classify_failure(
+            "zhihu",
+            message or "知乎接口返回错误",
+            code=code,
+            context=context or "知乎接口返回错误",
+        )
+    if payload.get("success") is False:
+        raise classify_failure(
+            "zhihu",
+            payload.get("message") or payload.get("msg") or "",
+            code=payload.get("code"),
+            context=context or "知乎接口返回错误",
+        )
+    code = payload.get("code")
+    if code not in (None, 0, "0"):
+        raise classify_failure(
+            "zhihu",
+            payload.get("message") or payload.get("msg") or "",
+            code=code,
+            context=context or "知乎接口返回错误",
+        )
     return payload
 
 
@@ -208,6 +295,7 @@ _ENVELOPES = {
     "bilibili": _check_bilibili,
     "xhs": _check_xhs,
     "kuaishou": _check_kuaishou,
+    "zhihu": _check_zhihu,
 }
 
 

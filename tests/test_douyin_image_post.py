@@ -125,3 +125,25 @@ def test_posts_without_usable_images_are_not_image_posts(images):
     if not images or not (images[0].get("url_list")):
         # 有视频流时不该判成图文
         assert _is_image_post(aw) is False
+
+
+@pytest.mark.asyncio
+async def test_douyin_search_uses_same_image_post_classification(monkeypatch):
+    """关键词搜索结果也必须走同一套规整：图文帖不能硬编码成 video。"""
+    from app.modules import douyin_browser_fetch
+    from app.modules.crawler.client import search_douyin
+
+    async def fake_fetch_json(*args, **kwargs):
+        return {
+            "data": [
+                {"aweme_info": _image_post()},
+                {"aweme_info": _video_post()},
+            ],
+            "has_more": 0,
+        }
+
+    monkeypatch.setattr(douyin_browser_fetch, "fetch_json", fake_fetch_json)
+    items = await search_douyin("codex", "cookie", 10, "latest")
+    assert [item["content_type"] for item in items] == ["image", "video"]
+    assert items[0]["extra"]["download_url"] == ""
+    assert items[1]["extra"]["download_url"]

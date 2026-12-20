@@ -11,9 +11,8 @@
 from __future__ import annotations
 
 import json
-import re
 
-_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$")
+from app.modules.json_output import parse_json_object
 
 ROLLUP_SYSTEM = (
     "你是短视频内容分析师。下面是一条视频被切成若干段后，各段分别得出的理解结论。\n"
@@ -71,24 +70,8 @@ def _fmt_time(value: object) -> str:
 
 def parse_rollup(text: str) -> dict:
     """容错解析汇总结果；缺字段按空处理，不抛异常（汇总失败不应毁掉整条链路）。"""
-    raw = (text or "").strip()
-    candidate = _FENCE_RE.sub("", raw).strip()
-    parsed = None
-    for attempt in (raw, candidate):
-        try:
-            parsed = json.loads(attempt)
-            break
-        except (TypeError, ValueError):
-            continue
+    parsed = parse_json_object(text)
     if parsed is None:
-        start = candidate.find("{")
-        end = candidate.rfind("}")
-        if start != -1 and end > start:
-            try:
-                parsed = json.loads(candidate[start : end + 1])
-            except (TypeError, ValueError):
-                parsed = None
-    if not isinstance(parsed, dict):
         return {}
     dims = parsed.get("dimensions")
     return {

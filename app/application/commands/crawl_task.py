@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.capabilities import CRAWL_PLATFORMS
-from app.models import CrawlTask, PlatformAccount
+from app.models import CrawlTask, JobQueue, PlatformAccount
 
 
 class CrawlTaskCommand(BaseModel):
@@ -92,3 +93,38 @@ def create_crawl_task(db: Session, command: CrawlTaskCommand) -> CrawlTask:
     db.commit()
     db.refresh(task)
     return task
+
+
+def delete_crawl_task(db: Session, task: CrawlTask) -> dict:
+    """删除采集任务，同时取消它所驱动的排队中/运行中任务。
+
+    只物理删除任务行（历史 CrawlRun 由外键级联删除）；任务不能留下队列里的孤儿
+    job：排队中的 job 被领起后才失败/跳过是浪费，运行中的 job 在任务删除后会
+    继续写内容并因 run 行被级联删除而在收尾时报错。取消用 ``dismissed`` 语义，
+    运行中的 worker 迟到结算由 ``queue.finalize_job`` 的 dismissed guard 挡住。
+    """
+    from app.services.queue_cleanup import dismiss_jobs
+
+    active_jobs = db.scalars(
+        select(JobQueue).where(
+            JobQueue.job_type == "crawl",
+            JobQueue.status.in_(("queued", "running")),
+        )
+    ).all()
+    matching: list[JobQueue] = []
+    for job in active_jobs:
+        try:
+            if int((job.payload or {}).get("task_id")) == task.id:
+                matching.append(job)
+        except (TypeError, ValueError):
+            continue
+    result = dismiss_jobs(
+        db,
+        matching,
+        reason="采集任务已删除，任务已取消",
+        fill_error=True,
+        commit=False,
+    )
+    db.delete(task)
+    db.commit()
+    return result

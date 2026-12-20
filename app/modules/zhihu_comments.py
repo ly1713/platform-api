@@ -49,6 +49,7 @@ async def fetch_comments(
 ) -> list[dict]:
     """抓知乎一级评论（回答/文章/视频），按点赞降序取 Top-N。"""
     from app.modules import browser_fetch
+    from app.modules.platform_http import check_envelope
 
     data = await browser_fetch.fetch_until(
         page_url=content_url or f"https://www.zhihu.com",
@@ -58,6 +59,7 @@ async def fetch_comments(
         platform="zhihu",
         pages=pages,
     )
+    check_envelope("zhihu", data, context="知乎评论抓取失败")
     roots = data.get("data") or []
     collected: list[dict] = [_normalize(it) for it in roots]
     if with_sub_comments:
@@ -72,6 +74,7 @@ async def fetch_comments(
                 domain=".zhihu.com",
                 platform="zhihu",
             )
+            check_envelope("zhihu", child, context="知乎二级评论抓取失败")
             collected.extend(_normalize(c, parent_comment_id=str(root_id)) for c in child.get("data") or [])
     collected.sort(key=lambda x: x["like_count"], reverse=True)
     return collected[:top_n]

@@ -177,6 +177,7 @@ class AssetCard(BaseModel):
 class AssetContentBrief(BaseModel):
     id: int
     platform: str
+    content_type: str = "video"
     title: str
     author_name: str
     author_id: str
@@ -257,6 +258,7 @@ class DashboardJobStats(BaseModel):
 
 class DashboardProcessing(DashboardJobStats):
     transcribed: int
+    no_speech: int = 0
     understood: int
 
 
@@ -270,6 +272,7 @@ class DashboardPlatform(BaseModel):
     comment: int | None = None
     favorite: int | None = None
     transcribed: int
+    no_speech: int = 0
     categorized: int
 
 
@@ -869,6 +872,8 @@ class UnderstandingOut(BaseModel):
     status: str = "pending"
     understand_status: str
     process_tier: str = ""
+    # status=skipped 时的原因码（not_video / no_assignment / left_empty / ...）。
+    skip_reason: str = ""
     category: str = ""
     category_confidence: float = 0
     category_reason: str = ""
@@ -991,8 +996,10 @@ class CrawledContentListOut(BaseModel):
 
 class BreakdownPending(BaseModel):
     asset_id: int
-    status: Literal["pending", "doing", "error"]
+    status: Literal["pending", "doing", "error", "skipped"]
     error: str = ""
+    # status=skipped 时的原因码（not_video / blocked_by:* / slot:* 等）。
+    skip_reason: str = ""
     pipeline: AssetWorkflow | None = None
     # 有人在外部做时非空：前端据此显示「已被 X 接管，剩余 N 分钟」而不是「等待中」。
     claim: BreakdownClaimView | None = None
@@ -1382,6 +1389,8 @@ class JobRefOut(BaseModel):
     # 平台明确不做这一步时非空（原因码，见 app/services/understand_dispatch.py）。
     # 没有它，调用方只能从 ``job_id is None`` 猜「是跳过了还是建失败了」。
     skipped: str | None = None
+    # 与 skipped 配套的人话解释（后端兜底；前端通常按原因码本地翻译）。
+    hint: str | None = None
 
 
 class BreakdownDispatchOut(JobRefOut):
@@ -1394,6 +1403,7 @@ class BreakdownDispatchOut(JobRefOut):
 
     executor: Literal["internal", "external"] = "internal"
     prerequisites: str | None = None
+    skip_reason: str = ""
 
 
 class ExportDoc(BaseModel):

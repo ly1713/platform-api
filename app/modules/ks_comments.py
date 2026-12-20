@@ -27,6 +27,8 @@ def _normalize_comment(it: dict, parent_comment_id: str = "0") -> dict:
 
 async def _fetch_sub_comments(client, photo_id: str, root_id, interval: float) -> list[dict]:
     """某条一级评论下的二级评论（/rest/v/photo/comment/sublist）。"""
+    from app.modules.platform_http import check_envelope, read_json_response
+
     out: list[dict] = []
     cursor = ""
     while True:
@@ -34,9 +36,8 @@ async def _fetch_sub_comments(client, photo_id: str, root_id, interval: float) -
             _COMMENT_SUB,
             json={"photoId": str(photo_id), "pcursor": cursor, "rootCommentId": int(root_id)},
         )
-        payload = resp.json() or {}
-        if payload.get("result") != 1:
-            break
+        payload = read_json_response(resp, platform="kuaishou", context="快手二级评论抓取失败")
+        check_envelope("kuaishou", payload, context="快手二级评论抓取失败")
         rows = payload.get("subCommentsV2") or payload.get("subComments") or []
         for it in rows:
             out.append(_normalize_comment(it, parent_comment_id=str(root_id)))
@@ -58,6 +59,7 @@ async def fetch_comments(
 ) -> list[dict]:
     """抓快手作品评论：默认一级；with_sub_comments=True 时附带二级评论。"""
     from app.core import rate_limit
+    from app.modules.platform_http import check_envelope, read_json_response
 
     headers = {
         "User-Agent": _UA,
@@ -72,9 +74,8 @@ async def fetch_comments(
         for _ in range(max(1, pages)):
             body = {"photoId": str(photo_id), "pcursor": cursor}
             resp = await c.post(_COMMENT_LIST, json=body)
-            payload = resp.json() or {}
-            if payload.get("result") != 1:
-                raise RuntimeError(f"快手评论抓取失败: {payload.get('message', payload.get('result'))}")
+            payload = read_json_response(resp, platform="kuaishou", context="快手评论抓取失败")
+            check_envelope("kuaishou", payload, context="快手评论抓取失败")
             roots = payload.get("rootCommentsV2") or payload.get("rootComments") or []
             for it in roots:
                 collected.append(_normalize_comment(it))

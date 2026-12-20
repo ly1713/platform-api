@@ -29,6 +29,8 @@ import re
 from pathlib import Path
 from typing import Callable
 
+from app.modules.json_output import parse_json_object
+
 
 _MB = 1024 * 1024
 
@@ -41,9 +43,6 @@ _PROVIDER_ALIASES = {
     "gemini": "gemini",
     "google": "gemini",
 }
-
-# 去掉 ```json ... ``` / ``` ... ``` 代码围栏，并抓取最外层 JSON 对象。
-_FENCE_RE = re.compile(r"^```[a-zA-Z0-9_-]*\s*|\s*```$")
 
 # base_url 末尾的 `/v1`（OpenAI 兼容约定，可能带尾斜杠）——用于 gemini 原生端点归一。
 _V1_SUFFIX_RE = re.compile(r"/v1/?$")
@@ -154,25 +153,10 @@ def parse_structured(text: str) -> dict:
     """
     if not isinstance(text, str):
         raise ValueError(f"视频理解返回文本类型非法: {type(text).__name__}")
-    raw = text.strip()
-
-    candidate = _FENCE_RE.sub("", raw).strip()
-    for attempt in (raw, candidate):
-        try:
-            parsed = json.loads(attempt)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-
-    # 退而求其次：抓最外层花括号（模型夹带解释文字时）
-    start = candidate.find("{")
-    end = candidate.rfind("}")
-    if start != -1 and end > start:
-        parsed = json.loads(candidate[start : end + 1])
-        if isinstance(parsed, dict):
-            return parsed
-    raise json.JSONDecodeError("视频理解返回内容不是合法 JSON 对象", candidate, 0)
+    parsed = parse_json_object(text)
+    if parsed is None:
+        raise json.JSONDecodeError("视频理解返回内容不是合法 JSON 对象", text.strip(), 0)
+    return parsed
 
 
 async def understand(

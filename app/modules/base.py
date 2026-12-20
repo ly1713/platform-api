@@ -8,6 +8,12 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 
+CHECK_FAILURE_AUTH = "auth"  # 确认登录态失效 → 账号 expired
+CHECK_FAILURE_RISK = "risk"  # 平台风控 / 限流 → 账号 error（临时异常）
+CHECK_FAILURE_TRANSIENT = "transient"  # 网络 / 5xx / 响应解析失败 → 账号 error
+CHECK_FAILURE_UNKNOWN = "unknown"  # 其它无法归类的失败 → 账号 error
+
+
 @dataclass
 class CheckResult:
     ok: bool
@@ -15,6 +21,35 @@ class CheckResult:
     external_id: str = ""  # 体检顺带拿到的平台侧用户 ID（有则回填账号）
     display_name: str = ""  # 顺带拿到的昵称
     need_refresh: bool = False  # 平台明确建议刷新凭证（目前 B站使用）
+    # 仅 ok=False 时有意义，取值为 CHECK_FAILURE_*。
+    # 只有 auth 才把账号置 expired；网络/风控/未知只置 error，
+    # 避免一次超时或 5xx 就把仍然可用的账号判成「已掉线」。
+    failure_kind: str = ""
+
+
+def failure_from_exception(exc: BaseException, *, message: str = "") -> CheckResult:
+    """把 check() 捕获的异常转成带失败分类的 CheckResult。"""
+    from app.modules.platform_http import (
+        PlatformApiError,
+        PlatformAuthError,
+        PlatformRateLimitError,
+    )
+
+    text = message or str(exc) or exc.__class__.__name__
+    if isinstance(exc, PlatformAuthError):
+        kind = CHECK_FAILURE_AUTH
+    elif isinstance(exc, PlatformRateLimitError):
+        kind = CHECK_FAILURE_RISK
+    elif isinstance(exc, PlatformApiError) and (exc.http_status or 0) >= 500:
+        kind = CHECK_FAILURE_TRANSIENT
+    else:
+        import httpx
+
+        if isinstance(exc, (httpx.HTTPError, TimeoutError, ConnectionError, OSError)):
+            kind = CHECK_FAILURE_TRANSIENT
+        else:
+            kind = CHECK_FAILURE_UNKNOWN
+    return CheckResult(ok=False, message=text, failure_kind=kind)
 
 
 @dataclass

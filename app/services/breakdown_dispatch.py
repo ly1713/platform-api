@@ -67,65 +67,57 @@ def ensure_pending(db: Session, asset_id: int, *, force: bool = False) -> ViralB
     return row
 
 
-def prepare_external(db: Session, asset_id: int, *, force: bool = False) -> ViralBreakdown:
-    """外部模式下的「入队」：登记一条待处理记录，不产生队列 job。"""
-    return ensure_pending(db, asset_id, force=force)
-
-
 def dispatch(
     db: Session, asset_id: int, *, force: bool = False, options: dict | None = None
 ) -> dict:
     """按执行器分流，返回 ``{"executor": ..., ...}`` 供调用方如实回报。
 
-    外部模式不建 job，因此 ``job_id`` 为 ``None``——这是**正确结果**，不是失败。
-    调用方（API）应据此告诉用户「已排入外部队列」，而不是报「任务创建失败」。
+    两条路径都先经过同一张工作流图（``workflow_engine.register_workflow``）：
 
-    外部模式下前置步骤（转录、视频理解）**仍然由平台跑**：料包必须有转录与 L3
-    才可分析，把前置也外移等于让 agent 干它拿不到材料的活。所以这里登记前置
-    工作流，只是不登记 ``breakdown`` 本身。
+    - 拆解的待处理记录只在**拆解步骤真正可以开工**时由外部闸门创建
+      （``_apply_breakdown_gate``），不再在「刚点按钮」时无条件建 pending：
+      缺前置/缺模型/文章素材时那行 pending 永远没人处理，外部队列却会一直
+      展示一条认领不了的活。
+    - 外部模式不建 breakdown job，因此 ``job_id`` 为 ``None``——这是**正确
+      结果**，不是失败；前置（转录、视频理解）仍由平台跑。
+    - 素材还没下载完成：不建 pending、不抛 422，返回 ``prerequisites_missing``，
+      由下载完成后的自动流程继续补齐。
     """
+    from app.models import PipelineStep
     from app.services.workflow_engine import (
         WorkflowInputError,
         breakdown_prerequisites_done,
         register_workflow,
     )
+    from app.services.understand_dispatch import SKIP, Decision, setup_hint
+    from app.domain.workflow import StepState
 
-    if is_external(db):
-        prereq_note = "prerequisites_queued"
-        try:
-            if not breakdown_prerequisites_done(db, asset_id):
-                register_workflow(
-                    db, asset_id, ["understand_video"], options={"force": False}, commit=True
-                )
-        except WorkflowInputError as exc:
-            # 素材还没下载完：先记下待处理，前置由下载完成后的自动流程补齐。
-            # 这里不抛错——用户看到的应该是「已排入外部队列」，而不是 422。
-            logger.info("拆解外部排队但前置未就绪 asset=%s: %s", asset_id, exc)
-            prereq_note = "prerequisites_missing"
-        row = prepare_external(db, asset_id, force=force)
-        db.commit()
-        db.refresh(row)
-        logger.info("拆解走外部执行器 asset=%s status=%s", asset_id, row.status)
-        return {
-            "executor": EXECUTOR_EXTERNAL,
-            "status": row.status,
-            "job_id": None,
-            "prerequisites": prereq_note,
-        }
+    executor = current_executor(db)
+    asset = db.get(MediaAsset, asset_id)
+    if asset is None or asset.deleted_at is not None:
+        raise WorkflowInputError(f"素材不存在或已删除: {asset_id}")
 
-    # 内部模式：沿用改造前的完整工作流（含前置依赖展开）。
-    # 先落下 pending 行：read 接口必须立刻可读，而不是等 worker 起来才有这一行。
-    ensure_pending(db, asset_id, force=force)
     merged = {"force": force, **(options or {})}
-    result = register_workflow(
-        db,
-        asset_id,
-        ["breakdown"],
-        options=merged,
-        force=["breakdown"] if force else (),
-        commit=True,
-    )
-    from app.models import PipelineStep
+    try:
+        result = register_workflow(
+            db,
+            asset_id,
+            ["breakdown"],
+            options=merged,
+            force=["breakdown"] if force else (),
+            commit=True,
+        )
+    except WorkflowInputError as exc:
+        logger.info("拆解等待前置（素材未就绪）asset=%s: %s", asset_id, exc)
+        return {
+            "executor": executor,
+            "status": StepState.WAITING_PREREQUISITE.value,
+            "job_id": None,
+            "run_id": None,
+            "prerequisites": "prerequisites_missing",
+            "skip_reason": "",
+            "hint": "",
+        }
 
     step = db.scalar(
         select(PipelineStep).where(
@@ -133,11 +125,55 @@ def dispatch(
             PipelineStep.step == "breakdown",
         )
     )
+    status = step.status if step is not None else StepState.WAITING_PREREQUISITE.value
+    skip_reason = (step.skip_reason or "") if step is not None else ""
+
+    # 显式重新生成：旧报告立刻让位为 pending，避免用户点完仍读到旧结论。
+    # 外部闸门在步骤就绪时已经做过这件事；这里覆盖「前置还在排队」的内部/外部
+    # 两种情况。skipped（文章/前置被跳过）绝不伪造待处理。
+    if force and step is not None and status not in (
+        StepState.SKIPPED.value,
+        StepState.EXTERNAL.value,
+    ):
+        ensure_pending(db, asset_id, force=True)
+        db.commit()
+
+    if executor == EXECUTOR_EXTERNAL:
+        if status == StepState.EXTERNAL.value:
+            prereq_note = (
+                "prerequisites_ready"
+                if breakdown_prerequisites_done(db, asset_id)
+                else "prerequisites_queued"
+            )
+        elif status == StepState.SKIPPED.value:
+            prereq_note = "not_applicable"
+        else:
+            prereq_note = "prerequisites_queued"
+        hint = setup_hint(db, Decision(SKIP, skip_reason, "")) if skip_reason else ""
+        logger.info(
+            "拆解走外部执行器 asset=%s status=%s prerequisites=%s",
+            asset_id,
+            status,
+            prereq_note,
+        )
+        return {
+            "executor": EXECUTOR_EXTERNAL,
+            "status": status,
+            "job_id": None,
+            "run_id": result.run.id,
+            "prerequisites": prereq_note,
+            "skip_reason": skip_reason,
+            "hint": hint,
+        }
+
+    hint = setup_hint(db, Decision(SKIP, skip_reason, "")) if skip_reason else ""
     return {
         "executor": EXECUTOR_INTERNAL,
-        "status": step.status if step is not None else "waiting_prerequisite",
+        "status": status,
         "job_id": step.job_id if step is not None else None,
         "run_id": result.run.id,
+        "skip_reason": skip_reason,
+        "hint": hint,
     }
 
 

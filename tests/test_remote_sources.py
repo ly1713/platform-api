@@ -3,7 +3,7 @@
 覆盖 B站 / 抖音适配器的 ``list_sources(credential, source_type)``：
 - 各支持的 source_type 返回 ``[{remote_id, title}]`` 形状正确；
 - 缺少必需凭证字段（B站 mid / 抖音 sec_user_id）或类型不支持 → 返回 ``[]``；
-- 网络/解析异常不抛，降级为空列表。
+- 网络/解析异常抛带类型的 PlatformApiError，不能伪装成「空列表」的成功结果。
 
 全程 mock httpx（不发真实请求）。
 """
@@ -148,16 +148,18 @@ async def test_bilibili_watch_later_is_singleton_source(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source_type", ["favorite", "collection", "creator"])
-async def test_bilibili_http_error_does_not_raise(monkeypatch, source_type):
+async def test_bilibili_network_error_raises_typed_error(monkeypatch, source_type):
     from app.modules import bilibili
+    from app.modules.platform_http import PlatformApiError
 
     routes = {
         key: httpx.ConnectError("boom")
         for key in ("folder/created", "seasons_series_list", "relation/followings")
     }
     _patch_client(monkeypatch, bilibili, routes)
-    out = await bilibili.BilibiliAdapter().list_sources(_bili_credential(), source_type)
-    assert out == []
+    with pytest.raises(PlatformApiError) as excinfo:
+        await bilibili.BilibiliAdapter().list_sources(_bili_credential(), source_type)
+    assert excinfo.value.retryable is True
 
 
 # ---------------------------------------------------------------- 抖音
@@ -342,15 +344,17 @@ async def test_douyin_like_source_removed(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_douyin_creator_network_error_does_not_raise(monkeypatch):
+async def test_douyin_creator_network_error_raises_typed_error(monkeypatch):
     from app.modules import douyin
+    from app.modules.platform_http import PlatformApiError
 
     async def boom(*args, **kwargs):
         raise httpx.ConnectError("boom")
 
     monkeypatch.setattr(douyin, "following_list", boom)
-    out = await douyin.DouyinAdapter().list_sources({"cookie": "ck", "sec_user_id": "SEC"}, "creator")
-    assert out == []
+    with pytest.raises(PlatformApiError) as excinfo:
+        await douyin.DouyinAdapter().list_sources({"cookie": "ck", "sec_user_id": "SEC"}, "creator")
+    assert excinfo.value.retryable is True
 
 
 @pytest.mark.asyncio

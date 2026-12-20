@@ -311,3 +311,48 @@ def test_backfill_only_counts_active_sources(session, monkeypatch):
     run = asyncio.run(sync_service.run_subscription_sync(session, sub))
 
     assert run.queued == 0
+
+
+def test_backfill_single_failure_does_not_abort_whole_sync(session, monkeypatch):
+    """补下载里一条入队失败：其余条目照常入队，失败写进 run.error，坏条目回滚。"""
+    _, sub = _seed(session, only_new=False)
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1"), _item("v2")])
+    asyncio.run(sync_service.run_subscription_sync(session, sub))
+
+    contents = {
+        row.external_id: row for row in session.scalars(select(ContentItem)).all()
+    }
+    assets = {
+        row.content_id: row for row in session.scalars(select(MediaAsset)).all()
+    }
+    v1_asset = assets[contents["v1"].id]
+    v2_asset = assets[contents["v2"].id]
+    for asset in (v1_asset, v2_asset):
+        asset.download_status = "error"
+        asset.error = "上次失败"
+    for job in _download_jobs(session):
+        session.delete(job)
+    session.commit()
+
+    original = sync_service._ensure_download
+
+    def flaky_enqueue(db, content, quality="best"):
+        if content.external_id == "v2":
+            raise RuntimeError("queue boom")
+        return original(db, content, quality=quality)
+
+    monkeypatch.setattr(sync_service, "_ensure_download", flaky_enqueue)
+    _patch_fetch(monkeypatch, "bilibili", [_item("v1")])
+    run = asyncio.run(sync_service.run_subscription_sync(session, sub))
+
+    assert run.status == "success"
+    assert run.queued == 1
+    assert "补下载有 1 条失败" in run.error
+    session.expire_all()
+    v1_row = session.get(MediaAsset, v1_asset.id)
+    v2_row = session.get(MediaAsset, v2_asset.id)
+    assert v1_row.download_status == "pending" and v1_row.error == ""
+    assert v2_row.download_status == "error" and v2_row.error == "上次失败"
+    jobs = _download_jobs(session)
+    assert len(jobs) == 1
+    assert jobs[0].payload["asset_id"] == v1_row.id

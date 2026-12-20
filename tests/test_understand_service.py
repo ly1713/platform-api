@@ -33,6 +33,8 @@ def _seed(
     relative_path: str = "douyin/a/1",
     duration: int = 30,
     cover_url: str = "",
+    transcript_text: str = "评论区扣1，下单送腰带",
+    transcribe_status: str | None = None,
 ):
     from app.models import ContentItem, MediaAsset, SystemSetting, Transcript
 
@@ -56,10 +58,12 @@ def _seed(
         relative_path=relative_path,
         video_file=video_file,
         download_status="done",
+        **({"transcribe_status": transcribe_status} if transcribe_status else {}),
     )
     db.add(a)
     db.flush()
-    db.add(Transcript(asset_id=a.id, full_text="评论区扣1，下单送腰带", language="zh", model="base"))
+    if transcript_text:
+        db.add(Transcript(asset_id=a.id, full_text=transcript_text, language="zh", model="base"))
     db.commit()
     return c, a
 
@@ -145,8 +149,8 @@ def test_run_understand_classify_failure_falls_back_to_other(monkeypatch, sessio
     assert u.status == "done"
 
 
-def test_run_understand_does_not_swallow_model_config_error(monkeypatch, session):
-    """A missing cover-classify model must fail visibly, not become a green 'other'."""
+def test_run_understand_does_not_swallow_unusable_classify_model_config_error(monkeypatch, session):
+    """封面判类**已分配但不可用**时必须显式失败，不能降级成绿色 other。"""
     from app.services.model_access_service import ModelConfigError
 
     _c, a = _seed(session)
@@ -165,13 +169,95 @@ def test_run_understand_does_not_swallow_model_config_error(monkeypatch, session
             fallback_error_message="",
         )
 
+    # 模拟「槽位配了模型但运行期不可用」：此时不能当作未配置静默降级。
+    monkeypatch.setattr(
+        "app.services.model_access_service.assignment_configured",
+        lambda db, slot: True,
+    )
+    monkeypatch.setattr(
+        "app.services.model_access_service.is_left_empty",
+        lambda db, slot: False,
+    )
     monkeypatch.setattr(svc, "classify", missing)
     try:
         asyncio.run(svc.run_understand(session, a.id))
     except ModelConfigError as exc:
         assert "没有可用模型" in str(exc)
     else:  # pragma: no cover
-        raise AssertionError("模型配置错误不能降级成 other 后仍报告成功")
+        raise AssertionError("已分配但不可用的判类模型必须显式失败")
+
+
+def test_run_understand_unconfigured_classify_degrades_to_other(monkeypatch, session):
+    """判类是可选槽位：从未配置时退回通用模板，理解本身照常完成。"""
+    _c, a = _seed(session)
+
+    async def missing(*a, **k):
+        from app.services.model_access_service import ModelConfigError
+
+        raise ModelConfigError(
+            "封面判类没有可用模型",
+            attempt_group_id="mg_test",
+            primary_model_id=None,
+            primary_model_key="",
+            fallback_model_id=None,
+            fallback_model_key="",
+            primary_error_class="not_configured",
+            primary_error_message="该工作尚未配置模型",
+            fallback_error_class="",
+            fallback_error_message="",
+        )
+
+    monkeypatch.setattr(svc, "classify", missing)
+    monkeypatch.setattr(svc.vision, "understand", _fake_understand('{"summary":"s","dimensions":{}}'))
+
+    u = asyncio.run(svc.run_understand(session, a.id))
+
+    assert u.category == "other"
+    assert "未配置" in u.category_reason
+    assert u.status == "done"
+
+
+def test_run_understand_no_speech_empty_transcript_still_understands_video(monkeypatch, session):
+    """无人声视频没有转录是内容事实：理解仍以画面/声音信号完成，且提示词明确说明。"""
+    from app.core.evidence_class import NO_TRANSCRIPT_GUIDANCE
+
+    _c, a = _seed(session, transcript_text="", transcribe_status="no_speech")
+    captured: dict[str, str] = {}
+
+    async def fake_understand(path, prompt, **kwargs):
+        captured["prompt"] = prompt
+        return {
+            "text": '{"summary":"无台词但画面完整","dimensions":{"product":"裙子"},"timeline":[]}',
+            "usage": {"video_tokens": 12},
+            "model": "qwen3.8-flash",
+            "provider": "qwen",
+        }
+
+    monkeypatch.setattr(
+        svc,
+        "classify",
+        _fake_classify({"type": "commerce", "confidence": 0.9, "reason": "卖点", "signals": []}),
+    )
+    monkeypatch.setattr(svc.vision, "understand", fake_understand)
+
+    u = asyncio.run(svc.run_understand(session, a.id))
+
+    assert u.status == "done"
+    assert u.summary == "无台词但画面完整"
+    assert "无转录说明" in captured["prompt"]
+    assert NO_TRANSCRIPT_GUIDANCE in captured["prompt"]
+
+
+def test_run_understand_refuses_when_transcription_not_finished(monkeypatch, session):
+    """转录尚未完成且无文本时仍必须报前置错误，不能当成「无人声」放行。"""
+    from app.services.understand_service import UnderstandInputError
+
+    _c, a = _seed(session, transcript_text="", transcribe_status="pending")
+    monkeypatch.setattr(svc, "classify", _fake_classify({"type": "other"}))
+    monkeypatch.setattr(svc.vision, "understand", _fake_understand('{"summary":"s","dimensions":{}}'))
+
+    with pytest.raises(UnderstandInputError, match="前置未完成"):
+        asyncio.run(svc.run_understand(session, a.id))
 
 
 def test_run_understand_classify_disabled(monkeypatch, session):

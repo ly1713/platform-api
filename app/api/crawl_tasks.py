@@ -13,6 +13,7 @@ from app.application.commands.crawl_task import (
     CrawlTaskCommand,
     apply_crawl_task_command,
     create_crawl_task,
+    delete_crawl_task,
 )
 from app.db import get_db
 from app.models import CrawlRun, CrawlTask
@@ -81,8 +82,7 @@ def delete_task(task_id: int, db: Session = Depends(get_db)):
     task = db.get(CrawlTask, task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="任务不存在")
-    db.delete(task)
-    db.commit()
+    delete_crawl_task(db, task)
     return {"ok": True}
 
 

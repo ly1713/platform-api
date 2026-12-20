@@ -103,9 +103,11 @@ async def search_bilibili(keyword: str, cookie: str, limit: int, sort: str) -> l
 async def search_douyin(keyword: str, cookie: str, limit: int, sort: str) -> list[dict]:
     items: list[dict] = []
     offset = 0
-    base = "https://www.douyin.com/aweme/v1/web/general/search/single/"
     sort_type = "0" if sort == "popular" else "1"
     from app.modules import douyin_browser_fetch
+    # 搜索结果是 aweme 结构，必须和同步走同一套规整逻辑：
+    # 否则图文帖会被硬编码成 video，入库后下一堆只有背景音乐的假视频。
+    from app.modules.douyin import _aweme_to_item
 
     while len(items) < limit:
         query = {
@@ -126,22 +128,7 @@ async def search_douyin(keyword: str, cookie: str, limit: int, sort: str) -> lis
             aw = r.get("aweme_info") or {}
             if not aw:
                 continue
-            stats = aw.get("statistics") or {}
-            author = aw.get("author") or {}
-            items.append({
-                "external_id": str(aw.get("aweme_id", "")),
-                "content_type": "video",
-                "title": aw.get("desc", ""),
-                "author_name": author.get("nickname", ""),
-                "author_id": author.get("sec_uid", ""),
-                "url": f"https://www.douyin.com/video/{aw.get('aweme_id', '')}",
-                "cover_url": (((aw.get("video") or {}).get("cover") or {}).get("url_list") or [""])[0],
-                "metrics": {
-                    "play": stats.get("play_count"), "like": stats.get("digg_count"),
-                    "comment": stats.get("comment_count"), "favorite": stats.get("collect_count"),
-                    "share": stats.get("share_count"),
-                },
-            })
+            items.append(_aweme_to_item(aw))
         if not data.get("has_more"):
             break
         offset += 15

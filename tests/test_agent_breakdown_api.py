@@ -22,7 +22,59 @@ from app.core import breakdown_contract as contract
 # ============================================================
 
 
-def _seed(session, *, external_id="ext1", author_id="A", play=5000, like=400, with_l3=True):
+def _park_external(session, asset_id):
+    """把素材置为「活动运行里停在 external 的拆解步骤」并确保报告行存在（幂等）。"""
+    from sqlalchemy import select
+
+    from app.domain.workflow import ACTIVE_RUN_STATES
+    from app.models import PipelineRun, PipelineStep, ViralBreakdown
+
+    run = session.scalar(
+        select(PipelineRun)
+        .where(
+            PipelineRun.asset_id == asset_id,
+            PipelineRun.status.in_(ACTIVE_RUN_STATES),
+        )
+        .order_by(PipelineRun.id.desc())
+        .limit(1)
+    )
+    if run is None:
+        run = PipelineRun(asset_id=asset_id, status="running")
+        session.add(run)
+        session.flush()
+    step = session.scalar(
+        select(PipelineStep).where(
+            PipelineStep.run_id == run.id, PipelineStep.step == "breakdown"
+        )
+    )
+    if step is None:
+        session.add(
+            PipelineStep(
+                run_id=run.id,
+                step="breakdown",
+                status="external",
+                depends_on=["transcribe", "understand_video"],
+                payload={"asset_id": asset_id},
+            )
+        )
+    else:
+        step.status = "external"
+    row = session.scalar(select(ViralBreakdown).where(ViralBreakdown.asset_id == asset_id))
+    if row is None:
+        session.add(ViralBreakdown(asset_id=asset_id, status="pending"))
+    session.commit()
+
+
+def _seed(
+    session,
+    *,
+    external_id="ext1",
+    author_id="A",
+    play=5000,
+    like=400,
+    with_l3=True,
+    parked=True,
+):
     """一条可拆解的素材：内容 + 资产 + 转录 + L3 + 快照。"""
     from app.models import (
         ContentItem,
@@ -86,6 +138,8 @@ def _seed(session, *, external_id="ext1", author_id="A", play=5000, like=400, wi
         )
     )
     session.commit()
+    if parked:
+        _park_external(session, a.id)
     return c, a
 
 
@@ -109,11 +163,8 @@ def _report(**over):
 
 
 def _drain_queue(session, asset_id):
-    """外部模式下列表端点只认「报告未完成」，先把行建出来。"""
-    from app.models import ViralBreakdown
-
-    session.add(ViralBreakdown(asset_id=asset_id, status="pending"))
-    session.commit()
+    """兼容旧用例：确保素材处于等待外部拆解状态（外部步骤 + pending 行）。"""
+    _park_external(session, asset_id)
 
 
 # ============================================================
@@ -372,6 +423,25 @@ def test_pending_skips_exhausted_claims(client, session):
     assert asset.id not in [item["asset_id"] for item in body["items"]]
 
 
+def test_pending_ignores_pending_row_without_external_step(client, session):
+    """只有 pending 报告行、没有 external 步骤的素材不得外放给 agent。
+
+    这类行可能是历史残留或内部任务排队中的状态；把它列进外部队列会诱导 agent
+    认领一条平台正在自己处理的素材。
+    """
+    from app.models import ViralBreakdown
+
+    _, asset = _seed(session, parked=False)
+    session.add(ViralBreakdown(asset_id=asset.id, status="pending"))
+    session.commit()
+    H = {"Authorization": f"Bearer {_key(client)}"}
+    body = client.get("/api/agent/breakdown/pending", headers=H).json()
+    assert asset.id not in [item["asset_id"] for item in body["items"]]
+    r = client.post(f"/api/agent/breakdown/{asset.id}/claim?agent_name=a1", headers=H)
+    assert r.status_code == 409
+    assert "等待外部拆解" in r.json()["detail"]
+
+
 def test_manifest_lists_tools_and_scopes(client):
     raw = _key(client)
     body = client.get("/api/agent/manifest", headers={"Authorization": f"Bearer {raw}"}).json()
@@ -483,11 +553,12 @@ def test_rejected_report_does_not_destroy_existing_done_report(client, session):
     """坏报告不能把已有 done 报告打回 pending——否则反复提交坏数据就能冲掉结果。"""
     from app.models import ViralBreakdown
 
-    _, asset = _seed(session)
+    _, asset = _seed(session, parked=False)
     session.add(
         ViralBreakdown(asset_id=asset.id, status="done", score=77, verdict="旧结论")
     )
     session.commit()
+    _park_external(session, asset.id)
 
     H = {"Authorization": f"Bearer {_key(client)}"}
     claimed = client.post(f"/api/agent/breakdown/{asset.id}/claim?agent_name=a1", headers=H).json()

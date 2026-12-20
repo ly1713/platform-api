@@ -57,12 +57,11 @@ def test_handler_is_idempotent(_engine, monkeypatch):
     db.close()
 
 
-def test_handler_skips_state_when_no_comments(_engine, monkeypatch):
-    """空结果不写 CommentFetchState。
+def test_handler_writes_zero_state_when_confirmed_no_comments(_engine, monkeypatch):
+    """平台成功响应且确实无评论：落 fetched_count=0 的 state，后续不再重复抓取。
 
-    fetch_comments 在「被风控/封禁」与「确实无评论」两种情况下都返回 []，
-    二者无法区分。若此时落 state，门控 D4「已有 state 即跳过」会让该作品永久不再重抓。
-    因此 added == 0 时不落 state，留待下次重试。
+    适配器只在成功拿到平台响应时返回 []；风控/登录失效会抛 PlatformError，
+    不会再出现「空结果无法区分风险」而永久重抓的问题。
     """
     from sqlalchemy.orm import sessionmaker
 
@@ -77,10 +76,12 @@ def test_handler_skips_state_when_no_comments(_engine, monkeypatch):
 
     monkeypatch.setattr("app.modules.crawler.fetch_comments", fake_fetch)
     monkeypatch.setattr("app.workers.handlers._content_cookie", lambda db, content: "cookie")
-    asyncio.run(handle_fetch_comments(db, {"content_id": c.id}))
+    outcome = asyncio.run(handle_fetch_comments(db, {"content_id": c.id}))
 
+    assert outcome.ok and outcome.skip_reason == "no_comments"
     assert db.query(Comment).filter_by(content_id=c.id).count() == 0
-    assert db.get(CommentFetchState, c.id) is None  # 不落 state，避免永久跳过
+    st = db.get(CommentFetchState, c.id)
+    assert st is not None and st.fetched_count == 0
     db.close()
 
 
