@@ -21,6 +21,9 @@ PUBLIC_ROUTES: frozenset[str] = frozenset({
     "POST /api/auth/login",
     "POST /api/auth/logout",
     "POST /api/auth/setup",
+    # 知识库一键导入：凭证是管理员生成的一次性随机码本身（短 TTL、用一次即废），
+    # 换取 knowledge 只读密钥；长期密钥不走公开口。见 app/api/knowledge.py。
+    "POST /api/knowledge/pair/exchange",
 })
 
 

@@ -411,6 +411,15 @@
         <el-form-item v-if="knowledgeMode" label="权限范围">
           只读导出全部素材的知识资料和最新指标，不能修改素材或运行采集任务。
         </el-form-item>
+        <el-form-item v-if="knowledgeMode" label=" " class="pair-hint">
+          <small class="form-hint">
+            装好星算桌面端后，直接点「用星算助手一键导入」：星采生成一次性授权码唤起桌面端，
+            在桌面端确认一次，全部资料会以 Markdown 文件导入所选知识库并建立索引。
+            <template v-if="!secureOrigin">
+              当前页面地址不是 HTTPS，也不是本机回环地址，桌面端会拒绝连接；请改用 HTTPS 域名或在本机用 127.0.0.1 打开。
+            </template>
+          </small>
+        </el-form-item>
         <el-form-item v-else label="权限范围">
           <!-- 选项来自 manifest.scopes：新增 scope 时这里自动跟上。
                曾经写死过一份，加了 understand 之后接口接受、界面却不显示，
@@ -431,8 +440,32 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button :disabled="creating" @click="dialog = false">取消</el-button>
-        <el-button type="primary" :loading="creating" :disabled="creating" @click="create">创建</el-button>
+        <el-button :disabled="creating || pairing" @click="dialog = false">取消</el-button>
+        <el-button v-if="knowledgeMode" :loading="creating" :disabled="creating || pairing" @click="create">仅创建密钥</el-button>
+        <el-button
+          v-if="knowledgeMode"
+          type="primary"
+          :loading="pairing"
+          :disabled="creating || pairing || !secureOrigin"
+          @click="pairWithDesktop"
+        >用星算助手一键导入</el-button>
+        <el-button v-else type="primary" :loading="creating" :disabled="creating" @click="create">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 一键导入：一次性授权码只放深链参数，长期密钥由星算本机换取并保存 -->
+    <el-dialog v-model="pairOpen" title="用星算助手一键导入" width="min(92vw, 460px)" @closed="pairLink = ''">
+      <p>已生成一次性授权码，正在唤起星算助手…</p>
+      <p>
+        在星算弹出的确认卡片里点「确认导入」后，星采的全部资料会渲染成 Markdown 文件，
+        写到星算知识库的磁盘目录里，并自动登记文档、建立索引。
+      </p>
+      <p>
+        <a :href="pairLink" rel="noopener" @click.prevent="launchPairLink">没有自动打开？点这里重新唤起星算助手</a>
+      </p>
+      <p class="hint">授权码 10 分钟内有效、只能使用一次。长期只读密钥只在星算本机生成并保存进系统钥匙串，星采不保存也不显示它。</p>
+      <template #footer>
+        <el-button @click="pairOpen = false">关闭</el-button>
       </template>
     </el-dialog>
 
@@ -483,6 +516,8 @@ const newKey = ref('')
 const form = reactive<KeyCreate>({ name: '', scopes: ['read', 'operate'], rate_limit_per_min: 60 })
 
 const knowledgeMode = ref(false)
+const pairOpen = ref(false)
+const pairLink = ref('')
 function openKey(knowledge: boolean) {
   knowledgeMode.value = knowledge
   form.name = knowledge ? '知识库只读连接' : ''
@@ -828,6 +863,39 @@ const { run: create, loading: creating } = useAction(async () => {
     ElMessage.error(apiErrorMessage(e, '创建 API Key 失败'))
   }
 })
+
+// 一键导入：星采只生成一次性授权码（短 TTL、用一次即废），经 xsai:// 深链交给本机
+// 星算助手；桌面端凭码换长期只读密钥并保存到系统钥匙串。长期密钥绝不进 URL。
+const { run: pairWithDesktop, loading: pairing } = useAction(async () => {
+  if (!secureOrigin.value) {
+    ElMessage.warning('请使用 HTTPS 域名，或在本机用 127.0.0.1 打开页面')
+    return
+  }
+  try {
+    const data = await apiCall('create_pair_api_knowledge_pair_post', {}, {
+      body: { name: form.name.trim() || '知识库只读连接' },
+      silent: true,
+    })
+    const query = new URLSearchParams({ address: secureOrigin.value, code: data.code })
+    pairLink.value = `xsai://kb-import?${query}`
+    dialog.value = false
+    pairOpen.value = true
+    launchPairLink()
+    await load(true)
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '生成授权码失败'))
+  }
+})
+
+function launchPairLink() {
+  if (!pairLink.value) return
+  const anchor = document.createElement('a')
+  anchor.href = pairLink.value
+  anchor.rel = 'noopener'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+}
 
 const { copy: copyText, copying } = useClipboard()
 

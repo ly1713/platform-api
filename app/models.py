@@ -1275,3 +1275,17 @@ class KnowledgeChange(Base):
         ForeignKey("media_asset.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
     )
     stamp: Mapped[str] = mapped_column(String(36))
+
+
+class KnowledgePair(Base):
+    """一次性配对码：管理员生成，星算侧凭码换一个 knowledge 只读密钥。"""
+
+    __tablename__ = "knowledge_pair"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime)
+    key_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)

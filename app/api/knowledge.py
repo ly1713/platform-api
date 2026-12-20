@@ -1,24 +1,38 @@
 """仅供显式授予 knowledge 的客户端领取本密钥的资料。"""
 
+import hashlib
 import re
-from datetime import UTC, datetime
+import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app import schemas
+from app.core import api_auth
 from app.core.authz import Action, require
 from app.db import get_db
-from app.models import ApiKey, KnowledgeEntry, KnowledgeExport, utcnow, utcnow
+from app.models import (
+    ApiKey,
+    KnowledgeEntry,
+    KnowledgeExport,
+    KnowledgePair,
+    utcnow,
+)
 from app.services import knowledge_snapshot as snapshots
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 Key = Annotated[ApiKey, Depends(require(Action.KNOWLEDGE_EXPORT))]
 DB = Annotated[Session, Depends(get_db)]
 Token = Annotated[str, Field(pattern="^[a-f0-9]{32}$")]
+
+PAIR_TTL = timedelta(minutes=10)
+PAIR_CODE = r"^[A-Za-z0-9_-]{16,128}$"
+PAIR_GONE = "授权码已失效，请在星采重新生成"
 
 
 class KnowledgeCapabilities(BaseModel):
@@ -87,6 +101,79 @@ def _progress(db, batch):
         scanned=batch.scanned,
         changed=batch.changed,
         failed=batch.failed,
+    )
+
+
+class KnowledgePairCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+
+
+class KnowledgePairCode(BaseModel):
+    code: str
+    expires_at: datetime
+
+
+class KnowledgePairExchange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    code: str = Field(pattern=PAIR_CODE)
+
+
+@router.post("/pair", dependencies=[Depends(require(Action.AI_KEY_MANAGE))])
+def create_pair(body: KnowledgePairCreate, db: DB, response: Response) -> KnowledgePairCode:
+    """管理员生成一次性授权码；码本身只在这一刻返回，库里只存哈希。"""
+    response.headers["Cache-Control"] = "private, no-store"
+    now = utcnow()
+    db.execute(delete(KnowledgePair).where(KnowledgePair.expires_at <= now - PAIR_TTL))
+    code = secrets.token_urlsafe(32)
+    name = body.name.strip() or "知识库只读连接"
+    pair = KnowledgePair(
+        code_hash=hashlib.sha256(code.encode()).hexdigest(),
+        name=name[:120],
+        expires_at=now + PAIR_TTL,
+    )
+    db.add(pair)
+    db.commit()
+    return KnowledgePairCode(code=code, expires_at=pair.expires_at)
+
+
+@router.post("/pair/exchange")
+def exchange_pair(
+    body: KnowledgePairExchange, db: DB, response: Response
+) -> schemas.ApiKeyCreatedOut:
+    """一次性码换 knowledge 只读密钥。公开路由：凭证是随机码本身（见 PUBLIC_ROUTES）。"""
+    response.headers["Cache-Control"] = "no-store"
+    now = utcnow()
+    digest = hashlib.sha256(body.code.encode()).hexdigest()
+    pair = db.scalar(select(KnowledgePair).where(KnowledgePair.code_hash == digest))
+    if not pair:
+        raise HTTPException(404, "授权码无效，请在星采重新生成")
+    if pair.used_at is not None or pair.expires_at <= now:
+        raise HTTPException(410, PAIR_GONE)
+    raw, key_hash, prefix = api_auth.generate_key()
+    key = ApiKey(
+        name=pair.name[:64],
+        key_hash=key_hash,
+        prefix=prefix,
+        scopes=["knowledge"],
+    )
+    db.add(key)
+    db.flush()
+    claimed = db.execute(
+        update(KnowledgePair)
+        .where(
+            KnowledgePair.id == pair.id,
+            KnowledgePair.used_at.is_(None),
+            KnowledgePair.expires_at > now,
+        )
+        .values(used_at=now, key_id=key.id)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(410, PAIR_GONE)
+    db.commit()
+    return schemas.ApiKeyCreatedOut(
+        id=key.id, name=key.name, api_key=raw, scopes=list(key.scopes)
     )
 
 
