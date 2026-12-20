@@ -33,6 +33,9 @@ def test_every_non_public_api_route_rejects_anonymous_requests(anon_client):
         # 所以用「绑死 asset_id + key_id + 过期时刻」的短时签名（15 分钟）。
         # 未带签名一律 403，不会退化成 422——参数声明成可选就是为了这个。
         "/api/agent/media/{asset_id}",
+        # 知识库一次配对码换只读密钥：凭证是随机码本身，不是会话（见
+        # tests/architecture/test_route_authz_coverage.py 同步登记）。
+        "/api/knowledge/pair/exchange",
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",

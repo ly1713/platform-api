@@ -1016,6 +1016,22 @@ export interface KnowledgePage {
   "checkpoint": string | null
 }
 
+/** KnowledgePairCode */
+export interface KnowledgePairCode {
+  "code": string
+  "expires_at": string
+}
+
+/** KnowledgePairCreate */
+export interface KnowledgePairCreate {
+  "name": string
+}
+
+/** KnowledgePairExchange */
+export interface KnowledgePairExchange {
+  "code": string
+}
+
 /** KnowledgeProgress */
 export interface KnowledgeProgress {
   "export_id": string
@@ -2297,6 +2313,12 @@ export interface ApiPaths {
   "/api/knowledge/history/{key_id}": {
     "GET": "export_history_api_knowledge_history__key_id__get"
   }
+  "/api/knowledge/pair": {
+    "POST": "create_pair_api_knowledge_pair_post"
+  }
+  "/api/knowledge/pair/exchange": {
+    "POST": "exchange_pair_api_knowledge_pair_exchange_post"
+  }
   "/api/media/avatars/{profile_id}": {
     "GET": "get_avatar_api_media_avatars__profile_id__get"
   }
@@ -2705,6 +2727,8 @@ export type capabilities_api_knowledge_capabilities_getResponse = KnowledgeCapab
 export type start_api_knowledge_exports_postResponse = KnowledgeProgress
 export type page_api_knowledge_exports_token_getResponse = KnowledgePage
 export type export_history_api_knowledge_history_key_id_getResponse = ExportSummary[]
+export type create_pair_api_knowledge_pair_postResponse = KnowledgePairCode
+export type exchange_pair_api_knowledge_pair_exchange_postResponse = ApiKeyCreatedOut
 export type list_assignments_api_model_access_assignments_getResponse = AssignmentListOut
 export type recommend_assignments_api_model_access_assignments_recommend_postResponse = OkOut
 export type update_assignment_api_model_access_assignments_work_type_putResponse = OkOut
@@ -2854,6 +2878,8 @@ export interface ApiResponses {
   "start_api_knowledge_exports_post": start_api_knowledge_exports_postResponse
   "page_api_knowledge_exports__token__get": page_api_knowledge_exports_token_getResponse
   "export_history_api_knowledge_history__key_id__get": export_history_api_knowledge_history_key_id_getResponse
+  "create_pair_api_knowledge_pair_post": create_pair_api_knowledge_pair_postResponse
+  "exchange_pair_api_knowledge_pair_exchange_post": exchange_pair_api_knowledge_pair_exchange_postResponse
   "list_assignments_api_model_access_assignments_get": list_assignments_api_model_access_assignments_getResponse
   "recommend_assignments_api_model_access_assignments_recommend_post": recommend_assignments_api_model_access_assignments_recommend_postResponse
   "update_assignment_api_model_access_assignments__work_type__put": update_assignment_api_model_access_assignments_work_type_putResponse
@@ -2964,6 +2990,8 @@ export type refresh_api_followed_creators_refresh_postBody = RefreshIn
 export type update_followed_creator_api_followed_creators_fc_id_putBody = ToggleIn
 export type import_article_api_imports_wechat_article_postBody = ArticleImportIn
 export type start_api_knowledge_exports_postBody = KnowledgeStart
+export type create_pair_api_knowledge_pair_postBody = KnowledgePairCreate
+export type exchange_pair_api_knowledge_pair_exchange_postBody = KnowledgePairExchange
 export type update_assignment_api_model_access_assignments_work_type_putBody = AssignmentBody
 export type import_models_api_model_access_models_import_postBody = ModelImportBody
 export type patch_model_api_model_access_models_model_id_patchBody = ModelPatch
@@ -3029,6 +3057,8 @@ export interface ApiRequestBodies {
   "update_followed_creator_api_followed_creators__fc_id__put": update_followed_creator_api_followed_creators_fc_id_putBody
   "import_article_api_imports_wechat_article_post": import_article_api_imports_wechat_article_postBody
   "start_api_knowledge_exports_post": start_api_knowledge_exports_postBody
+  "create_pair_api_knowledge_pair_post": create_pair_api_knowledge_pair_postBody
+  "exchange_pair_api_knowledge_pair_exchange_post": exchange_pair_api_knowledge_pair_exchange_postBody
   "update_assignment_api_model_access_assignments__work_type__put": update_assignment_api_model_access_assignments_work_type_putBody
   "import_models_api_model_access_models_import_post": import_models_api_model_access_models_import_postBody
   "patch_model_api_model_access_models__model_id__patch": patch_model_api_model_access_models_model_id_patchBody
@@ -3092,6 +3122,8 @@ export interface ApiRequiredBodyOperations {
   "update_followed_creator_api_followed_creators__fc_id__put": true
   "import_article_api_imports_wechat_article_post": true
   "start_api_knowledge_exports_post": true
+  "create_pair_api_knowledge_pair_post": true
+  "exchange_pair_api_knowledge_pair_exchange_post": true
   "update_assignment_api_model_access_assignments__work_type__put": true
   "import_models_api_model_access_models_import_post": true
   "patch_model_api_model_access_models__model_id__patch": true
@@ -3774,6 +3806,8 @@ export const apiRoutes = {
   "page_api_knowledge_exports__token__get": { method: "GET", path: "/api/knowledge/exports/{token}" },
   "document_api_knowledge_exports__token__items__item__get": { method: "GET", path: "/api/knowledge/exports/{token}/items/{item}" },
   "export_history_api_knowledge_history__key_id__get": { method: "GET", path: "/api/knowledge/history/{key_id}" },
+  "create_pair_api_knowledge_pair_post": { method: "POST", path: "/api/knowledge/pair" },
+  "exchange_pair_api_knowledge_pair_exchange_post": { method: "POST", path: "/api/knowledge/pair/exchange" },
   "get_avatar_api_media_avatars__profile_id__get": { method: "GET", path: "/api/media/avatars/{profile_id}" },
   "list_assignments_api_model_access_assignments_get": { method: "GET", path: "/api/model-access/assignments" },
   "recommend_assignments_api_model_access_assignments_recommend_post": { method: "POST", path: "/api/model-access/assignments/recommend" },
