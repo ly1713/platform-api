@@ -204,7 +204,8 @@
           <el-form-item v-for="f in currentPlatform?.credential_fields" :key="f.key"
             :label="(f.required ? '* ' : '') + f.label">
             <el-input v-model="form.credential[f.key]" :placeholder="f.label"
-              :type="f.key === 'cookie' ? 'textarea' : 'text'" :rows="3" />
+              :type="credentialInputType(f)" :show-password="credentialInputType(f) === 'password'"
+              :rows="f.key === 'cookie' ? 3 : undefined" />
           </el-form-item>
         </template>
       </el-form>
@@ -468,6 +469,14 @@ function openUpdate(row: Account) {
 function onPlatformChange() {
   form.credential = {}
   mode.value = currentPlatform.value?.supports_qr ? 'qr' : 'manual'
+}
+
+/** 凭证输入框类型：Cookie 用多行文本，密码/密钥遮挡显示，其余普通输入。 */
+function credentialInputType(f: Record<string, unknown>) {
+  const key = String(f.key ?? '')
+  if (key === 'cookie') return 'textarea'
+  if (key === 'password' || key === 'client_secret') return 'password'
+  return 'text'
 }
 
 // 该平台是否支持扫码（决定"重新扫码"按钮要不要出现）。

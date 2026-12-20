@@ -9,7 +9,7 @@ import logging
 from app.modules.crawler import client as _client
 
 # 已抽离为纯 Python 抓取的平台（现覆盖全部支持的采集平台）
-_NATIVE = {"bilibili", "douyin", "xhs", "kuaishou", "zhihu"}
+_NATIVE = {"bilibili", "douyin", "xhs", "kuaishou", "zhihu", "youtube", "x", "reddit"}
 
 _logger = logging.getLogger("platform.crawl")
 
@@ -59,12 +59,22 @@ async def search(
     limit: int = 50,
     with_comments: bool = False,
     cookie: str = "",
+    credential: dict | None = None,
 ) -> list[dict]:
-    """统一抓取入口。crawl_service 调用此函数。全部平台走纯 Python 直连（需 cookie）。"""
+    """统一抓取入口。crawl_service 调用此函数。全部平台走纯 Python 直连。
+
+    ``credential`` 供分字段凭证的平台使用（如 Reddit OAuth 五字段）；整段 Cookie
+    的平台仍走 ``cookie``，两者都传时由各平台实现自行取舍。
+    """
     if platform not in _NATIVE:
         raise ValueError(f"不支持的采集平台: {platform}")
     items = await _client.search(
-        platform=platform, keyword=keyword, cookie=cookie, limit=limit, sort=sort
+        platform=platform,
+        keyword=keyword,
+        cookie=cookie,
+        limit=limit,
+        sort=sort,
+        credential=credential,
     )
     return _drop_items_without_id(items, platform=platform, keyword=keyword)
 

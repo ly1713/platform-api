@@ -9,7 +9,9 @@ from __future__ import annotations
 from app.domain.metrics import optional_int as _int_or_none
 
 # 有指标详情适配器的平台。不在集合内是「平台不支持」，不是失败。
-METRIC_PLATFORMS = frozenset({"bilibili", "douyin", "xhs", "kuaishou", "zhihu"})
+METRIC_PLATFORMS = frozenset(
+    {"bilibili", "douyin", "xhs", "kuaishou", "zhihu", "youtube", "x", "reddit"}
+)
 
 _BILI_VIEW = "https://api.bilibili.com/x/web-interface/view"
 _DOUYIN_DETAIL = "/aweme/v1/web/aweme/detail/"
@@ -101,7 +103,13 @@ async def fetch_douyin_metrics(aweme_id: str, cookie: str) -> dict | None:
     }
 
 
-async def fetch_metrics(platform: str, external_id: str, cookie: str, extra: dict | None = None) -> dict | None:
+async def fetch_metrics(
+    platform: str,
+    external_id: str,
+    cookie: str,
+    extra: dict | None = None,
+    credential: dict | None = None,
+) -> dict | None:
     """统一入口：不支持的平台返回 None；支持但拉取失败会抛 PlatformError。"""
     if platform not in METRIC_PLATFORMS:
         return None
@@ -117,6 +125,18 @@ async def fetch_metrics(platform: str, external_id: str, cookie: str, extra: dic
         from app.modules import zhihu_metrics
 
         return await zhihu_metrics.fetch_metrics(external_id, cookie, extra)
+    if platform == "youtube":
+        from app.modules.youtube import fetch_youtube_metrics
+
+        return await fetch_youtube_metrics(external_id, cookie, extra)
+    if platform == "x":
+        from app.modules.x import fetch_metrics_x
+
+        return await fetch_metrics_x(external_id, cookie, extra)
+    if platform == "reddit":
+        from app.modules.reddit import fetch_metrics_reddit
+
+        return await fetch_metrics_reddit(external_id, credential or {})
     return None
 
 

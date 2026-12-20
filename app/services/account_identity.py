@@ -36,6 +36,8 @@ CREDENTIAL_ID_FIELDS: dict[str, tuple[str, ...]] = {
     "douyin": ("sec_user_id", "my_user_id"),
     "xhs": ("user_id",),
     "wechat_mp": ("user_id",),
+    "x": ("external_id",),
+    "reddit": ("username",),
 }
 # 所有平台通用的兜底字段名（手动录入/外部接口可能直接给 external_id）。
 GENERIC_ID_FIELDS: tuple[str, ...] = (

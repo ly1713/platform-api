@@ -45,7 +45,7 @@
 <table>
 <tr>
 <td width="50%" align="center"><img src="docs/assets/shots/overview.jpg" alt="总览"><br><sub><b>总览</b> · 素材总量、时长、账号覆盖</sub></td>
-<td width="50%" align="center"><img src="docs/assets/shots/accounts.jpg" alt="账号中心"><br><sub><b>账号中心</b> · 六平台登录态，掉线自动体检</sub></td>
+<td width="50%" align="center"><img src="docs/assets/shots/accounts.jpg" alt="账号中心"><br><sub><b>账号中心</b> · 多平台登录态，掉线自动体检</sub></td>
 </tr>
 <tr>
 <td width="50%" align="center"><img src="docs/assets/shots/crawl.jpg" alt="关键词采集"><br><sub><b>关键词采集</b> · 按关键词发现作品，门槛触发评论</sub></td>
@@ -61,7 +61,7 @@
 
 ## 痛点：收藏即遗忘
 
-你在抖音、B站、小红书、快手、知乎、公众号上刷到有用的东西，随手点个收藏，想着「以后再看」。
+你在抖音、B站、小红书、快手、知乎、公众号、YouTube、X、Reddit 上刷到有用的东西，随手点个收藏，想着「以后再看」。
 然后：
 
 - **收藏夹越来越满，回看率越来越低。** 平台推荐流一换，连自己收藏过什么都忘了。
@@ -87,7 +87,7 @@
 
 | 能力 | 说明 |
 |---|---|
-| **账号中心** | B站 / 抖音 / 小红书 / 快手 / 知乎 / 公众号 登录态统一管理，扫码或 Cookie，定时体检掉线 |
+| **账号中心** | B站 / 抖音 / 小红书 / 快手 / 知乎 / 公众号 / YouTube / X / Reddit 登录态统一管理，扫码、Cookie 或 OAuth 凭证，定时体检掉线 |
 | **自动追更** | 导入关注博主，逐博主控制是否同步其名下内容，新作品自动入库 |
 | **收藏同步** | 收藏先导入、再按需打开同步开关；账号级总开关可让整个账号进入沉默期 |
 | **关键词采集** | 选平台、排序、单次上限与周期，支持热度门槛与评论抓取 |
@@ -100,7 +100,7 @@
 | **API / MCP** | API Key 带 scope 与限流；MCP 一行配置接进 Claude Code / Codex |
 | **安全** | 凭证 AES-256-GCM 加密入库，前端与 API **永远只返回脱敏值** |
 
-支持平台：`抖音` `B站` `小红书` `快手` `知乎` `微信公众号`
+支持平台：`抖音` `B站` `小红书` `快手` `知乎` `微信公众号` `YouTube` `X` `Reddit`（Reddit 需自备 OAuth App 凭证）
 
 ## 快速开始
 
@@ -481,7 +481,7 @@ Python 3.11+ / FastAPI + SQLAlchemy 2.0；路由薄、业务在 `app/services/`�
 platform-api/
 ├── app/
 │   ├── api/            # FastAPI 路由（accounts / assets / crawl / skills / model_access …）
-│   ├── modules/        # 各平台适配器（bilibili / douyin / xhs / kuaishou / zhihu / wechat_mp）
+│   ├── modules/        # 各平台适配器（bilibili / douyin / xhs / kuaishou / zhihu / wechat_mp / youtube / x / reddit）
 │   ├── services/       # 业务逻辑（采集 / 同步 / 理解 / 拆解 / 模型接入 …）
 │   ├── workers/        # 队列 worker 与任务处理器
 │   ├── updater/        # 一键升级边车
@@ -504,8 +504,8 @@ uv run pytest tests/ -q          # 默认 SQLite，覆盖大部分逻辑
 ## 协议来源与许可
 
 平台的各平台适配器参考了若干开源项目的公开实现（涉及 B 站、抖音、公众号等），这些项目均为
-宽松许可（MIT / Unlicense 等），来源注释保留在对应源码文件的头部；语音转录与媒体下载
-分别依赖 faster-whisper 与 yt-dlp。
+宽松许可（MIT / Unlicense 等），来源注释保留在对应源码文件的头部；X 抓取依赖 twscrape（MIT），
+语音转录与媒体下载分别依赖 faster-whisper 与 yt-dlp / yt-dlp-ejs。
 
 项目早期还参考过一个非商业许可的采集项目，如今相关代码与资源已全部移除，当前仓库里不含
 它的任何内容。前端的平台图标只作识别性使用，商标归各平台所有。第三方清单见

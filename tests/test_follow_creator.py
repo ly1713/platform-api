@@ -69,7 +69,7 @@ def _follow_body(acc, **extra):
     return body
 
 
-@pytest.mark.parametrize("platform", ["bilibili", "douyin", "xhs", "zhihu"])
+@pytest.mark.parametrize("platform", ["bilibili", "douyin", "xhs", "zhihu", "youtube", "x", "reddit"])
 def test_follow_creator_accepts_all_creator_platforms(client, session, platform):
     acc = _account(session, platform=platform)
 
@@ -187,7 +187,7 @@ def test_follow_creator_revives_archived_creator_and_reactivates_sources(client,
     assert client.get("/api/followed-creators", params={"archived": "true"}).json() == []
 
 
-@pytest.mark.parametrize("platform", ["kuaishou", "wechat_mp", "youtube"])
+@pytest.mark.parametrize("platform", ["kuaishou", "wechat_mp", "myspace"])
 def test_follow_creator_rejects_unsupported_platforms(client, session, platform):
     if platform in {"kuaishou", "wechat_mp"}:
         _account(session, platform=platform)

@@ -112,6 +112,36 @@ CAPABILITIES: dict[str, PlatformCapability] = {
         label="微信公众号",
         download_qualities=(),
     ),
+    "youtube": PlatformCapability(
+        platform="youtube",
+        label="YouTube",
+        source_types=("creator",),
+        download_qualities=("best", "1080", "720", "audio"),
+        keyword_crawl=True,
+        comments=False,
+        follow_import=True,
+        metrics=("play", "like"),
+    ),
+    "x": PlatformCapability(
+        platform="x",
+        label="X",
+        source_types=("creator", "favorite"),
+        download_qualities=("best", "1080", "720", "audio"),
+        keyword_crawl=True,
+        comments=False,
+        follow_import=True,
+        metrics=("play", "like", "comment", "favorite", "share"),
+    ),
+    "reddit": PlatformCapability(
+        platform="reddit",
+        label="Reddit",
+        source_types=("creator", "favorite"),
+        download_qualities=("best", "1080", "720", "audio"),
+        keyword_crawl=True,
+        comments=False,
+        follow_import=True,
+        metrics=("like", "comment"),
+    ),
 }
 
 CRAWL_PLATFORMS = frozenset(p for p, cap in CAPABILITIES.items() if cap.keyword_crawl)

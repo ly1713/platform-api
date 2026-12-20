@@ -259,6 +259,7 @@
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
 import { computed, onMounted, ref } from 'vue'
+import { platformLabel } from '../brand/platforms'
 import { apiCall, apiErrorMessage } from '../api'
 import { useAction } from '../composables/useAction'
 import { useLiveInvalidation } from '../composables/useLiveInvalidation'
@@ -457,12 +458,6 @@ function statusTone(v: string) {
   } as Record<string, string>)[v] || ''
 }
 
-const PLATFORM_CN: Record<string, string> = {
-  douyin: '抖音', bilibili: 'B站', kuaishou: '快手', zhihu: '知乎',
-  xhs: '小红书', wechat_mp: '微信公众号',
-}
-function cnPlatform(v: string) { return PLATFORM_CN[v] || v || '' }
-
 /** payload 里没有可读标题时的兜底文案：尽量说明「在加工什么」，而不是丢一个裸 id。 */
 function targetFallback(row: QueueJob) {
   const p = row.payload || {}
@@ -472,7 +467,7 @@ function targetFallback(row: QueueJob) {
   if (p.subscription_id !== undefined) return `订阅 #${p.subscription_id}`
   // 采集/同步类任务通常没有具体素材，用类型 + 平台说明在做什么
   const hint = p.task_hint || p.subscription_hint || p.asset_hint || p.platform
-  const plat = hint ? ` · ${cnPlatform(hint)}` : ''
+  const plat = hint ? ` · ${platformLabel(hint)}` : ''
   if (row.job_type === 'crawl') return `关键词采集${plat}`
   if (row.job_type === 'sync') return `同步收藏${plat}`
   if (row.job_type === 'download') return `下载队列${plat}`

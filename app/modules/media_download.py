@@ -177,6 +177,11 @@ def _build_opts(
         opts["http_headers"] = {"Cookie": cookie}
     if proxy:
         opts["proxy"] = proxy
+    from app.modules.ytdlp_util import node_runtime_config
+
+    js = node_runtime_config()
+    if js:
+        opts["js_runtimes"] = js
     return opts
 
 
@@ -186,6 +191,7 @@ def _run_download(
     audio_only: bool,
     cookie: str,
     max_height: int | None = None,
+    platform: str = "media",
 ) -> DownloadResult:
     try:
         import yt_dlp
@@ -208,7 +214,9 @@ def _run_download(
     out_dir.mkdir(parents=True, exist_ok=True)
     from app.core.egress import proxy_for
 
-    opts = _build_opts(out_dir, audio_only, cookie, max_height=max_height, proxy=proxy_for("media"))
+    opts = _build_opts(
+        out_dir, audio_only, cookie, max_height=max_height, proxy=proxy_for(platform)
+    )
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
@@ -254,12 +262,16 @@ async def download(
     cookie: str = "",
     *,
     max_height: int | None = None,
+    platform: str = "media",
 ) -> DownloadResult:
     """异步包装：yt-dlp 是同步阻塞的，丢到线程池执行。
 
     ``out_dir`` 允许是 str（``resolve_asset_dir`` 的返回值），内部会归一化成 Path。
+    ``platform`` 用于按平台选择出站代理（缺省沿用通用的 media 代理）。
     """
-    return await asyncio.to_thread(_run_download, url, out_dir, audio_only, cookie, max_height)
+    return await asyncio.to_thread(
+        _run_download, url, out_dir, audio_only, cookie, max_height, platform
+    )
 
 async def download_direct(
     url: str,
