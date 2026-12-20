@@ -1,0 +1,395 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "版本接口 v1.0.43 / db 0049 / db_in_sync",
+      "ok": true,
+      "detail": {
+        "app_version": "v1.0.43",
+        "git_commit": "cf277d8ad9fcd25940c8edca2e967e7be9a3070a",
+        "build_time": "2026-12-20T03:34:42Z",
+        "version_source": "release_image",
+        "db_revision": "0049",
+        "db_head": "0049",
+        "db_in_sync": true
+      }
+    },
+    {
+      "name": "OpenAPI 含知识库配对/只读能力接口",
+      "ok": true,
+      "detail": [
+        "/api/knowledge/pair",
+        "/api/knowledge/pair/exchange",
+        "/api/knowledge/capabilities"
+      ]
+    },
+    {
+      "name": "OpenAPI 含配对模型",
+      "ok": true,
+      "detail": [
+        "KnowledgePairCreate",
+        "KnowledgePairCode",
+        "KnowledgePairExchange"
+      ]
+    },
+    {
+      "name": "海外平台能力与凭证字段（YouTube / X / Reddit）",
+      "ok": true,
+      "detail": {
+        "platform_count": 9,
+        "youtube": {
+          "present": true,
+          "label": "YouTube",
+          "fields": [
+            "cookie"
+          ],
+          "sources": [
+            "creator"
+          ],
+          "keyword_crawl": true,
+          "follow_import": true,
+          "metrics": [
+            "play",
+            "like"
+          ]
+        },
+        "x": {
+          "present": true,
+          "label": "X",
+          "fields": [
+            "cookie"
+          ],
+          "sources": [
+            "creator",
+            "favorite"
+          ],
+          "keyword_crawl": true,
+          "follow_import": true,
+          "metrics": [
+            "play",
+            "like",
+            "comment",
+            "favorite",
+            "share"
+          ]
+        },
+        "reddit": {
+          "present": true,
+          "label": "Reddit",
+          "fields": [
+            "client_id",
+            "client_secret",
+            "username",
+            "password",
+            "user_agent"
+          ],
+          "sources": [
+            "creator",
+            "favorite"
+          ],
+          "keyword_crawl": true,
+          "follow_import": true,
+          "metrics": [
+            "like",
+            "comment"
+          ]
+        }
+      }
+    },
+    {
+      "name": "0046 回填的 no_speech 素材可筛出（32 条，全部 transcribe_status=no_speech）",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "x_total_count": "32",
+        "sample": [
+          [
+            10290,
+            "video",
+            "no_speech"
+          ],
+          [
+            10275,
+            "video",
+            "no_speech"
+          ],
+          [
+            10254,
+            "video",
+            "no_speech"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "no_speech 素材详情状态与工作流跳过原因（empty_transcript）",
+      "ok": true,
+      "detail": {
+        "asset_id": 10290,
+        "status": {
+          "download": "done",
+          "transcribe": "no_speech",
+          "analyze": "skipped",
+          "tier": "basic",
+          "understand": "pending",
+          "error": ""
+        },
+        "transcript_text_len": 0,
+        "steps": [
+          [
+            "transcribe",
+            "done",
+            ""
+          ],
+          [
+            "analyze",
+            "skipped",
+            "empty_transcript"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "管理员生成一次性配对码（不缓存、返回码）",
+      "ok": true,
+      "detail": {
+        "create_status": 200,
+        "code_len": 43,
+        "no_store": true
+      }
+    },
+    {
+      "name": "一次性码换取 knowledge 只读密钥（scopes=['knowledge']）",
+      "ok": true,
+      "detail": {
+        "exchange_status": 200,
+        "key_id": 10,
+        "key_len": 46,
+        "scopes": [
+          "knowledge"
+        ]
+      }
+    },
+    {
+      "name": "knowledge 密钥可访问 /api/knowledge/capabilities",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "keys": [
+          "source",
+          "versions",
+          "page_size",
+          "ttl_seconds"
+        ]
+      }
+    },
+    {
+      "name": "knowledge 密钥不能越权访问素材管理接口",
+      "ok": true,
+      "detail": {
+        "status": 401
+      }
+    },
+    {
+      "name": "同一配对码二次使用被拒绝（410）",
+      "ok": true,
+      "detail": {
+        "status": 410,
+        "detail": {
+          "detail": "授权码已失效，请在星采重新生成"
+        }
+      }
+    },
+    {
+      "name": "无效配对码被拒绝（404）",
+      "ok": true,
+      "detail": {
+        "status": 404
+      }
+    },
+    {
+      "name": "管理员 Key 列表可见新建的 knowledge 密钥",
+      "ok": true,
+      "detail": {
+        "status": 200,
+        "key_id": 10,
+        "found": true
+      }
+    },
+    {
+      "name": "临时 knowledge 密钥吊销成功",
+      "ok": true,
+      "detail": {
+        "status": 200
+      }
+    },
+    {
+      "name": "吊销后知识密钥失效（401）",
+      "ok": true,
+      "detail": {
+        "status": 401
+      }
+    },
+    {
+      "name": "新建账号弹窗包含海外平台选项（X / YouTube / Reddit）",
+      "ok": true,
+      "detail": [
+        "X",
+        "YouTube",
+        "Reddit",
+        "B站",
+        "快手",
+        "知乎",
+        "抖音",
+        "微信公众号",
+        "小红书"
+      ]
+    },
+    {
+      "name": "账号弹窗选择 YouTube 展示对应凭证字段",
+      "ok": true,
+      "detail": [
+        "平台",
+        "备注",
+        "* YouTube Cookie 字符串（整段粘贴，需含已登录的 Cookie）"
+      ]
+    },
+    {
+      "name": "账号弹窗选择 X 展示对应凭证字段",
+      "ok": true,
+      "detail": [
+        "平台",
+        "备注",
+        "* X Cookie 字符串（整段粘贴，需包含 auth_token 与 ct0）"
+      ]
+    },
+    {
+      "name": "账号弹窗选择 Reddit 展示对应凭证字段",
+      "ok": true,
+      "detail": [
+        "平台",
+        "备注",
+        "* Reddit App client_id（script 应用的 14 位 ID）",
+        "* Reddit App client_secret",
+        "* Reddit 用户名",
+        "* Reddit 密码",
+        "User-Agent（可选，默认 xsai-platform/1.0 (by /u/用户名)）"
+      ]
+    },
+    {
+      "name": "AI 接入页显示「连接知识库」入口",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "连接知识库弹窗有一键导入按钮与非 HTTPS 提示",
+      "ok": true,
+      "detail": {
+        "pair_button_count": 1,
+        "pair_button_disabled_on_http": true,
+        "warning_shown": true,
+        "pair_hint_class_count": 0,
+        "has_hint_text": true
+      }
+    },
+    {
+      "name": "非 HTTPS 页面一键导入按钮禁用（secureOrigin 保护）",
+      "ok": true,
+      "detail": true
+    },
+    {
+      "name": "无残留未定义样式 class（pair-hint 已移除）",
+      "ok": true,
+      "detail": 0
+    },
+    {
+      "name": "浏览器无 pageerror",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "浏览器无 console error",
+      "ok": true,
+      "detail": []
+    },
+    {
+      "name": "浏览器无 /api 5xx",
+      "ok": true,
+      "detail": []
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "screenshots": [
+    "/www/wwwroot/xsai-workbench/platform-api/docs/plans/evidence/2026-12-20-release-v1.0.43/ui-accounts-overseas.png",
+    "/www/wwwroot/xsai-workbench/platform-api/docs/plans/evidence/2026-12-20-release-v1.0.43/ui-ai-knowledge-connect.png"
+  ],
+  "version": {
+    "app_version": "v1.0.43",
+    "git_commit": "cf277d8ad9fcd25940c8edca2e967e7be9a3070a",
+    "build_time": "2026-12-20T03:34:42Z",
+    "version_source": "release_image",
+    "db_revision": "0049",
+    "db_head": "0049",
+    "db_in_sync": true
+  },
+  "knowledge_pair": {
+    "create_status": 200,
+    "code_len": 43,
+    "no_store": true,
+    "exchange_status": 200,
+    "key_id": 10,
+    "key_len": 46,
+    "scopes": [
+      "knowledge"
+    ],
+    "capabilities_status": 200,
+    "assets_with_knowledge_key_status": 401,
+    "reuse_status": 410,
+    "invalid_status": 404,
+    "revoke_status": 200,
+    "after_revoke_status": 401
+  },
+  "ui_overseas_accounts": {
+    "platform_options": [
+      "X",
+      "YouTube",
+      "Reddit",
+      "B站",
+      "快手",
+      "知乎",
+      "抖音",
+      "微信公众号",
+      "小红书"
+    ],
+    "YouTube": [
+      "平台",
+      "备注",
+      "* YouTube Cookie 字符串（整段粘贴，需含已登录的 Cookie）"
+    ],
+    "X": [
+      "平台",
+      "备注",
+      "* X Cookie 字符串（整段粘贴，需包含 auth_token 与 ct0）"
+    ],
+    "Reddit": [
+      "平台",
+      "备注",
+      "* Reddit App client_id（script 应用的 14 位 ID）",
+      "* Reddit App client_secret",
+      "* Reddit 用户名",
+      "* Reddit 密码",
+      "User-Agent（可选，默认 xsai-platform/1.0 (by /u/用户名)）"
+    ]
+  },
+  "ui_knowledge_connect": {
+    "pair_button_count": 1,
+    "pair_button_disabled_on_http": true,
+    "warning_shown": true,
+    "pair_hint_class_count": 0,
+    "has_hint_text": true
+  },
+  "started_at": "2026-12-20T04:03:11Z",
+  "finished_at": "2026-12-20T04:03:39Z"
+}

@@ -1,0 +1,2 @@
+logout_status 200 body {"ok":true}
+after_logout_assets_status 401 body {"detail":"未登录或会话已过期"}

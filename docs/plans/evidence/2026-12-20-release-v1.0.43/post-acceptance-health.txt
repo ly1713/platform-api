@@ -1,0 +1,20 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+captured_at=2026-12-20T04:04:09Z
+--- containers ---
+NAMES                                 IMAGE                                         STATUS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.43           Up 4 minutes (healthy)
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.43   Up 5 minutes (healthy)
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.43           Up 5 minutes
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.43           Up 5 minutes (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up 3 days (healthy)
+--- logs error scan (since 12m) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=2
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+--- idle in transaction ---
+0
+--- version ---
+{"app_version":"v1.0.43","git_commit":"cf277d8ad9fcd25940c8edca2e967e7be9a3070a","build_time":"2026-12-20T03:34:42Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- mcp version ---
+{"app_version":"v1.0.43","git_commit":"cf277d8ad9fcd25940c8edca2e967e7be9a3070a","build_time":"2026-12-20T03:34:42Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}

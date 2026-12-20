@@ -1,0 +1,35 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+2026-12-20T03:52:55Z
+{"ok": true, "path": "/backups/backup-v1.0.42-20261220T035258Z.tar.gz"}
+
+--- backup verify ---
+-rw------- 1 root root 612345582 Dec 20 03:55 /backups/backup-v1.0.42-20261220T035258Z.tar.gz
+-rw-r--r-- 1 root root       105 Dec 20 03:55 /backups/backup-v1.0.42-20261220T035258Z.tar.gz.sha256
+==sha==
+70b9fbf0ba35bb851bb89391e6be6b873bf6f316567e8234d2aa02f708a239fd  backup-v1.0.42-20261220T035258Z.tar.gz
+==verify==
+backup-v1.0.42-20261220T035258Z.tar.gz: OK
+==members==
+manifest.json
+db.dump
+data.tar.gz
+==manifest==
+{
+  "version": "v1.0.42",
+  "created_at": "20261220T035258Z",
+  "database": "postgresql",
+  "db_file": "db.dump",
+  "includes": [
+    "db.dump",
+    "data.tar.gz"
+  ],
+  "checksums": {
+    "db.dump": "e44aaf9e51636896cad8789db11a2e2aa2e5b9a67e4c828d0b01424add3e1fe2",
+    "data.tar.gz": "596ad4f9ecc82aa9d7f64d3682fbd3a103931a88bb644a063a1af1d417c65d9d"
+  },
+  "members": [
+    "manifest.json",
+    "db.dump",
+    "data.tar.gz"
+  ]
+}

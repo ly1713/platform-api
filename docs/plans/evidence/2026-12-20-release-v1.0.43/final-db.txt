@@ -1,0 +1,16 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+final_at|2026-12-20T04:03:58Z
+alembic|0049
+knowledge_pair|1|验收临时配对-f3606b|t|10
+api_key_10|10|sk-aDQ4ARc|f|["knowledge"]
+api_key_total|8
+knowledge_rows|0|0
+counts|10293|10454|7573|0
+transcribe_status|done|7541
+transcribe_status|pending|2718
+transcribe_status|no_speech|32
+transcribe_status|transcribing|1
+transcribe_status|error|1
+idle_in_tx|0
+job_queue_active|sync|queued|1
+job_queue_active|transcribe|running|1

@@ -1,0 +1,9 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+pin_at=2026-12-20T03:55:59Z
+main pins:
+9:PLATFORM_VERSION=v1.0.43
+23:PLATFORM_UPDATER_VERSION=v1.0.43
+-rwxr-xr-x 1 ztb Users 1439 Dec 20 11:55 /vol1/1000/docker/platform-api/src/.env
+mcp pins:
+3:PLATFORM_VERSION=v1.0.43
+-rwx------ 1 ztb Users 204 Dec 20 11:56 /vol1/1000/docker/platform-api-mcp/.env

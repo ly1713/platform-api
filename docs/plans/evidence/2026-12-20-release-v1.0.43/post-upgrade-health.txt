@@ -1,0 +1,75 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+captured_at=2026-12-20T03:59:08Z
+--- /api/system/version ---
+{"app_version":"v1.0.43","git_commit":"cf277d8ad9fcd25940c8edca2e967e7be9a3070a","build_time":"2026-12-20T03:34:42Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS                             PORTS
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.43   Up 10 seconds (health: starting)   9100/tcp
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.43           Up 10 seconds                      9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.43           Up 43 seconds (healthy)            0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.42           Up 2 days (healthy)                9100/tcp, 0.0.0.0:9101->9101/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 3 days (healthy)                5432/tcp
+--- image digests ---
+ghcr.io/ly1713/platform-api-updater:v1.0.43 sha256:67d2c5088ccc1b0bf6a4427086857a6c397b0483701a93dcdbb528f6b4fdeb21
+ghcr.io/ly1713/platform-api:v1.0.43 sha256:6b82351c9223069e84672082bdbf2b11f4cfaa6ac01a65295abdc3bf9115d23e
+--- api migration log ---
+[entrypoint] 执行数据库迁移：alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0045 -> 0046, 历史空转录素材回填为 no_speech
+INFO  [alembic.runtime.migration] Running upgrade 0046 -> 0047, 知识库增量导出批次和只读快照。
+INFO  [alembic.runtime.migration] Running upgrade 0047 -> 0048, Transactional knowledge change markers, one row per live asset.
+INFO  [alembic.runtime.migration] Running upgrade 0048 -> 0049, 知识库一次性配对码。
+--- logs error scan since upgrade (api/worker/updater) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+--- worker log tail ---
+2026-12-20 03:59:12,486 INFO platform.worker worker 启动，车道：长任务 1 槽（transcribe, understand_video），短任务 3 槽（analyze, breakdown, crawl, delete_asset, download, embed_assets, fetch_comments, knowledge_export, probe_model, refresh_metrics, sync）
+2026-12-20 03:59:12,585 INFO platform.worker 旧模型配置：未发现旧版 llm_* 配置
+2026-12-20 03:59:13,655 INFO platform.worker 启动回收卡死任务 1 个
+/srv/app/workers/runner.py:408: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = datetime.utcnow().isoformat()
+2026-12-20 03:59:14,716 INFO platform.worker 处理任务 #6843 sync (第 2 次)
+--- updater log tail ---
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:9200 (Press CTRL+C to quit)
+--- pg idle in transaction ---
+1
+
+--- post-upgrade health after mcp (03:59:52Z; 末尾 SQL 报错为临时巡检查询列名写错，非应用错误) ---
+captured_at=2026-12-20T03:59:52Z
+--- /api/system/version ---
+{"app_version":"v1.0.43","git_commit":"cf277d8ad9fcd25940c8edca2e967e7be9a3070a","build_time":"2026-12-20T03:34:42Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS                             PORTS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.43           Up 15 seconds (health: starting)   9100/tcp, 0.0.0.0:9101->9101/tcp
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.43   Up 53 seconds (healthy)            9100/tcp
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.43           Up 53 seconds                      9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.43           Up About a minute (healthy)        0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 3 days (healthy)                5432/tcp
+--- image digests ---
+ghcr.io/ly1713/platform-api-updater:v1.0.43 sha256:67d2c5088ccc1b0bf6a4427086857a6c397b0483701a93dcdbb528f6b4fdeb21
+ghcr.io/ly1713/platform-api:v1.0.43 sha256:6b82351c9223069e84672082bdbf2b11f4cfaa6ac01a65295abdc3bf9115d23e
+--- logs error scan since upgrade (api/worker/updater/mcp) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+--- mcp version endpoint ---
+
+--- mcp /mcp unauth status ---
+000
+--- pg idle in transaction ---
+0
+--- job_queue active/recent ---
+dismissed|621
+done|6187
+error|17
+running|1
+ERROR:  column "kind" does not exist
+LINE 1: select id, kind, status, attempts, left(coalesce(error,''),1...
+                   ^
+HINT:  Perhaps you meant to reference the column "job_queue.id".

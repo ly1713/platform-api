@@ -1,0 +1,34 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+post_upgrade_at|2026-12-20T03:59:45Z
+alembic|0049
+transcribe_status|done|7541
+transcribe_status|pending|2719
+transcribe_status|no_speech|32
+transcribe_status|error|1
+empty_done_asset|0
+counts|10293|7573|7|0|10454
+knowledge_tables|knowledge_change,knowledge_entry,knowledge_export,knowledge_pair
+kb_triggers|21
+kb_functions|7
+kb_change_rows|10293|10280
+knowledge_entry_cols|asset_id,body,error_code,export_id,kind,metrics,sha256,size,stamp
+idle_in_tx|0
+
+--- content / job distribution ---
+content_type|video|10440
+content_type|image|14
+platform|douyin|10408
+platform|bilibili|46
+analyze_status|pending|10057
+analyze_status|done|216
+analyze_status|skipped|20
+understand_status|pending|10016
+understand_status|skipped|233
+understand_status|done|44
+download_status|done|10292
+download_status|error|1
+job_queue_types|analyze|error|14
+job_queue_types|download|error|1
+job_queue_types|transcribe|running|1
+job_queue_types|sync|error|1
+job_queue_types|transcribe|error|1

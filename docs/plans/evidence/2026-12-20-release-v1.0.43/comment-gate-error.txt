@@ -1,0 +1,26 @@
+# 验收后 worker 日志 ERROR：comment_gate TypeError（历史遗留问题，非 v1.0.43 引入）
+
+captured_at=2026-12-20T04:06:11Z
+--- 报错摘要（日志连续 2 行，来自 worker；已去掉含签名 URL 的普通日志行） ---
+2026-12-20 04:04:09,225 ERROR platform.sync 评论入队失败，已忽略（不影响本次同步）
+Traceback (most recent call last):
+  File "/srv/app/services/sync_service.py", line 229, in run_subscription_sync
+    enqueue_comment_jobs(
+  File "/srv/app/services/comment_gate.py", line 96, in enqueue_comment_jobs
+    targets = select_targets(
+              ^^^^^^^^^^^^^^^
+  File "/srv/app/services/comment_gate.py", line 53, in select_targets
+    if m.comment < settings["min_comments"] or m.like < settings["min_likes"]:
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: '<' not supported between instances of 'NoneType' and 'int'
+
+--- content_metric_snapshot 空 like 统计 ---
+null_stats|262|0|51104
+null_range|2026-12-18 20:23:11.392603|2026-12-20 04:04:08.956918
+null_by_content_type|bilibili|video|262
+
+--- 归属核查 ---
+comment_gate.py 自 2026-10-05（d182e20）引入，v1.0.42 tag 第 53 行与 v1.0.43 完全相同
+v1.0.43 本次提交（87338d7）未改 app/services/comment_gate.py 与 app/domain/metrics.py
+bilibili.py 稍后再看 / 收藏夹 / UP 主投稿三处 metrics 字典不含 like 字段（v1.0.42 同样如此）
+normalize_metrics 把缺失字段写为 NULL；最新空 like 快照写于 04:04:08 bilibili 订阅同步

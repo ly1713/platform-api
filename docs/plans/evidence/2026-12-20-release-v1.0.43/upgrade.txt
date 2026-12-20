@@ -1,0 +1,25 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+up_started_at=2026-12-20T03:58:02Z
+ Container platform-api-db-1  Running
+ Container platform-api-platform-api-1  Recreate
+ Container platform-api-platform-api-1  Recreated
+ Container platform-api-platform-updater-1  Recreate
+ Container platform-api-platform-worker-1  Recreate
+ Container platform-api-platform-updater-1  Recreated
+ Container platform-api-platform-worker-1  Recreated
+ Container platform-api-db-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Starting
+ Container platform-api-platform-api-1  Started
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-db-1  Waiting
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-worker-1  Starting
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-updater-1  Starting
+ Container platform-api-platform-worker-1  Started
+ Container platform-api-platform-updater-1  Started
+up_rc=0
+up_finished_at=2026-12-20T03:59:00Z

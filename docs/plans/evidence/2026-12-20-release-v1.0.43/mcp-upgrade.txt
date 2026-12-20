@@ -1,0 +1,21 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+mcp_started_at=2026-12-20T03:59:19Z
+ platform-api-mcp Pulling 
+ platform-api-mcp Pulled 
+ Container platform-api-mcp-platform-api-mcp-1  Recreate
+ Container platform-api-mcp-platform-api-mcp-1  Recreated
+ Container platform-api-mcp-platform-api-mcp-1  Starting
+ Container platform-api-mcp-platform-api-mcp-1  Started
+mcp_rc=0
+mcp_finished_at=2026-12-20T03:59:38Z
+
+--- mcp health ---
+mcp_health=healthy at 2026-12-20T04:00:01Z
+--- mcp version endpoint ---
+{"app_version":"v1.0.43","git_commit":"cf277d8ad9fcd25940c8edca2e967e7be9a3070a","build_time":"2026-12-20T03:34:42Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- mcp /mcp unauth status ---
+401
+--- mcp error scan ---
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+--- running jobs ---
+6847|transcribe|running|1||2026-12-20 03:59:45.149077|2026-12-20 03:59:46.672832

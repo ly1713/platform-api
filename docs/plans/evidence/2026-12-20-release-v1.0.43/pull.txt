@@ -1,0 +1,29 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+pull_started_at=2026-12-20T03:56:06Z
+ b4cbad1b7638 Extracting [>                                                  ]  32.77kB/2.667MB
+ b4cbad1b7638 Extracting [>                                                  ]  32.77kB/2.667MB
+ b4cbad1b7638 Extracting [====>                                              ]  229.4kB/2.667MB
+ b4cbad1b7638 Extracting [====>                                              ]  229.4kB/2.667MB
+ b4cbad1b7638 Extracting [=======================================>           ]   2.13MB/2.667MB
+ b4cbad1b7638 Extracting [=======================================>           ]   2.13MB/2.667MB
+ b4cbad1b7638 Extracting [==================================================>]  2.667MB/2.667MB
+ b4cbad1b7638 Extracting [==================================================>]  2.667MB/2.667MB
+ b4cbad1b7638 Pull complete 
+ b4cbad1b7638 Pull complete 
+ 1e18c3bf62c4 Extracting [>                                                  ]  196.6kB/18.85MB
+ 1e18c3bf62c4 Extracting [=>                                                 ]  393.2kB/18.85MB
+ platform-api Pulled 
+ 1e18c3bf62c4 Extracting [==========>                                        ]  4.129MB/18.85MB
+ 1e18c3bf62c4 Extracting [=========================>                         ]  9.634MB/18.85MB
+ 1e18c3bf62c4 Extracting [==================================================>]  18.85MB/18.85MB
+ 1e18c3bf62c4 Pull complete 
+ 4639f908990b Extracting [>                                                  ]    426kB/41.14MB
+ 4639f908990b Extracting [===========>                                       ]  9.798MB/41.14MB
+ 4639f908990b Extracting [======================>                            ]  18.32MB/41.14MB
+ 4639f908990b Extracting [=================================>                 ]  27.26MB/41.14MB
+ 4639f908990b Extracting [==========================================>        ]  34.93MB/41.14MB
+ 4639f908990b Extracting [==================================================>]  41.14MB/41.14MB
+ 4639f908990b Pull complete 
+ platform-updater Pulled 
+pull_rc=0
+pull_finished_at=2026-12-20T03:57:57Z

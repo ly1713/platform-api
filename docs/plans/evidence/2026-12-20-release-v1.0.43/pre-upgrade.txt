@@ -1,0 +1,41 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+{"app_version":"v1.0.42","git_commit":"cd259ff1d09c80e56878a302c0fbd1004ab890b8","build_time":"2026-12-17T06:40:15Z","version_source":"release_image","db_revision":"0045","db_head":"0045","db_in_sync":true}
+--containers
+platform-api-mcp-platform-api-mcp-1	ghcr.io/ly1713/platform-api:v1.0.42	Up 2 days (healthy)
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.42	Up 2 days (healthy)
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.42	Up 2 days
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.42	Up 2 days (healthy)
+platform-api-db-1	postgres:17-alpine	Up 3 days (healthy)
+mcp-oauth-gateway	mcp-oauth-gateway:local	Up 2 weeks (healthy)
+fnmusic-sources	fnmusic-sources:latest	Up 2 weeks (healthy)
+bili-sync-rs	amtoaer/bili-sync-rs:latest	Up 2 weeks
+mediacrawler	mediacrawler-mediacrawler	Up 2 weeks
+xingsuanai	xingsuanai-xingsuanai	Up 2 weeks (healthy)
+zentools	ghcr.io/panda-995/zentools:latest	Up 2 weeks (healthy)
+lunatv-enhanced-core-fnos	ghcr.nju.edu.cn/szemeng76/lunatv:latest	Up 2 weeks
+lunatv-enhanced-kvrocks-fnos	apache/kvrocks	Up 2 weeks (healthy)
+wechat-article-exporter	ee047d558a87	Up 2 weeks
+--pins
+PLATFORM_VERSION=v1.0.42
+PLATFORM_UPDATER_VERSION=v1.0.42
+--mcp
+PLATFORM_VERSION=v1.0.42
+--envbaks
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.42-20261217T065752Z
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.41-20261216T200743Z
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.40-20261216T182021Z
+/vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.42-20261217T070359Z
+/vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.41-20261216T201326Z
+/vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.40-20261216T184151Z
+
+--- pre-upgrade db snapshot ---
+pre_upgrade_at|2026-12-20T03:52:44Z
+alembic|0045
+transcribe_status|done|7573
+transcribe_status|pending|2718
+transcribe_status|error|1
+empty_done_asset|32
+empty_transcript_rows|32
+counts|10292|7573|7|0|10453
+knowledge_tables|0
+kb_triggers|0
