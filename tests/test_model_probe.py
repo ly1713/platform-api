@@ -64,6 +64,54 @@ def test_probe_text_image_video_success(monkeypatch, session, tmp_path):
     assert out.probe_status == "passed"
 
 
+def test_probe_video_falls_back_to_video_url_transport(monkeypatch, session):
+    """image_url 承载 mp4 被网关 400 时，自动改试 video_url 形态并记下赢家。"""
+    _provider, model = _seed(session)
+    monkeypatch.setattr(model_probe, "_decrypt_key", lambda _p: "k")
+
+    async def fake_sequence(*_a, **_k):
+        return b"MP4"
+
+    monkeypatch.setattr(model_probe, "_sequence_video", fake_sequence)
+    monkeypatch.setattr(model_probe, "_probe_token", lambda: "KMX7")
+    monkeypatch.setattr(model_probe.shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+
+    async def fake_chat(*args, **kwargs):
+        return {"text": '{"ok": true, "echo": "workbench"}', "usage": {}, "model": "m"}
+
+    monkeypatch.setattr(model_probe, "_chat", fake_chat)
+    calls: list[str] = []
+
+    async def fake_video_chat(*args, **kwargs):
+        calls.append(kwargs["transport"])
+        if kwargs["transport"] == "openai_video_url":
+            raise RuntimeError(
+                "上游 HTTP 400：[400] 图片无法读取或格式不符合要求，请检查图片地址、访问权限和文件格式。"
+            )
+        return {
+            "text": '{"colors": ["red", "blue", "green"], "text": "KMX7"}',
+            "usage": {},
+            "model": "m",
+        }
+
+    monkeypatch.setattr(model_probe, "_video_chat", fake_video_chat)
+    out = asyncio.run(
+        model_probe.probe_model(session, model.id, text=False, image=False, video=True)
+    )
+    assert calls == ["openai_video_url", "openai_video_type"]
+    video = out.capabilities["video"]
+    assert video["value"] is True
+    assert video["transport"] == "openai_video_type"
+    assert video["auth_style"] == "bearer"
+    assert video["sequence_ok"] is True
+    assert video["text_ok"] is True
+    assert [a["transport"] for a in video["attempts"]] == [
+        "openai_video_url",
+        "openai_video_type",
+    ]
+    assert [a["ok"] for a in video["attempts"]] == [False, True]
+
+
 def test_probe_video_requires_temporal_order(monkeypatch, session):
     """只报对颜色、顺序错 → 不算读到了视频（防止只读首帧蒙过）。"""
     _provider, model = _seed(session)
