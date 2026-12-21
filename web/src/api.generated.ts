@@ -175,6 +175,18 @@ export interface ApiKeyOut {
   "created_at": string
 }
 
+/** ArticleAuthorOut */
+export interface ArticleAuthorOut {
+  "platform": string
+  "author_id"?: string
+  "author_name"?: string
+  "author_key": string
+  "author_id_fallback"?: boolean
+  "article_count"?: number
+  "latest_published_at"?: string | null
+  "latest_title"?: string
+}
+
 /** ArticleImportIn */
 export interface ArticleImportIn {
   "url": string
@@ -638,6 +650,205 @@ export interface CrawledContentOut {
   "asset_id"?: number | null
 }
 
+/** CreatorDistillAuthorListOut */
+export interface CreatorDistillAuthorListOut {
+  "items"?: ArticleAuthorOut[]
+  "count"?: number
+}
+
+/** CreatorDistillCancelOut */
+export interface CreatorDistillCancelOut {
+  "run_id": number
+  "status": string
+  "cancelled"?: boolean
+}
+
+/** CreatorDistillCorpusOut */
+export interface CreatorDistillCorpusOut {
+  "platform"?: string
+  "author_id"?: string
+  "author_name"?: string
+  "works"?: CreatorDistillWorkOut[]
+  "counts"?: Record<string, number>
+  "excluded_reasons"?: CreatorDistillExcludedOut[]
+  "window"?: Record<string, string | null>
+  "corpus_hash"?: string
+}
+
+/** CreatorDistillEstimateOut */
+export interface CreatorDistillEstimateOut {
+  "video_calls"?: number
+  "text_calls"?: number
+  "works"?: number
+}
+
+/** CreatorDistillExcludedOut */
+export interface CreatorDistillExcludedOut {
+  "content_id": number
+  "title"?: string
+  "reason"?: string
+}
+
+/** CreatorDistillLastRunOut */
+export interface CreatorDistillLastRunOut {
+  "run_id": number
+  "status": string
+  "finished_at"?: string | null
+  "corpus_hash"?: string
+  "works_count"?: number
+  "contract_version"?: string
+}
+
+/** CreatorDistillModelCheckOut */
+export interface CreatorDistillModelCheckOut {
+  "work_type": string
+  "configured"?: boolean
+  "usable"?: boolean
+}
+
+/** CreatorDistillModelsOut */
+export interface CreatorDistillModelsOut {
+  "ready"?: boolean
+  "required"?: CreatorDistillModelCheckOut[]
+}
+
+/** CreatorDistillOptionsIn */
+export interface CreatorDistillOptionsIn {
+  "selection"?: string
+  "max_works"?: number | null
+  "auto_transcribe"?: boolean
+  "auto_download_missing"?: boolean
+}
+
+/** CreatorDistillPreviewIn */
+export interface CreatorDistillPreviewIn {
+  "platform": string
+  "author_id"?: string
+  "author_name"?: string
+  "track": string
+  "options"?: CreatorDistillOptionsIn
+}
+
+/** CreatorDistillPreviewOut */
+export interface CreatorDistillPreviewOut {
+  "track": string
+  "platform": string
+  "author_id": string
+  "author_name"?: string
+  "options": CreatorDistillOptionsIn
+  "corpus": CreatorDistillCorpusOut
+  "models": CreatorDistillModelsOut
+  "active_run"?: CreatorDistillRunBriefOut | null
+  "last_done_run"?: CreatorDistillLastRunOut | null
+  "estimate": CreatorDistillEstimateOut
+  "can_start"?: boolean
+  "blockers"?: string[]
+}
+
+/** CreatorDistillRunBriefOut */
+export interface CreatorDistillRunBriefOut {
+  "id": number
+  "status": string
+  "stage"?: string
+  "progress"?: Record<string, unknown>
+  "created_at"?: string | null
+  "finished_at"?: string | null
+}
+
+/** CreatorDistillRunDetailOut */
+export interface CreatorDistillRunDetailOut {
+  "id": number
+  "platform": string
+  "author_id": string
+  "author_name"?: string
+  "track": string
+  "status": string
+  "stage"?: string
+  "progress"?: Record<string, unknown>
+  "error"?: string
+  "contract_version"?: string
+  "produced_by"?: string
+  "model"?: string
+  "corpus_hash"?: string
+  "parent_run_id"?: number | null
+  "counts"?: Record<string, unknown>
+  "window"?: Record<string, unknown>
+  "has_report"?: boolean
+  "created_at"?: string | null
+  "started_at"?: string | null
+  "finished_at"?: string | null
+  "updated_at"?: string | null
+  "options"?: Record<string, unknown>
+  "corpus"?: CreatorDistillCorpusOut
+  "validation"?: Record<string, unknown>
+  "report"?: Record<string, unknown> | null
+  "usage"?: Record<string, unknown>
+  "diff"?: Record<string, unknown> | null
+  "prior_snapshot"?: Record<string, unknown> | null
+}
+
+/** CreatorDistillRunListOut */
+export interface CreatorDistillRunListOut {
+  "items"?: CreatorDistillRunOut[]
+  "count"?: number
+}
+
+/** CreatorDistillRunOut */
+export interface CreatorDistillRunOut {
+  "id": number
+  "platform": string
+  "author_id": string
+  "author_name"?: string
+  "track": string
+  "status": string
+  "stage"?: string
+  "progress"?: Record<string, unknown>
+  "error"?: string
+  "contract_version"?: string
+  "produced_by"?: string
+  "model"?: string
+  "corpus_hash"?: string
+  "parent_run_id"?: number | null
+  "counts"?: Record<string, unknown>
+  "window"?: Record<string, unknown>
+  "has_report"?: boolean
+  "created_at"?: string | null
+  "started_at"?: string | null
+  "finished_at"?: string | null
+  "updated_at"?: string | null
+}
+
+/** CreatorDistillStartIn */
+export interface CreatorDistillStartIn {
+  "platform": string
+  "author_id"?: string
+  "author_name"?: string
+  "track": string
+  "options"?: CreatorDistillOptionsIn
+}
+
+/** CreatorDistillStartOut */
+export interface CreatorDistillStartOut {
+  "run_id": number
+  "status": string
+}
+
+/** CreatorDistillWorkOut */
+export interface CreatorDistillWorkOut {
+  "content_id": number
+  "asset_id"?: number | null
+  "title"?: string
+  "published_at"?: string | null
+  "duration_sec"?: number
+  "status"?: string
+  "has_transcript"?: boolean
+  "has_understanding"?: boolean
+  "has_craft"?: boolean
+  "auto_category"?: string
+  "chars"?: number
+  "error"?: string
+}
+
 /** CreatorReportOut */
 export interface CreatorReportOut {
   "author_id": string
@@ -807,7 +1018,9 @@ export interface ExportDoc {
 /** ExportIssue */
 export interface ExportIssue {
   "asset_id": number
+  "item"?: string
   "message": string
+  "view_path"?: string
 }
 
 /** ExportOut */
@@ -2283,6 +2496,25 @@ export interface ApiPaths {
   "/api/crawl-tasks/{task_id}/runs": {
     "GET": "list_runs_api_crawl_tasks__task_id__runs_get"
   }
+  "/api/creator-distill/article-authors": {
+    "GET": "article_authors_api_creator_distill_article_authors_get"
+  }
+  "/api/creator-distill/preview": {
+    "POST": "preview_api_creator_distill_preview_post"
+  }
+  "/api/creator-distill/runs": {
+    "POST": "start_run_api_creator_distill_runs_post"
+    "GET": "list_runs_api_creator_distill_runs_get"
+  }
+  "/api/creator-distill/runs/{run_id}": {
+    "GET": "get_run_api_creator_distill_runs__run_id__get"
+  }
+  "/api/creator-distill/runs/{run_id}/cancel": {
+    "POST": "cancel_run_api_creator_distill_runs__run_id__cancel_post"
+  }
+  "/api/creator-distill/runs/{run_id}/export": {
+    "GET": "export_run_api_creator_distill_runs__run_id__export_get"
+  }
   "/api/dashboard/summary": {
     "GET": "dashboard_summary_api_dashboard_summary_get"
   }
@@ -2546,6 +2778,12 @@ export interface ApiPaths {
   "/api/skills/crawl-tasks/{task_id}/update": {
     "POST": "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post"
   }
+  "/api/skills/creator-distill/runs": {
+    "GET": "skill_list_creator_distill_runs_api_skills_creator_distill_runs_get"
+  }
+  "/api/skills/creator-distill/runs/{run_id}": {
+    "GET": "skill_get_creator_distill_report_api_skills_creator_distill_runs__run_id__get"
+  }
   "/api/skills/followed-creators": {
     "GET": "skill_list_followed_creators_api_skills_followed_creators_get"
     "POST": "skill_follow_creator_api_skills_followed_creators_post"
@@ -2683,7 +2921,9 @@ export type update_account_storage_api_accounts_account_id_storage_putResponse =
 export type update_account_sync_enabled_api_accounts_account_id_sync_enabled_putResponse = AccountOut
 export type list_switches_api_accounts_account_id_sync_switches_getResponse = SwitchListOut
 export type update_switch_api_accounts_account_id_sync_switches_key_putResponse = SwitchUpdateOut
+export type get_contract_api_agent_contract_getResponse = string
 export type manifest_api_agent_manifest_getResponse = AgentManifestOut
+export type get_contract_api_agent_understanding_contract_getResponse = string
 export type issue_media_api_agent_understanding_asset_id_media_postResponse = MediaOut
 export type call_logs_api_ai_call_logs_getResponse = ApiCallLogOut[]
 export type list_keys_api_ai_keys_getResponse = ApiKeyOut[]
@@ -2722,6 +2962,13 @@ export type update_task_api_crawl_tasks_task_id_putResponse = CrawlTaskOut
 export type delete_task_api_crawl_tasks_task_id_deleteResponse = OkOut
 export type run_task_api_crawl_tasks_task_id_run_postResponse = JobRefOut
 export type list_runs_api_crawl_tasks_task_id_runs_getResponse = CrawlRunOut[]
+export type article_authors_api_creator_distill_article_authors_getResponse = CreatorDistillAuthorListOut
+export type preview_api_creator_distill_preview_postResponse = CreatorDistillPreviewOut
+export type start_run_api_creator_distill_runs_postResponse = CreatorDistillStartOut
+export type list_runs_api_creator_distill_runs_getResponse = CreatorDistillRunListOut
+export type get_run_api_creator_distill_runs_run_id_getResponse = CreatorDistillRunDetailOut
+export type cancel_run_api_creator_distill_runs_run_id_cancel_postResponse = CreatorDistillCancelOut
+export type export_run_api_creator_distill_runs_run_id_export_getResponse = string
 export type dashboard_summary_api_dashboard_summary_getResponse = DashboardSummary
 export type list_followed_creators_api_followed_creators_getResponse = FollowedCreatorOut[]
 export type follow_creator_api_followed_creators_postResponse = FollowedCreatorOut
@@ -2834,7 +3081,9 @@ export interface ApiResponses {
   "update_account_sync_enabled_api_accounts__account_id__sync_enabled_put": update_account_sync_enabled_api_accounts_account_id_sync_enabled_putResponse
   "list_switches_api_accounts__account_id__sync_switches_get": list_switches_api_accounts_account_id_sync_switches_getResponse
   "update_switch_api_accounts__account_id__sync_switches__key__put": update_switch_api_accounts_account_id_sync_switches_key_putResponse
+  "get_contract_api_agent_contract_get": get_contract_api_agent_contract_getResponse
   "manifest_api_agent_manifest_get": manifest_api_agent_manifest_getResponse
+  "get_contract_api_agent_understanding_contract_get": get_contract_api_agent_understanding_contract_getResponse
   "issue_media_api_agent_understanding__asset_id__media_post": issue_media_api_agent_understanding_asset_id_media_postResponse
   "call_logs_api_ai_call_logs_get": call_logs_api_ai_call_logs_getResponse
   "list_keys_api_ai_keys_get": list_keys_api_ai_keys_getResponse
@@ -2873,6 +3122,13 @@ export interface ApiResponses {
   "delete_task_api_crawl_tasks__task_id__delete": delete_task_api_crawl_tasks_task_id_deleteResponse
   "run_task_api_crawl_tasks__task_id__run_post": run_task_api_crawl_tasks_task_id_run_postResponse
   "list_runs_api_crawl_tasks__task_id__runs_get": list_runs_api_crawl_tasks_task_id_runs_getResponse
+  "article_authors_api_creator_distill_article_authors_get": article_authors_api_creator_distill_article_authors_getResponse
+  "preview_api_creator_distill_preview_post": preview_api_creator_distill_preview_postResponse
+  "start_run_api_creator_distill_runs_post": start_run_api_creator_distill_runs_postResponse
+  "list_runs_api_creator_distill_runs_get": list_runs_api_creator_distill_runs_getResponse
+  "get_run_api_creator_distill_runs__run_id__get": get_run_api_creator_distill_runs_run_id_getResponse
+  "cancel_run_api_creator_distill_runs__run_id__cancel_post": cancel_run_api_creator_distill_runs_run_id_cancel_postResponse
+  "export_run_api_creator_distill_runs__run_id__export_get": export_run_api_creator_distill_runs_run_id_export_getResponse
   "dashboard_summary_api_dashboard_summary_get": dashboard_summary_api_dashboard_summary_getResponse
   "list_followed_creators_api_followed_creators_get": list_followed_creators_api_followed_creators_getResponse
   "follow_creator_api_followed_creators_post": follow_creator_api_followed_creators_postResponse
@@ -2993,6 +3249,8 @@ export type login_api_auth_login_postBody = LoginRequest
 export type setup_api_auth_setup_postBody = SetupRequest
 export type create_task_api_crawl_tasks_postBody = CrawlTaskIn
 export type update_task_api_crawl_tasks_task_id_putBody = CrawlTaskIn
+export type preview_api_creator_distill_preview_postBody = CreatorDistillPreviewIn
+export type start_run_api_creator_distill_runs_postBody = CreatorDistillStartIn
 export type follow_creator_api_followed_creators_postBody = FollowCreatorIn
 export type refresh_api_followed_creators_refresh_postBody = RefreshIn
 export type update_followed_creator_api_followed_creators_fc_id_putBody = ToggleIn
@@ -3060,6 +3318,8 @@ export interface ApiRequestBodies {
   "setup_api_auth_setup_post": setup_api_auth_setup_postBody
   "create_task_api_crawl_tasks_post": create_task_api_crawl_tasks_postBody
   "update_task_api_crawl_tasks__task_id__put": update_task_api_crawl_tasks_task_id_putBody
+  "preview_api_creator_distill_preview_post": preview_api_creator_distill_preview_postBody
+  "start_run_api_creator_distill_runs_post": start_run_api_creator_distill_runs_postBody
   "follow_creator_api_followed_creators_post": follow_creator_api_followed_creators_postBody
   "refresh_api_followed_creators_refresh_post": refresh_api_followed_creators_refresh_postBody
   "update_followed_creator_api_followed_creators__fc_id__put": update_followed_creator_api_followed_creators_fc_id_putBody
@@ -3125,6 +3385,8 @@ export interface ApiRequiredBodyOperations {
   "setup_api_auth_setup_post": true
   "create_task_api_crawl_tasks_post": true
   "update_task_api_crawl_tasks__task_id__put": true
+  "preview_api_creator_distill_preview_post": true
+  "start_run_api_creator_distill_runs_post": true
   "follow_creator_api_followed_creators_post": true
   "refresh_api_followed_creators_refresh_post": true
   "update_followed_creator_api_followed_creators__fc_id__put": true
@@ -3310,6 +3572,15 @@ export interface ApiPathParams {
   "list_runs_api_crawl_tasks__task_id__runs_get": {
   "task_id": number
 }
+  "get_run_api_creator_distill_runs__run_id__get": {
+  "run_id": number
+}
+  "cancel_run_api_creator_distill_runs__run_id__cancel_post": {
+  "run_id": number
+}
+  "export_run_api_creator_distill_runs__run_id__export_get": {
+  "run_id": number
+}
   "update_followed_creator_api_followed_creators__fc_id__put": {
   "fc_id": number
 }
@@ -3446,6 +3717,9 @@ export interface ApiPathParams {
   "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": {
   "task_id": number
 }
+  "skill_get_creator_distill_report_api_skills_creator_distill_runs__run_id__get": {
+  "run_id": number
+}
   "skill_update_followed_creator_api_skills_followed_creators__fc_id__update_post": {
   "fc_id": number
 }
@@ -3575,6 +3849,16 @@ export interface ApiQueryParams {
   "list_runs_api_crawl_tasks__task_id__runs_get": {
   "limit"?: number
 }
+  "article_authors_api_creator_distill_article_authors_get": {
+  "q"?: string
+  "limit"?: number
+}
+  "list_runs_api_creator_distill_runs_get": {
+  "platform"?: string | null
+  "author_id"?: string | null
+  "track"?: string | null
+  "limit"?: number
+}
   "dashboard_summary_api_dashboard_summary_get": {
   "account_id"?: number | null
 }
@@ -3679,6 +3963,15 @@ export interface ApiQueryParams {
 }
   "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": {
   "limit"?: number
+}
+  "skill_list_creator_distill_runs_api_skills_creator_distill_runs_get": {
+  "platform"?: string | null
+  "author_id"?: string | null
+  "track"?: string | null
+  "limit"?: number
+}
+  "skill_get_creator_distill_report_api_skills_creator_distill_runs__run_id__get": {
+  "include_markdown"?: boolean
 }
   "skill_list_followed_creators_api_skills_followed_creators_get": {
   "platform"?: string | null
@@ -3800,6 +4093,13 @@ export const apiRoutes = {
   "delete_task_api_crawl_tasks__task_id__delete": { method: "DELETE", path: "/api/crawl-tasks/{task_id}" },
   "run_task_api_crawl_tasks__task_id__run_post": { method: "POST", path: "/api/crawl-tasks/{task_id}/run" },
   "list_runs_api_crawl_tasks__task_id__runs_get": { method: "GET", path: "/api/crawl-tasks/{task_id}/runs" },
+  "article_authors_api_creator_distill_article_authors_get": { method: "GET", path: "/api/creator-distill/article-authors" },
+  "preview_api_creator_distill_preview_post": { method: "POST", path: "/api/creator-distill/preview" },
+  "start_run_api_creator_distill_runs_post": { method: "POST", path: "/api/creator-distill/runs" },
+  "list_runs_api_creator_distill_runs_get": { method: "GET", path: "/api/creator-distill/runs" },
+  "get_run_api_creator_distill_runs__run_id__get": { method: "GET", path: "/api/creator-distill/runs/{run_id}" },
+  "cancel_run_api_creator_distill_runs__run_id__cancel_post": { method: "POST", path: "/api/creator-distill/runs/{run_id}/cancel" },
+  "export_run_api_creator_distill_runs__run_id__export_get": { method: "GET", path: "/api/creator-distill/runs/{run_id}/export" },
   "dashboard_summary_api_dashboard_summary_get": { method: "GET", path: "/api/dashboard/summary" },
   "list_followed_creators_api_followed_creators_get": { method: "GET", path: "/api/followed-creators" },
   "follow_creator_api_followed_creators_post": { method: "POST", path: "/api/followed-creators" },
@@ -3893,6 +4193,8 @@ export const apiRoutes = {
   "skill_run_crawl_task_api_skills_crawl_tasks__task_id__run_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/run" },
   "skill_list_crawl_runs_api_skills_crawl_tasks__task_id__runs_get": { method: "GET", path: "/api/skills/crawl-tasks/{task_id}/runs" },
   "skill_update_crawl_task_api_skills_crawl_tasks__task_id__update_post": { method: "POST", path: "/api/skills/crawl-tasks/{task_id}/update" },
+  "skill_list_creator_distill_runs_api_skills_creator_distill_runs_get": { method: "GET", path: "/api/skills/creator-distill/runs" },
+  "skill_get_creator_distill_report_api_skills_creator_distill_runs__run_id__get": { method: "GET", path: "/api/skills/creator-distill/runs/{run_id}" },
   "skill_list_followed_creators_api_skills_followed_creators_get": { method: "GET", path: "/api/skills/followed-creators" },
   "skill_follow_creator_api_skills_followed_creators_post": { method: "POST", path: "/api/skills/followed-creators" },
   "skill_refresh_followed_creators_api_skills_followed_creators_refresh_post": { method: "POST", path: "/api/skills/followed-creators/refresh" },
