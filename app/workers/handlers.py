@@ -1447,6 +1447,18 @@ async def handle_knowledge_export(db: Session, payload: dict) -> JobOutcome:
     return JobOutcome.success()
 
 
+async def handle_creator_distill_article(db: Session, payload: dict, job=None) -> JobOutcome:
+    from app.services.article_distill_service import handle_job
+
+    return await handle_job(db, payload, job=job)
+
+
+async def handle_creator_distill_video(db: Session, payload: dict, job=None) -> JobOutcome:
+    from app.services.video_distill_service import handle_job
+
+    return await handle_job(db, payload, job=job)
+
+
 HANDLERS = {
     "knowledge_export": handle_knowledge_export,
     "download": handle_download,
@@ -1461,4 +1473,6 @@ HANDLERS = {
     "probe_model": handle_probe_model,
     "delete_asset": handle_delete_asset,
     "embed_assets": handle_embed_assets,
+    "creator_distill_article": handle_creator_distill_article,
+    "creator_distill_video": handle_creator_distill_video,
 }

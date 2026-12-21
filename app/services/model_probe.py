@@ -665,12 +665,23 @@ async def probe_model(
             statuses.append("failed")
 
     if video:
-        transport = model_protocols.normalize_transport(effective_protocol, None)
-        video_extra = {
-            "transport": transport,
-            "auth_style": model_protocols.auth_style_for_transport(transport),
-            **cap_extra,
-        }
+        # 两个 Openai 兼容网关对「mp4 放哪个 content 字段」的要求相反：
+        # NAS 网关吃 image_url（video_url 被静默丢弃），启元网关吃 video_url
+        # （image_url 里的 mp4 会被当图片解码并回 400）。两个都试，谁通过记谁。
+        default_transport = model_protocols.normalize_transport(effective_protocol, None)
+        candidates = [default_transport]
+        if effective_protocol == "openai":
+            for candidate in ("openai_video_url", "openai_video_type"):
+                if candidate not in candidates:
+                    candidates.append(candidate)
+
+        def _video_extra(transport: str) -> dict:
+            return {
+                "transport": transport,
+                "auth_style": model_protocols.auth_style_for_transport(transport),
+                **cap_extra,
+            }
+
         if shutil.which("ffmpeg") is None:
             caps["video"] = _capability(
                 value=False,
@@ -678,7 +689,7 @@ async def probe_model(
                 revision=revision,
                 protocol=effective_protocol,
                 detail="未安装 ffmpeg，无法生成视频探针",
-                extra=video_extra,
+                extra=_video_extra(default_transport),
             )
             statuses.append("skipped")
         else:
@@ -689,55 +700,109 @@ async def probe_model(
                 with tempfile.TemporaryDirectory(prefix="model-probe-") as work_dir:
                     video_bytes = await _sequence_video(work_dir, token)
                 video_b64 = base64.b64encode(video_bytes).decode("ascii")
-                result = await _video_chat(
-                    provider,
-                    model.model_key,
-                    video_b64,
-                    "这是一段按时间顺序播放的视频。只依据画面内容输出 JSON："
-                    '{"colors": ["三个颜色按出现顺序"], "text": "画面里出现的文字"}。'
-                    "不要猜，看不清就填 null。",
-                    transport=transport,
-                    api_key=api_key,
-                    timeout=300,
-                    protocol=effective_protocol,
-                )
-                parsed = _parse_json_text(result["text"])
-                raw_colors = parsed.get("colors")
-                colors = (
-                    [_normalize_color(c) for c in raw_colors]
-                    if isinstance(raw_colors, list)
-                    else []
-                )
                 expected = [name for name, _rgb in _VIDEO_SEQUENCE]
-                # 只认前缀匹配：多报比少报好，但顺序必须对。
-                order_ok = colors[: len(expected)] == expected
-                text_ok = str(parsed.get("text") or "").strip().upper().find(token) >= 0
-                ok = order_ok and text_ok
-                if ok:
-                    detail = "通过视频序列探测（三色顺序 + 画面文字均正确）"
-                elif not order_ok:
-                    detail = (
-                        "模型未按时间顺序读到画面：期望 "
-                        + "/".join(expected)
-                        + f"，实际 {colors or '空'}"
-                    )
-                else:
-                    detail = "模型读到了颜色但没读到画面文字：该模型可能只做低分辨率抽帧或转述字幕"
+                attempts: list[dict] = []
+                chosen: dict | None = None
+                for candidate in candidates:
+                    try:
+                        result = await _video_chat(
+                            provider,
+                            model.model_key,
+                            video_b64,
+                            "这是一段按时间顺序播放的视频。只依据画面内容输出 JSON："
+                            '{"colors": ["三个颜色按出现顺序"], "text": "画面里出现的文字"}。'
+                            "不要猜，看不清就填 null。",
+                            transport=candidate,
+                            api_key=api_key,
+                            timeout=300,
+                            protocol=effective_protocol,
+                        )
+                        parsed = _parse_json_text(result["text"])
+                        raw_colors = parsed.get("colors")
+                        colors = (
+                            [_normalize_color(c) for c in raw_colors]
+                            if isinstance(raw_colors, list)
+                            else []
+                        )
+                        # 只认前缀匹配：多报比少报好，但顺序必须对。
+                        order_ok = colors[: len(expected)] == expected
+                        text_ok = (
+                            str(parsed.get("text") or "").strip().upper().find(token) >= 0
+                        )
+                        ok = order_ok and text_ok
+                        if ok:
+                            detail = "通过视频序列探测（三色顺序 + 画面文字均正确）"
+                        elif not order_ok:
+                            detail = (
+                                "模型未按时间顺序读到画面：期望 "
+                                + "/".join(expected)
+                                + f"，实际 {colors or '空'}"
+                            )
+                        else:
+                            detail = "模型读到了颜色但没读到画面文字：该模型可能只做低分辨率抽帧或转述字幕"
+                        attempts.append(
+                            {
+                                "transport": candidate,
+                                "ok": ok,
+                                "sequence_ok": order_ok,
+                                "text_ok": text_ok,
+                                "detail": detail,
+                                "structured": isinstance(parsed, dict),
+                            }
+                        )
+                        if ok:
+                            chosen = attempts[-1]
+                            break
+                        # 模型有结构化回应（只是没通过）：留下作为失败说明，
+                        # 且优先于「上游报错」那种没拿到回应的失败。
+                        if chosen is None or not chosen.get("structured"):
+                            chosen = attempts[-1]
+                    except Exception as exc:  # noqa: BLE001
+                        detail = _failure_detail(exc, api_key)
+                        attempts.append(
+                            {
+                                "transport": candidate,
+                                "ok": False,
+                                "sequence_ok": False,
+                                "text_ok": False,
+                                "detail": detail,
+                                "structured": False,
+                            }
+                        )
+                        if chosen is None:
+                            chosen = attempts[-1]
+                if chosen is None:
+                    chosen = {
+                        "transport": default_transport,
+                        "ok": False,
+                        "sequence_ok": False,
+                        "text_ok": False,
+                        "detail": "视频探测未产生结果",
+                    }
                 caps["video"] = _capability(
-                    value=ok,
+                    value=bool(chosen["ok"]),
                     source="probe",
                     revision=revision,
                     protocol=effective_protocol,
-                    detail=detail,
+                    detail=chosen["detail"],
                     extra={
-                        **video_extra,
+                        **_video_extra(chosen["transport"]),
                         # 拆解用的正是「时间顺序 + 画面文字」，把这两项单独记账，
                         # 失败时页面能直接告诉用户是哪一项不达标。
-                        "sequence_ok": order_ok,
-                        "text_ok": text_ok,
+                        "sequence_ok": bool(chosen.get("sequence_ok")),
+                        "text_ok": bool(chosen.get("text_ok")),
+                        # 每个形态各试了一次，隐私/长度可控，只留必要的说明。
+                        "attempts": [
+                            {
+                                "transport": item["transport"],
+                                "ok": bool(item["ok"]),
+                                "detail": item["detail"],
+                            }
+                            for item in attempts
+                        ],
                     },
                 )
-                statuses.append("ok" if ok else "failed")
+                statuses.append("ok" if chosen["ok"] else "failed")
             except Exception as exc:  # noqa: BLE001
                 caps["video"] = _capability(
                     value=False,
@@ -745,7 +810,7 @@ async def probe_model(
                     revision=revision,
                     protocol=effective_protocol,
                     detail=_failure_detail(exc, api_key),
-                    extra=video_extra,
+                    extra=_video_extra(default_transport),
                 )
                 statuses.append("failed")
 

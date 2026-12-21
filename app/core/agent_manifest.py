@@ -304,6 +304,20 @@ SKILL_TOOLS: tuple[dict, ...] = (
         "summary": "获取单个对标博主的内容策略深度报告",
     },
     {
+        "name": "list_creator_distill_runs",
+        "method": "GET",
+        "path": "/api/skills/creator-distill/runs",
+        "scope": "read",
+        "summary": "列出博主蒸馏运行记录（状态、语料窗口、是否已有报告）",
+    },
+    {
+        "name": "get_creator_distill_report",
+        "method": "GET",
+        "path": "/api/skills/creator-distill/runs/{run_id}",
+        "scope": "read",
+        "summary": "读取博主蒸馏报告（结构化方法论、证据校验、语料覆盖，可选 Markdown）",
+    },
+    {
         "name": "refresh_asset_metrics",
         "method": "POST",
         "path": "/api/skills/assets/{asset_id}/refresh-metrics",

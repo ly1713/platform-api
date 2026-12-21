@@ -201,6 +201,16 @@
             />
             <span v-else class="ui-badge">{{ isCreator(row) ? '已跟踪' : '仅收藏' }}</span>
             <span class="grow" />
+            <button
+              v-if="isCreator(row)"
+              class="ui-btn sm"
+              :class="{ primary: distillHasLiveState(row) }"
+              :title="distillButtonTitle(row)"
+              @click="openDistill(row)"
+            >
+              <span v-if="distillIsActive(row)" class="ui-dot warn" />
+              {{ distillLabel(row) }}
+            </button>
             <button class="ui-btn ghost sm" :disabled="!syncActive(row)" @click="openRuns(row)">历史</button>
             <button class="ui-btn ghost sm" @click="openEdit(row)">设置</button>
             <button class="ui-btn ghost sm" @click="confirmArchive(row)">归档</button>
@@ -469,6 +479,16 @@
         </el-table-column>
       </el-table>
     </el-drawer>
+
+    <CreatorDistillDialog
+      v-model="distillOpen"
+      track="video"
+      :platform="distillTarget?.platform || ''"
+      :author-id="distillTarget?.author_id || ''"
+      :author-name="distillTarget?.author_name || ''"
+      :initial-run-id="distillInitialRunId"
+      @closed="onDistillClosed"
+    />
   </div>
 </template>
 
@@ -476,12 +496,15 @@
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import Avatar from '../components/Avatar.vue'
+import CreatorDistillDialog from '../components/CreatorDistillDialog.vue'
 import DownloadScopeSwitch from '../components/DownloadScopeSwitch.vue'
 import PlatformMark from '../components/PlatformMark.vue'
 import { platformLabel } from '../brand/platforms'
 import { apiCall, apiErrorMessage, type Account, type PlatformInfo } from '../api'
+import type { CreatorDistillRunOut } from '../api.generated'
 import { useLiveInvalidation } from '../composables/useLiveInvalidation'
 import { usePolling } from '../composables/usePolling'
+import { distillStatusText, isDistillActive } from '../utils/creatorDistill'
 import { runStatusText, runStatusType } from '../utils/runStatus'
 import { safeExternalUrl } from '../utils/safeUrl'
 import { formatMonthDayTime, utcMs } from '../utils/time'
@@ -587,6 +610,85 @@ const editing = ref<TrackRow | null>(null)
 const submitting = ref(false)
 const archiveTarget = ref<TrackRow | null>(null)
 const archiving = ref(false)
+
+// 博主蒸馏（视频轨）：按 platform|author_id 取最近一次 run，用来在卡片上显示
+// 「蒸馏 / 查看进度 / 查看报告」。后端同一博主同一轨道同时只能有一个活动 run。
+const distillRuns = ref<Record<string, CreatorDistillRunOut>>({})
+const distillOpen = ref(false)
+const distillInitialRunId = ref<number | null>(null)
+const distillTarget = ref<{ platform: string; author_id: string; author_name: string } | null>(null)
+
+function distillKey(platform: string, authorId: string): string {
+  return `${platform}|${authorId || ''}`
+}
+
+function distillRun(row: TrackRow): CreatorDistillRunOut | null {
+  if (!isCreator(row)) return null
+  return distillRuns.value[distillKey(row.platform, row.remote_id)] || null
+}
+
+function distillIsActive(row: TrackRow): boolean {
+  const run = distillRun(row)
+  return Boolean(run && isDistillActive(run.status))
+}
+
+function distillHasLiveState(row: TrackRow): boolean {
+  const run = distillRun(row)
+  if (!run) return false
+  return isDistillActive(run.status) || (run.status === 'done' && Boolean(run.has_report))
+}
+
+function distillLabel(row: TrackRow): string {
+  const run = distillRun(row)
+  if (!run) return '蒸馏'
+  if (isDistillActive(run.status)) return '查看进度'
+  if (run.status === 'done' && run.has_report) return '查看报告'
+  return '蒸馏'
+}
+
+function distillButtonTitle(row: TrackRow): string {
+  const run = distillRun(row)
+  if (!run) return '蒸馏该博主的视频，生成剪辑与内容方法论'
+  if (isDistillActive(run.status)) return `任务 #${run.id} · ${distillStatusText(run.status)}，点击查看进度`
+  if (run.status === 'done' && run.has_report) return `任务 #${run.id} 已完成，点击查看报告`
+  return `任务 #${run.id} · ${distillStatusText(run.status)}，点击重新蒸馏`
+}
+
+async function loadDistillRuns(silent = true): Promise<void> {
+  try {
+    const data = await apiCall(
+      'list_runs_api_creator_distill_runs_get',
+      { track: 'video', limit: 100 },
+      { silent },
+    )
+    const latest: Record<string, CreatorDistillRunOut> = {}
+    for (const run of data.items || []) {
+      if (!run.author_id) continue
+      const key = distillKey(run.platform, run.author_id)
+      const prev = latest[key]
+      if (!prev || (run.id ?? 0) > (prev.id ?? 0)) latest[key] = run
+    }
+    distillRuns.value = latest
+  } catch {
+    // 卡片按钮拿不到状态时退回「蒸馏」入口，不打断关注列表首屏。
+  }
+}
+
+function openDistill(row: TrackRow): void {
+  if (!isCreator(row)) return
+  const latest = distillRun(row)
+  distillTarget.value = {
+    platform: row.platform,
+    author_id: row.remote_id,
+    author_name: row.author_name || row.title || row.remote_id,
+  }
+  distillInitialRunId.value = distillHasLiveState(row) && latest ? latest.id ?? null : null
+  distillOpen.value = true
+}
+
+function onDistillClosed(): void {
+  void loadDistillRuns(true)
+}
 
 // 搜索与排序：默认「最新关注」，也就是按关注时间倒序。
 const keyword = ref('')
@@ -1364,6 +1466,7 @@ onMounted(async () => {
   await load()
   // 归档数只用于按钮上的角标：静默失败即可，不打断首屏。
   await loadArchive(true)
+  void loadDistillRuns(true)
 })
 
 onUnmounted(() => {
@@ -1376,6 +1479,10 @@ onUnmounted(() => {
 useLiveInvalidation(['subscription'], () => {
   void load(true)
 }, { debounceMs: 600 })
+
+useLiveInvalidation(['creator_distill_run'], () => {
+  void loadDistillRuns(true)
+}, { debounceMs: 800 })
 </script>
 
 <style scoped>

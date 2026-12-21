@@ -71,7 +71,9 @@ LANE_LIGHT = "light"
 #:
 #: 只把「平均在十分钟以上」的放进来。download 的 max 416s 是慢链路的个别情况，
 #: 平均值只有 23s，放 LIGHT——否则一次大批量同步又会把采集堵在后面。
-HEAVY_JOB_TYPES = frozenset({"transcribe", "understand_video"})
+#: creator_distill_video：逐视频做视频理解/工艺拆解 + 多轮文字归纳，单条任务分钟级
+#: （与 understand_video 同量级），放 HEAVY；文章轨只有便宜的文本调用，留 LIGHT。
+HEAVY_JOB_TYPES = frozenset({"transcribe", "understand_video", "creator_distill_video"})
 
 
 def lane_of(job_type: str) -> str:

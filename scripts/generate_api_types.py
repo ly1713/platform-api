@@ -145,6 +145,13 @@ def render(schema: dict[str, Any]) -> str:
             )
             content = (success or {}).get("content") or {}
             response_schema = (content.get("application/json") or {}).get("schema") or {}
+            if not response_schema:
+                # Non-JSON success responses (e.g. text/markdown downloads) are
+                # declared by the route so the operation still has a contract.
+                for media_type in sorted(content):
+                    response_schema = (content.get(media_type) or {}).get("schema") or {}
+                    if response_schema:
+                        break
             if response_schema:
                 alias = re.sub(r"[^A-Za-z0-9]+", "_", operation_id).strip("_") + "Response"
                 response_aliases.append(

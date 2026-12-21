@@ -1,6 +1,7 @@
 """模型网关：主备切换、能力预检、解析失败和独立审计 session。"""
 
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -357,3 +358,57 @@ def test_cancelled_call_finishes_attempt_as_error(monkeypatch):
     assert rows[0].status == "error"
     assert rows[0].error_class == "cancelled"
     assert rows[0].finished_at is not None
+
+
+def test_video_request_uses_capability_recorded_transport(monkeypatch):
+    """网关按能力记录选视频 transport：记录 openai_video_type 时发 video_url。
+
+    旧调用方（vision）仍会带兼容标签 openai_video_url；以能力记录为准，
+    否则启元这类只认 video_url 的网关会被 400 打死。
+    """
+    engine = _engine()
+    Session, db, _p, primary, _f = _seed(engine)
+    caps = dict(primary.capabilities)
+    caps["video"] = {**caps["video"], "transport": "openai_video_type"}
+    primary.capabilities = caps
+    db.add(ModelAssignment(work_type="video_understanding", primary_model_id=primary.id))
+    db.commit()
+    captured = {}
+
+    async def fake_send(request, *, timeout):
+        captured["request"] = request
+        return {"choices": [{"message": {"content": '{"ok": true}'}}]}
+
+    monkeypatch.setattr(
+        "app.services.model_access_service.model_protocols.send_request", fake_send
+    )
+    monkeypatch.setattr(
+        "app.services.model_access_service.decrypt_credential",
+        lambda _c: {"api_key": "secret"},
+    )
+    svc = ModelAccessService(attempt_session_factory=Session)
+    result = asyncio.run(
+        svc.call_with_fallback(
+            db,
+            work_type="video_understanding",
+            operation="video_craft",
+            request={
+                "messages": [{"role": "user", "content": "描述这段视频"}],
+                "video_b64": "AAAA",
+                "mime": "video/mp4",
+                "transport": "openai_video_url",
+                "timeout": 30,
+            },
+            parse_result=json.loads,
+            video_request=True,
+        )
+    )
+    assert result.data == {"ok": True}
+    body = captured["request"].body
+    kinds = [part["type"] for part in body["messages"][0]["content"]]
+    assert "video_url" in kinds
+    assert "image_url" not in kinds
+    video = next(
+        part for part in body["messages"][0]["content"] if part["type"] == "video_url"
+    )
+    assert video["video_url"]["url"].startswith("data:video/mp4;base64,")

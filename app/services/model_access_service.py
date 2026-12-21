@@ -814,6 +814,47 @@ def model_access_setup_state(db: Session) -> dict:
     }
 
 
+def _recorded_video_transport(caps: dict) -> str:
+    """从生效能力里读模型实测/人工确认过的视频 transport；没有就返回空串。"""
+    item = caps.get("video") if isinstance(caps, dict) else None
+    if not isinstance(item, dict):
+        return ""
+    raw = item.get("transport")
+    if model_protocols.is_video_transport(raw):
+        return str(raw).strip().lower()
+    return ""
+
+
+def _transport_fits_protocol(transport: str, protocol: str) -> bool:
+    """transport 与生效协议是否兼容（防协议切换后沿用旧字段形态）。"""
+    if protocol == "gemini":
+        return transport == "gemini_inline"
+    return transport != "gemini_inline"
+
+
+def _pick_video_transport(
+    protocol: str, caps: dict, *, requested: str | None = None
+) -> str:
+    recorded = _recorded_video_transport(caps)
+    if recorded and _transport_fits_protocol(recorded, protocol):
+        return recorded
+    return model_protocols.normalize_transport(protocol, requested)
+
+
+def resolve_video_transport(
+    model: AiModel, provider: AiProvider | None, *, requested: str | None = None
+) -> str:
+    """决定一次视频请求用哪个 transport。
+
+    优先级：能力记录里的 transport（探针实测 / 人工确认）> 调用方兼容标签 >
+    协议默认值。启元与 NAS 两个网关对 content 字段的要求相反，只有能力记录
+    知道这台网关上哪个形态真的通。
+    """
+    protocol = model_protocols.resolve_protocol(model, provider) if provider is not None else "openai"
+    caps = effective_capabilities(model, provider)
+    return _pick_video_transport(protocol, caps, requested=requested)
+
+
 def resolved_transport(db: Session, work_type: str) -> str:
     """返回当前分配的默认视频传输方式，供调用方明确记录来源。
 
@@ -826,7 +867,7 @@ def resolved_transport(db: Session, work_type: str) -> str:
     provider = db.get(AiProvider, model.provider_id) if model is not None else None
     if model is None or provider is None:
         return "openai_video_url"
-    return "gemini_inline" if model_protocols.resolve_protocol(model, provider) == "gemini" else "openai_video_url"
+    return resolve_video_transport(model, provider)
 
 
 class ModelAccessService:
@@ -1104,8 +1145,8 @@ class ModelAccessService:
             else None
         )
         if video_request:
-            transport = req.transport or model_protocols.normalize_transport(
-                effective_protocol, None
+            transport = _pick_video_transport(
+                effective_protocol, caps, requested=req.transport
             )
             built = model_protocols.video_request(
                 provider,

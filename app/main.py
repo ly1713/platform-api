@@ -18,6 +18,7 @@ from app.api import (
     assets,
     auth,
     crawl_tasks,
+    creator_distill,
     followed_creators,
     imports,
     knowledge,
@@ -188,6 +189,7 @@ app.include_router(imports.router)
 app.include_router(media.router)
 app.include_router(pipeline.router)
 app.include_router(analytics.router)
+app.include_router(creator_distill.router)
 app.include_router(ai_access.router)
 app.include_router(skills.router)
 app.include_router(semantic.router)

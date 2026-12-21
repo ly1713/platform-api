@@ -24,11 +24,15 @@ DEFAULT_TIMEZONE = "Asia/Shanghai"
 
 # 真正会调用大模型、属于“任务加工”的队列类型。模型接入页的连通性检测和探针
 # 是用户主动发起的运维操作，不受这里的时段限制。
-AI_JOB_TYPES = frozenset({"analyze", "understand_video", "breakdown"})
+AI_JOB_TYPES = frozenset(
+    {"analyze", "understand_video", "breakdown", "creator_distill_video", "creator_distill_article"}
+)
 AI_JOB_LABELS = {
     "analyze": "AI 速览",
     "understand_video": "视频理解（含判类）",
     "breakdown": "爆款拆解",
+    "creator_distill_video": "博主蒸馏（视频）",
+    "creator_distill_article": "博主蒸馏（文章）",
 }
 
 _ALL_DAYS = list(range(7))  # 周一 0 ... 周日 6

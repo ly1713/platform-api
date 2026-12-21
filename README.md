@@ -95,6 +95,7 @@
 | **转录** | 本地 faster-whisper 生成分段与全文，视频变成可搜索、可引用的文本 |
 | **AI 分析** | 接任意 OpenAI 兼容模型，对转录全文做摘要、标签、自动分型 |
 | **爆款拆解** | 结合元数据、转录、视频理解与评论摘要，输出结构化拆解报告 |
+| **博主蒸馏** | 关注列表或「文章蒸馏」页选择博主，视频轨与文章轨独立运行：视频轨拆解镜头、剪辑、转场、声音与节奏，文章轨归纳 HTML/文本写法；报告证据可回溯，支持导出 Markdown、经 API/MCP 给 AI 使用并发布到知识库 |
 | **素材库** | 按平台 / 账号 / 分类 / 状态筛选，视频可直接播放，支持导出 Markdown / JSON |
 | **任务队列** | 下载 / 转录 / 分析 / 采集各有状态与失败原因，可重试、进度可见 |
 | **API / MCP** | API Key 带 scope 与限流；MCP 一行配置接进 Claude Code / Codex |
@@ -366,6 +367,7 @@ uv run python -m app.workers.runner
 ```bash
 uv sync --extra browser && uv run playwright install chromium   # 抖音/小红书 浏览器扫码
 uv sync --extra transcribe                                      # 本地 faster-whisper 转录
+uv sync --extra audio                                           # 视频轨节拍/卡点分析（librosa）
 uv sync --extra mcp                                             # 接入 Claude Code / Codex
 ```
 
@@ -405,8 +407,10 @@ uv sync --extra mcp                                             # 接入 Claude 
 不存在「只有网页能点」的操作。
 
 - **HTTP API**：标准 REST，任何语言可调，`Authorization: Bearer sk-...` 鉴权。
-- **MCP**：本地 stdio 进程，把平台能力转成 43 个工具（`search_assets` / `get_asset_detail` /
-  `get_transcript` / `process_asset` / `list_subscriptions` / `list_jobs` / `get_creator_report` / `claim_breakdown` …）与 3 个 Resource 接进 Claude Code / Codex。
+- **MCP**：本地 stdio 进程，把平台能力转成 55 个工具（`search_assets` / `get_asset_detail` /
+  `get_transcript` / `process_asset` / `list_subscriptions` / `list_jobs` / `get_creator_report` /
+  `list_creator_distill_runs` / `get_creator_distill_report` / `claim_breakdown` …）与 5 个 Resource 接进 Claude Code / Codex。
+- **博主蒸馏报告**：`GET /api/skills/creator-distill/runs` 与 `.../{run_id}?include_markdown=true` 可按 `SKILLS_READ` 读取结构化方法论、证据校验、语料覆盖与 Markdown；知识库导出会以稳定条目 `distill{id}` 增量同步报告。
 - **API Key** 按 scope 授权（`read` / `operate` / `admin`）+ 限流，每次调用落审计日志。
 
 网页 **「AI 接入」** 页内置「复制给 Agent」向导：填好平台地址、Key、项目目录后一键生成

@@ -63,6 +63,8 @@ _TOOL_LABELS: dict[str, str] = {
     "get_keyword_analytics": "查看关键词排行",
     "get_content_trend": "查看内容趋势",
     "get_creator_report": "查看博主报告",
+    "list_creator_distill_runs": "查看博主蒸馏记录",
+    "get_creator_distill_report": "读取博主蒸馏报告",
     "refresh_asset_metrics": "刷新素材数据",
     # ---------- 爆款拆解（外部 Agent） ----------
     "agent.list_pending_breakdowns": "查看待拆解素材",

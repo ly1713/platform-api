@@ -1266,6 +1266,99 @@ def skill_get_creator_report(
     return data
 
 
+@router.get("/creator-distill/runs")
+def skill_list_creator_distill_runs(
+    platform: str | None = None,
+    author_id: str | None = None,
+    track: str | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
+):
+    """列出博主蒸馏运行记录（可按平台/作者/轨道筛选），看哪些博主已有蒸馏报告。"""
+    from app.services import creator_distill_service as distill
+
+    t0 = time.time()
+    try:
+        runs = distill.list_runs(
+            db, platform=platform, author_id=author_id, track=track, limit=limit
+        )
+    except distill.DistillInputError as exc:
+        _log(
+            db,
+            key.id,
+            "list_creator_distill_runs",
+            f"platform={platform} author={author_id} track={track}",
+            "error",
+            int((time.time() - t0) * 1000),
+        )
+        raise HTTPException(status_code=400, detail=str(exc))
+    items = [distill.run_summary(run) for run in runs]
+    _log(
+        db,
+        key.id,
+        "list_creator_distill_runs",
+        f"platform={platform} author={author_id} track={track}",
+        "ok",
+        int((time.time() - t0) * 1000),
+    )
+    return {"items": items, "count": len(items)}
+
+
+@router.get("/creator-distill/runs/{run_id}")
+def skill_get_creator_distill_report(
+    run_id: int,
+    include_markdown: bool = False,
+    db: Session = Depends(get_db),
+    key: ApiKey = Depends(require(Action.SKILLS_READ)),
+):
+    """读取指定编号的博主蒸馏报告：结构化方法论、证据校验、语料覆盖。
+
+    ``include_markdown=true`` 时附带与导出接口一致的完整 Markdown。
+    """
+    from app.services import creator_distill_service as distill
+    from app.services.creator_distill_doc import render_report_markdown
+    from app.services.knowledge_export import clean_report_text
+
+    t0 = time.time()
+    run = distill.get_run(db, run_id)
+    if run is None:
+        _log(
+            db,
+            key.id,
+            "get_creator_distill_report",
+            f"run={run_id}",
+            "error",
+            int((time.time() - t0) * 1000),
+        )
+        raise HTTPException(status_code=404, detail="运行不存在")
+    data = distill.run_detail(run)
+    if include_markdown:
+        if not run.report:
+            _log(
+                db,
+                key.id,
+                "get_creator_distill_report",
+                f"run={run_id} md=true",
+                "error",
+                int((time.time() - t0) * 1000),
+            )
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "report_not_ready", "message": "报告尚未生成"},
+            )
+        data["markdown"] = clean_report_text(render_report_markdown(run))
+    _log(
+        db,
+        key.id,
+        "get_creator_distill_report",
+        f"run={run_id} md={include_markdown}",
+        "ok",
+        int((time.time() - t0) * 1000),
+    )
+    return data
+
+
 @router.post("/assets/{asset_id}/refresh-metrics")
 def skill_refresh_asset_metrics(
     asset_id: int,

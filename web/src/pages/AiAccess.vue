@@ -390,8 +390,10 @@
         <section v-for="batch in history" :key="batch.revision" class="export-history">
           <b>批次 #{{ batch.revision }} · {{ batch.failed ? '部分失败' : phaseNames[batch.status] || batch.status }}</b>
           <p>已检查 {{ batch.scanned }} · 变更 {{ batch.changed }} · 失败 {{ batch.failed }}</p>
-          <div v-for="issue in batch.issues" :key="issue.asset_id">
-            <RouterLink :to="{ path: '/assets', query: { asset_id: issue.asset_id } }">资料 #{{ issue.asset_id }}</RouterLink>
+          <div v-for="issue in batch.issues" :key="issue.item || issue.asset_id">
+            <RouterLink :to="issue.view_path || { path: '/assets', query: { asset_id: issue.asset_id } }">
+              {{ issue.item?.startsWith('distill') ? `蒸馏报告 ${issue.item}` : `资料 #${issue.asset_id}` }}
+            </RouterLink>
             · {{ issue.message }}
           </div>
           <small v-if="batch.failed">最多显示 5 条。修正资料后，在接收端继续导入。</small>

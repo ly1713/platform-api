@@ -295,12 +295,16 @@ async def run_tool(
             await asyncio.gather(wait_task, return_exceptions=True)
 
         outputs = await _collect_drains(drain_tasks)
-        stdout = outputs[0].decode("utf-8", errors="replace") if stdout_task is not None else ""
-        stderr = (
-            outputs[1].decode("utf-8", errors="replace")
-            if stderr_task is not None
-            else ""
-        )
+        # drain_tasks 只包含真正走管道的流：stdout 被重定向到文件时只剩 stderr，
+        # 不能用固定的 outputs[1] 取 stderr（会 IndexError，video_signals 实测踩过）。
+        cursor = 0
+        stdout = ""
+        stderr = ""
+        if stdout_task is not None:
+            stdout = outputs[cursor].decode("utf-8", errors="replace")
+            cursor += 1
+        if stderr_task is not None:
+            stderr = outputs[cursor].decode("utf-8", errors="replace")
         if cancelled:
             reason = token.reason if token is not None and token.reason else "任务已取消"
             raise asyncio.CancelledError(reason)

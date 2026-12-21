@@ -68,6 +68,7 @@ def test_mcp_tools_all_registered():
         "process_asset", "delete_asset", "refresh_asset_metrics",
         "get_analytics", "get_creator_analytics", "get_keyword_analytics",
         "get_content_trend", "get_creator_report",
+        "list_creator_distill_runs", "get_creator_distill_report",
         "export_assets", "import_article", "list_jobs", "get_job", "retry_job",
     }
     assert required <= names, f"缺少 MCP 工具: {required - names}"
@@ -112,6 +113,8 @@ def test_every_skill_route_reachable_with_key(client):
         ("GET", "/api/skills/analytics/keywords", None, {"limit": 5}),
         ("GET", "/api/skills/analytics/content/1/trend", None, None),
         ("GET", "/api/skills/analytics/creator/u1/report", None, None),
+        ("GET", "/api/skills/creator-distill/runs", None, {"limit": 5, "track": "article"}),
+        ("GET", "/api/skills/creator-distill/runs/1", None, {"include_markdown": True}),
         ("POST", "/api/skills/assets/export", {"asset_ids": [1], "format": "md"}, None),
         # 非微信域名：在触网前就被 422 拦下，用于验证路由存在性而不联网
         ("POST", "/api/skills/import-article", {"url": "https://example.com/s/x"}, None),

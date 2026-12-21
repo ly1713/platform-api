@@ -253,7 +253,7 @@ def _get_text(path: str, **params) -> str:
 
 
 def _post(path: str, body: dict | None = None, params: dict | None = None, *, remote_ok: str = ""):
-    # 写操作唯一的出口就在这里（43 个工具里所有写都走 _post）。把远程写开关
+    # 写操作唯一的出口就在这里（所有工具的写都走 _post）。把远程写开关
     # 做在这一层，新增工具不可能漏——放到工具定义里就会漏。
     #
     # ``remote_ok``：远程通道下也**应当**允许的写，值为允许它的理由（必须写理由，
@@ -855,6 +855,29 @@ def get_content_trend(content_id: int) -> list:
 def get_creator_report(author_id: str, platform: str = "") -> dict:
     """获取单个对标博主的内容策略深度报告（概览/发布节奏/Top/爆款规律/内容支柱/对标基准/缺口）。"""
     return _get(f"/api/skills/analytics/creator/{author_id}/report", platform=platform or None)
+
+
+@tool()
+def list_creator_distill_runs(
+    platform: str = "", author_id: str = "", track: str = "", limit: int = 20
+) -> dict:
+    """列出博主蒸馏运行记录（可按平台/博主/轨道筛选），看哪些博主已有蒸馏报告。"""
+    return _get(
+        "/api/skills/creator-distill/runs",
+        platform=platform or None,
+        author_id=author_id or None,
+        track=track or None,
+        limit=limit,
+    )
+
+
+@tool()
+def get_creator_distill_report(run_id: int, include_markdown: bool = False) -> dict:
+    """读取博主蒸馏报告：结构化方法论、证据校验、语料覆盖；include_markdown=true 附带 Markdown。"""
+    return _get(
+        f"/api/skills/creator-distill/runs/{run_id}",
+        include_markdown=include_markdown,
+    )
 
 
 @tool()

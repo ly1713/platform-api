@@ -21,8 +21,19 @@ _V1_SUFFIX_RE = re.compile(r"/v1/?$")
 _DATA_URI_RE = re.compile(r"^data:(?P<mime>[^;]+);base64,(?P<data>.*)$", re.DOTALL)
 
 _PROTOCOLS = {"openai", "anthropic", "gemini"}
-_VIDEO_TRANSPORTS = {"openai_video_url", "gemini_inline"}
-_AUTH_STYLES = {"openai_video_url": "bearer", "gemini_inline": "gemini_api_key"}
+# 视频 transport 决定「视频字节塞进哪个 content 字段」与鉴权方式：
+# - openai_video_url：OpenAI 兼容 chat 里用 ``image_url`` 承载 mp4 data URI。
+#   某些网关（NAS 上的新旧网关）只认这个形态，``video_url`` 会被静默丢弃。
+# - openai_video_type：OpenAI 兼容 chat 里用 ``video_url`` 承载 mp4 data URI。
+#   通义/启元一类网关（qwen3.8-omni-flash 实测）只认这个形态，mp4 塞进
+#   ``image_url`` 会被当图片解码并回 400。
+# - gemini_inline：Gemini 原生 ``inlineData``。
+_VIDEO_TRANSPORTS = {"openai_video_url", "openai_video_type", "gemini_inline"}
+_AUTH_STYLES = {
+    "openai_video_url": "bearer",
+    "openai_video_type": "bearer",
+    "gemini_inline": "gemini_api_key",
+}
 
 
 class ModelProtocolError(RuntimeError):
@@ -205,6 +216,11 @@ def auth_style_for_transport(transport: str) -> str:
     """视频鉴权风格由 transport 派生，不读取独立配置。"""
     normalized = normalize_transport("openai", transport)
     return _AUTH_STYLES[normalized]
+
+
+def is_video_transport(value: object) -> bool:
+    """``value`` 是否是已知的视频 transport 名（不抛错，供能力记录清洗用）。"""
+    return isinstance(value, str) and value.strip().lower() in _VIDEO_TRANSPORTS
 
 
 def _root(base_url: str) -> str:
@@ -457,6 +473,17 @@ def video_request(
         )
 
     data_uri = f"data:{mime};base64,{video_b64}"
+    # 两家网关对「mp4 走哪个 content 字段」的脾气相反，实测都留下过证据：
+    # - NAS 网关：``video_url`` 被静默丢弃（模型回「没有收到视频」），
+    #   ``image_url + video/mp4`` 正常读到三色顺序与画面文字 → openai_video_url。
+    # - 启元 API（qiyuanapi，qwen3.8-omni-flash）：``image_url + video/mp4`` 回 400
+    #   「图片无法读取或格式不符合要求」，``video_url + video/mp4`` 能读画面还能听到
+    #   音频（说出 MV 歌词）→ openai_video_type。
+    # 具体走哪个由模型能力记录里的 transport 决定（探针会两个都试一遍并记下赢家）。
+    if name == "openai_video_type":
+        video_part: dict[str, Any] = {"type": "video_url", "video_url": {"url": data_uri}}
+    else:
+        video_part = {"type": "image_url", "image_url": {"url": data_uri}}
     body = {
         "model": model,
         "messages": [
@@ -464,13 +491,7 @@ def video_request(
                 "role": "user",
                 "content": [
                     {"type": "text", "text": prompt},
-                    # 必须走 ``image_url`` 而不是 ``video_url``：OpenAI 的 content
-                    # 类型里没有 ``video_url``，网关会**静默丢弃**它，模型收到的消息
-                    # 里就只剩一段文字。实测同一份 video/mp4 字节：
-                    #   image_url + video/mp4 → {"colors":["红","蓝","绿"],"text":"TOKA"} ✅
-                    #   video_url + video/mp4 → 模型回「没有收到视频」❌
-                    # 这是 44 个模型视频能力全部判红的直接原因。
-                    {"type": "image_url", "image_url": {"url": data_uri}},
+                    video_part,
                 ],
             }
         ],

@@ -76,7 +76,7 @@ resource 全废也会显示成功，这是踩过的坑）：
 MCP server : xsai-platform
 API base   : http://127.0.0.1:9100
 API key    : 已配置 sk-XXXXXXXX…
-工具数      : 43
+工具数      : 55
 ✅ 工具通道连通，当前账号数：N
 ✅ resource 通道连通：contract 1134 字符，判据表 399 字符
 工具清单：
@@ -252,7 +252,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 
 ---
 
-## 可用工具清单（53 个工具 + 5 个 Resource）
+## 可用工具清单（55 个工具 + 5 个 Resource）
 
 > 完整清单以平台实时接口 `GET /api/agent/manifest` 或 `--self-check` 输出为准（前端「AI 接入」页也直接读取同一清单）。
 > `--self-check` 同时验工具通道与 resource 通道：只数工具数会漏掉「resource 全废」这种情况。
@@ -260,7 +260,7 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 > 下表的「权限」列是工具**最低需要**的 Key scope。走远程 `/mcp` 通道时，`operate`
 > 那批工具还额外要求服务端打开 `PLATFORM_MCP_REMOTE_ALLOW_OPERATE`，否则会被拒。
 
-### 平台能力（42 个）
+### 平台能力（44 个）
 
 | 工具 | 权限 | 用途 |
 |------|------|------|
@@ -301,6 +301,8 @@ Gemini 的 Cloud MCP 只给 Server URL、没有填请求头的地方，需要在
 | `get_keyword_analytics` | read | 查看关键词采集任务产出排行 |
 | `get_content_trend` | read | 查看单条内容的历史互动指标趋势 |
 | `get_creator_report` | read | 获取单个对标博主的内容策略深度报告 |
+| `list_creator_distill_runs` | read | 列出博主蒸馏运行记录（可按平台/博主/轨道筛选） |
+| `get_creator_distill_report` | read | 读取博主蒸馏报告（结构化方法论/证据校验/语料覆盖，可选 Markdown） |
 | `export_assets` | read | 导出文档：`md`（转录+摘要）/ `json` / **`breakdown`**（互动数据+拆解结论+评论依据，做完拆解后要「落成文档」用这个） |
 | `import_article` | operate | 导入单篇公众号文章 |
 | `list_jobs` | read | 查看处理队列任务列表 |

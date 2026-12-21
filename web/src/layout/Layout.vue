@@ -142,6 +142,7 @@ const menu = [
   { path: '/accounts', title: '账号中心', short: '◆' },
   { path: '/crawl', title: '关键词采集', short: '⌕' },
   { path: '/followed-creators', title: '关注列表', short: '★' },
+  { path: '/article-distill', title: '文章蒸馏', short: '✎' },
   { path: '/assets', title: '素材库', short: '▤' },
   { path: '/pipeline', title: '处理队列', short: '≡' },
   { path: '/models', title: '模型接入', short: '◈' },

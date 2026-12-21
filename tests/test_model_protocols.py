@@ -325,7 +325,7 @@ def test_chat_request_drops_temperature_when_model_rejects_it():
 
 
 def test_video_request_sends_video_as_image_url_not_video_url():
-    """回归：OpenAI content 里没有 ``video_url``，网关会静默丢弃。
+    """回归：NAS 网关吃 image_url 承载 mp4；video_url 会被静默丢弃。
 
     实测同一份 video/mp4 字节：
       image_url → {"colors":["红","蓝","绿"],"text":"TOKA"} ✅
@@ -347,6 +347,31 @@ def test_video_request_sends_video_as_image_url_not_video_url():
     assert "image_url" in kinds
     image = next(part for part in parts if part["type"] == "image_url")
     assert image["image_url"]["url"].startswith("data:video/mp4;base64,")
+
+
+def test_video_request_video_type_transport_uses_video_url_field():
+    """启元一类网关（qwen3.8-omni-flash 实测）只认 ``video_url`` 承载 mp4。
+
+    mp4 放进 ``image_url`` 会被当图片解码并回 400，必须用 openai_video_type。
+    """
+    provider = _provider(protocol="openai", base_url="https://api.example.com/v1")
+    req = model_protocols.video_request(
+        provider,
+        "qwen3.8-omni-flash",
+        "video-base64",
+        "describe",
+        transport="openai_video_type",
+        api_key="k",
+    )
+    parts = req.body["messages"][0]["content"]
+    kinds = [part["type"] for part in parts]
+    assert "video_url" in kinds
+    assert "image_url" not in kinds
+    video = next(part for part in parts if part["type"] == "video_url")
+    assert video["video_url"]["url"].startswith("data:video/mp4;base64,")
+    assert req.headers["Authorization"] == "Bearer k"
+    assert model_protocols.normalize_transport("openai", "openai_video_type") == "openai_video_type"
+    assert model_protocols.auth_style_for_transport("openai_video_type") == "bearer"
 
 
 def test_empty_content_reports_finish_reason_instead_of_a_bare_empty():

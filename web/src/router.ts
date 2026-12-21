@@ -4,6 +4,7 @@ import Layout from './layout/Layout.vue'
 // 模型接入表单一次性塞进主包。Layout 保持同步加载，它是所有子路由的外框。
 const Accounts = () => import('./pages/Accounts.vue')
 const AiAccess = () => import('./pages/AiAccess.vue')
+const ArticleDistill = () => import('./pages/ArticleDistill.vue')
 const Assets = () => import('./pages/Assets.vue')
 const Crawl = () => import('./pages/Crawl.vue')
 const DesignPreview = () => import('./pages/DesignPreview.vue')
@@ -35,6 +36,7 @@ const routes: RouteRecordRaw[] = [
         { path: 'crawl', component: Crawl, meta: { title: '关键词采集' } },
         // 关注列表已合并原「订阅同步」
         { path: 'followed-creators', component: FollowedCreators, meta: { title: '关注列表' } },
+        { path: 'article-distill', component: ArticleDistill, meta: { title: '文章蒸馏' } },
         { path: 'subscriptions', redirect: '/followed-creators' },
         { path: 'assets', component: Assets, meta: { title: '素材库', keepAlive: true } },
         { path: 'pipeline', component: Pipeline, meta: { title: '处理队列' } },
