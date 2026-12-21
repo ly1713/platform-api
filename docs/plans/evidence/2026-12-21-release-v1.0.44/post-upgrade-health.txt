@@ -1,0 +1,45 @@
+captured_at=2026-12-21T18:13:12Z
+--- /api/system/version ---
+{"app_version":"v1.0.44","git_commit":"de0fbf7cde22f1258d315166953414a452d314cd","build_time":"2026-12-21T17:51:05Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS                             PORTS
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.44   Up 16 seconds (health: starting)   9100/tcp
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.44           Up 16 seconds                      9100/tcp
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.44           Up 49 seconds (healthy)            0.0.0.0:9100->9100/tcp, [::]:9100->9100/tcp
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.43           Up 38 hours (healthy)              9100/tcp, 0.0.0.0:9101->9101/tcp
+platform-api-db-1                     postgres:17-alpine                            Up 5 days (healthy)                5432/tcp
+--- image digests ---
+[ghcr.io/ly1713/platform-api:v1.0.44] [ghcr.io/ly1713/platform-api@sha256:9843b65723dbb30e01bf834a971b25cb255800d8199cf41c79dd26fc460e2e2d]
+[ghcr.io/ly1713/platform-api-updater:v1.0.44] [ghcr.io/ly1713/platform-api-updater@sha256:70d63621d8ecfa34b0a9dd9263a20d3dbbee4e4fcfeaf9e7624749d369ed55cf]
+--- api startup log ---
+[entrypoint] 执行数据库迁移：alembic upgrade head
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+2026-12-21 18:13:07,512 INFO platform.startup 旧模型配置：未发现旧版 llm_* 配置
+2026-12-21 18:13:07,534 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-21 18:13:07,534 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-21 18:13:07,534 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-21 18:13:07,534 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-21 18:13:07,534 INFO apscheduler.scheduler Adding job tentatively -- it will be properly scheduled when the scheduler starts
+2026-12-21 18:13:07,546 INFO apscheduler.scheduler Added job "check_all_accounts" to job store "default"
+2026-12-21 18:13:07,546 INFO apscheduler.scheduler Added job "enqueue_due_subscriptions" to job store "default"
+2026-12-21 18:13:07,546 INFO apscheduler.scheduler Added job "enqueue_due_crawl_tasks" to job store "default"
+2026-12-21 18:13:07,546 INFO apscheduler.scheduler Added job "cleanup_browser_sessions" to job store "default"
+2026-12-21 18:13:07,546 INFO apscheduler.scheduler Added job "cleanup_fetch_cache" to job store "default"
+2026-12-21 18:13:07,546 INFO apscheduler.scheduler Scheduler started
+2026-12-21 18:13:07,546 INFO platform.scheduler 调度器已启动，体检间隔 15 分钟
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:9100 (Press CTRL+C to quit)
+INFO:     127.0.0.1:43380 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     192.168.2.11:54631 - "GET /api/events/stream?after=17220 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:43390 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47378 - "GET /api/auth/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:47390 - "GET /api/auth/status HTTP/1.1" 200 OK
+--- logs error scan since upgrade (api/worker/updater) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+--- pg idle in transaction ---
+0

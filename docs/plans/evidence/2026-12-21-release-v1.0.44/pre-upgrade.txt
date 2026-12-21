@@ -1,0 +1,51 @@
+captured_at=2026-12-21T17:53:37Z
+--version--
+{"app_version":"v1.0.43","git_commit":"cf277d8ad9fcd25940c8edca2e967e7be9a3070a","build_time":"2026-12-20T03:34:42Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--containers--
+platform-api-mcp-platform-api-mcp-1	ghcr.io/ly1713/platform-api:v1.0.43	Up 38 hours (healthy)
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.43	Up 38 hours (healthy)
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.43	Up 38 hours
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.43	Up 38 hours (healthy)
+platform-api-db-1	postgres:17-alpine	Up 4 days (healthy)
+--pins main--
+9:PLATFORM_VERSION=v1.0.43
+23:PLATFORM_UPDATER_VERSION=v1.0.43
+--pins mcp--
+3:PLATFORM_VERSION=v1.0.43
+--envbaks--
+/vol1/1000/docker/platform-api/src/.env.bak-20261209-111947
+/vol1/1000/docker/platform-api/src/.env.bak-20261209-140122
+/vol1/1000/docker/platform-api/src/.env.bak-20261209094000
+/vol1/1000/docker/platform-api/src/.env.bak-20261215150154
+/vol1/1000/docker/platform-api/src/.env.bak-pre-v1.0.31
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.23
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.38-20261216005037
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.39-20261216T015953Z
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.40-20261216T182021Z
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.41-20261216T200743Z
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.42-20261217T065752Z
+/vol1/1000/docker/platform-api/src/.env.bak-v1.0.43-20261220T035252Z
+--updater mounts--
+/var/run/docker.sock -> /var/run/docker.sock
+/vol1/1000/docker/platform-api/src -> /compose
+/vol1/docker/volumes/platform-api_platform-backups/_data -> /backups
+/vol1/docker/volumes/platform-api_platform-data/_data -> /data
+
+--backup files in updater--
+-rw------- 1 root root 574324958 Dec 17 07:00 backup-v1.0.42-20261217T065803Z.tar.gz
+-rw-r--r-- 1 root root       105 Dec 17 07:00 backup-v1.0.42-20261217T065803Z.tar.gz.sha256
+-rw------- 1 root root 612345582 Dec 20 03:55 backup-v1.0.42-20261220T035258Z.tar.gz
+-rw-r--r-- 1 root root       105 Dec 20 03:55 backup-v1.0.42-20261220T035258Z.tar.gz.sha256
+-rw-rw-rw- 1 root root 352618298 Oct 13 09:50 backup-v1.0.5-20261013T095014Z.tar.gz
+-rw-rw-rw- 1 root root 353309646 Oct 14 16:52 backup-v1.0.6-20261014T164847Z.tar.gz
+-rw-rw-rw- 1 root root 357102298 Oct 20 20:06 backup-v1.0.8-20261020T200307Z.tar.gz
+-rw-rw-rw- 1 root root 357068998 Oct 20 20:45 backup-v1.0.9-20261020T204258Z.tar.gz
+--db snapshot--
+0049
+--db snapshot (corrected)--
+done|7633
+error|1
+no_speech|39
+pending|2733
+transcribing|1
+media_asset|platform_account|knowledge_export|knowledge_entry|knowledge_pair|api_key|10407|2|1|10375|1|9

@@ -1,0 +1,13 @@
+final_at|2026-12-21T18:15:33Z
+alembic|0049
+knowledge_pair|1|发版验收-局域网一键导入|true|12
+api_key_12|12|sk-TbfM_xk|false|["knowledge"]|2026-12-21 18:15:18.85187
+api_key_total|10
+counts|10407|2
+transcribe_status|done|7635
+transcribe_status|error|1
+transcribe_status|no_speech|39
+transcribe_status|pending|2731
+transcribe_status|transcribing|1
+idle_in_tx|0
+job_queue_active|7740|transcribe|running|

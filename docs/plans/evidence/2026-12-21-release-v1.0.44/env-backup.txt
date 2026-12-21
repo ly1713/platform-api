@@ -1,0 +1,5 @@
+env_backup_at=20261221T175639Z
+-rwx------ 1 ztb Users  204 Dec 20 11:56 /vol1/1000/docker/platform-api-mcp/.env
+-rwx------ 1 ztb Users  204 Dec 20 11:56 /vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.44-20261221T175639Z
+-rwxr-xr-x 1 ztb Users 1439 Dec 20 11:55 /vol1/1000/docker/platform-api/src/.env
+-rwxr-xr-x 1 ztb Users 1439 Dec 20 11:55 /vol1/1000/docker/platform-api/src/.env.bak-v1.0.44-20261221T175639Z

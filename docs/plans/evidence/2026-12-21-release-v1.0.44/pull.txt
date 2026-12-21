@@ -1,0 +1,17 @@
+first_pull_started_at=2026-12-21T18:09:06Z
+first_pull_finished_at=2026-12-21T18:11:27Z
+first_pull_exit=0
+verify_pull_started_at=2026-12-21T18:11:38Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+ platform-api Skipped - Image is already being pulled by platform-worker 
+ db Pulling 
+ platform-worker Pulling 
+ platform-updater Pulling 
+ platform-updater Pulled 
+ platform-worker Pulled 
+ db Pulled 
+pull_rc=0
+verify_pull_finished_at=2026-12-21T18:11:43Z
+--image digests--
+[ghcr.io/ly1713/platform-api:v1.0.44] [ghcr.io/ly1713/platform-api@sha256:9843b65723dbb30e01bf834a971b25cb255800d8199cf41c79dd26fc460e2e2d]
+[ghcr.io/ly1713/platform-api-updater:v1.0.44] [ghcr.io/ly1713/platform-api-updater@sha256:70d63621d8ecfa34b0a9dd9263a20d3dbbee4e4fcfeaf9e7624749d369ed55cf]

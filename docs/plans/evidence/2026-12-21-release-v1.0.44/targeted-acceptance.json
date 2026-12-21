@@ -1,0 +1,124 @@
+{
+  "passed": true,
+  "checks": [
+    {
+      "name": "版本接口 v1.0.44 且 db_in_sync=true",
+      "ok": true,
+      "detail": {
+        "app_version": "v1.0.44",
+        "git_commit": "de0fbf7cde22f1258d315166953414a452d314cd",
+        "db_revision": "0049",
+        "db_head": "0049",
+        "db_in_sync": true
+      }
+    },
+    {
+      "name": "git_commit 与发布提交一致",
+      "ok": true,
+      "detail": "de0fbf7cde22f1258d315166953414a452d314cd"
+    },
+    {
+      "name": "POST /api/knowledge/pair → 200 且返回一次性码",
+      "ok": true,
+      "detail": [
+        200,
+        43
+      ]
+    },
+    {
+      "name": "pair 响应 Cache-Control 含 no-store",
+      "ok": true,
+      "detail": "private, no-store"
+    },
+    {
+      "name": "POST /api/knowledge/pair/exchange（无 Bearer）→ 200 只读 knowledge 密钥",
+      "ok": true,
+      "detail": [
+        200,
+        12,
+        [
+          "knowledge"
+        ]
+      ]
+    },
+    {
+      "name": "exchange 响应 Cache-Control 含 no-store",
+      "ok": true,
+      "detail": "no-store"
+    },
+    {
+      "name": "knowledge 密钥访问 /api/knowledge/capabilities → 200",
+      "ok": true,
+      "detail": [
+        200,
+        [
+          1
+        ]
+      ]
+    },
+    {
+      "name": "knowledge 密钥访问 /api/assets → 401（不可越权）",
+      "ok": true,
+      "detail": 401
+    },
+    {
+      "name": "同码二次兑换 → 410",
+      "ok": true,
+      "detail": 410
+    },
+    {
+      "name": "无效码兑换 → 404",
+      "ok": true,
+      "detail": 404
+    },
+    {
+      "name": "页面来源是局域网 HTTP",
+      "ok": true,
+      "detail": "http://192.168.2.4:9100"
+    },
+    {
+      "name": "「用星算助手一键导入」按钮可用（不再置灰）",
+      "ok": true,
+      "detail": {
+        "disabled": false
+      }
+    },
+    {
+      "name": "弹窗提示局域网明文风险",
+      "ok": true,
+      "detail": "装好星算桌面端后，直接点「用星算助手一键导入」：星采生成一次性授权码唤起桌面端， 在桌面端确认一次，全部资料会以 Markdown 文件导入所选知识库并建立索引。 当前是局域网明文 HTTP：一次性授权码和只读密钥只在这次导入中经局域网传输，请只在可信网络里使用。"
+    },
+    {
+      "name": "弹窗不再显示「桌面端会拒绝连接」",
+      "ok": true,
+      "detail": false
+    },
+    {
+      "name": "临时 knowledge 密钥吊销 → 200",
+      "ok": true,
+      "detail": [
+        200,
+        12
+      ]
+    },
+    {
+      "name": "吊销后 knowledge 密钥访问 → 401",
+      "ok": true,
+      "detail": 401
+    }
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "api_5xx": [],
+  "version": {
+    "app_version": "v1.0.44",
+    "git_commit": "de0fbf7cde22f1258d315166953414a452d314cd",
+    "build_time": "2026-12-21T17:51:05Z",
+    "version_source": "release_image",
+    "db_revision": "0049",
+    "db_head": "0049",
+    "db_in_sync": true
+  },
+  "screenshot": "/www/wwwroot/platform-api-worktrees/main/docs/plans/evidence/2026-12-21-release-v1.0.44/ui-ai-lan-pair-enabled.png",
+  "temp_key_id_revoked": 12
+}

@@ -1,0 +1,28 @@
+captured_at=2026-12-21T18:15:17Z
+--- /api/system/version ---
+{"app_version":"v1.0.44","git_commit":"de0fbf7cde22f1258d315166953414a452d314cd","build_time":"2026-12-21T17:51:05Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- docker ps (platform) ---
+NAMES                                 IMAGE                                         STATUS
+platform-api-mcp-platform-api-mcp-1   ghcr.io/ly1713/platform-api:v1.0.44           Up About a minute (healthy)
+platform-api-platform-updater-1       ghcr.io/ly1713/platform-api-updater:v1.0.44   Up 2 minutes (healthy)
+platform-api-platform-worker-1        ghcr.io/ly1713/platform-api:v1.0.44           Up 2 minutes
+platform-api-platform-api-1           ghcr.io/ly1713/platform-api:v1.0.44           Up 2 minutes (healthy)
+platform-api-db-1                     postgres:17-alpine                            Up 5 days (healthy)
+--- logs error scan since upgrade (api/worker/updater/mcp) ---
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+--- mcp version endpoint ---
+{"app_version":"v1.0.44","git_commit":"de0fbf7cde22f1258d315166953414a452d314cd","build_time":"2026-12-21T17:51:05Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+--- mcp /mcp unauth status ---
+401
+--- pg idle in transaction ---
+0
+--- job_queue by status ---
+dismissed|621
+done|7083
+error|17
+running|1
+--- job_queue active rows ---
+(query failed: check column names)
