@@ -373,7 +373,7 @@ curl -s -X POST https://mcp.example.com/mcp \
 claude mcp add --transport http xsai-public https://mcp.example.com/mcp \
   --header "Authorization: Bearer sk-你的key"
 claude
-# 输入 /mcp 应该看到 xsai-platform 及 43 个工具
+# 输入 /mcp 应该看到 xsai-platform 及 55 个工具
 ```
 
 让 AI 跑一句 `list_accounts`。返回 `{"items": [...], "count": n}` 就是真通了
@@ -472,7 +472,7 @@ cd platform-api && .venv/bin/python scripts/acceptance_gemini_chain.py
 
 ## 6. 安全清单（公网暴露前逐条勾）
 
-公网 `/mcp` 等于把 43 个工具放在互联网上，每个工具背后是你登录着的真实平台账号。
+公网 `/mcp` 等于把 55 个工具放在互联网上，每个工具背后是你登录着的真实平台账号。
 这几条不是可选的：
 
 - [ ] `PLATFORM_MCP_REMOTE_ALLOW_OPERATE=false`（只读）
