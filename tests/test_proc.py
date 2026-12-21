@@ -129,3 +129,36 @@ def test_spawn_background_wait_timeout_kills():
             await child.wait()
 
     asyncio.run(run())
+
+
+def test_run_tool_stdout_path_only_does_not_misindex_stderr(tmp_path):
+    """只重定向 stdout 时 drain 只剩 stderr：修复前 outputs[1] 会 IndexError。"""
+    out_path = tmp_path / "m.out"
+    script = "import sys\nsys.stdout.write('OUT')\nsys.stderr.write('ERR')\n"
+    res = asyncio.run(
+        proc.run_tool(
+            [sys.executable, "-c", script],
+            stdout_path=out_path,
+            timeout=10,
+        )
+    )
+    assert res.ok
+    assert out_path.read_text() == "OUT"
+    assert res.stdout == ""
+    assert res.stderr == "ERR"
+
+
+def test_run_tool_stderr_path_only_returns_stdout(tmp_path):
+    err_path = tmp_path / "m.err"
+    script = "import sys\nsys.stdout.write('OUT')\nsys.stderr.write('ERR')\n"
+    res = asyncio.run(
+        proc.run_tool(
+            [sys.executable, "-c", script],
+            stderr_path=err_path,
+            timeout=10,
+        )
+    )
+    assert res.ok
+    assert res.stdout == "OUT"
+    assert res.stderr == ""
+    assert err_path.read_text() == "ERR"
