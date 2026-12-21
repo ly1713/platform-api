@@ -1,7 +1,6 @@
 """仅供显式授予 knowledge 的客户端领取本密钥的资料。"""
 
 import hashlib
-import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
@@ -18,12 +17,18 @@ from app.core.authz import Action, require
 from app.db import get_db
 from app.models import (
     ApiKey,
+    CreatorDistillPublication,
     KnowledgeEntry,
     KnowledgeExport,
     KnowledgePair,
     utcnow,
 )
 from app.services import knowledge_snapshot as snapshots
+from app.services.knowledge_export import (
+    DISTILL_ITEM_BASE,
+    knowledge_item,
+    parse_knowledge_item,
+)
 
 router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 Key = Annotated[ApiKey, Depends(require(Action.KNOWLEDGE_EXPORT))]
@@ -288,11 +293,32 @@ def page(
         if ids
         else {}
     )
+    pub_ids = [
+        row.asset_id - DISTILL_ITEM_BASE
+        for row in visible
+        if row.asset_id >= DISTILL_ITEM_BASE
+    ]
+    pub_tracks = (
+        dict(
+            db.execute(
+                select(CreatorDistillPublication.id, CreatorDistillPublication.track).where(
+                    CreatorDistillPublication.id.in_(pub_ids)
+                )
+            ).all()
+        )
+        if pub_ids
+        else {}
+    )
     for row in visible:
+        if row.asset_id >= DISTILL_ITEM_BASE:
+            track = pub_tracks.get(row.asset_id - DISTILL_ITEM_BASE)
+            view_path = "/#/article-distill" if track == "article" else "/#/followed-creators"
+        else:
+            view_path = f"/#/assets?asset_id={row.asset_id}"
         result.entries.append(
             KnowledgeEntryOut(
-                item=f"asset{row.asset_id}",
-                view_path=f"/#/assets?asset_id={row.asset_id}",
+                item=knowledge_item(row.asset_id),
+                view_path=view_path,
                 kind=row.kind,
                 size=row.size,
                 sha256=row.sha256,
@@ -309,12 +335,13 @@ def document(token: Token, item: str, db: DB, key: Key) -> Response:
     batch = _get(db, key, token)
     if batch.status != "ready":
         raise HTTPException(409, "导出不可领取")
-    if not re.fullmatch("asset[1-9][0-9]{0,17}", item):
+    asset_id = parse_knowledge_item(item)
+    if asset_id is None:
         raise HTTPException(404, "资料不存在")
     row = db.execute(
         select(KnowledgeEntry.body, KnowledgeEntry.sha256).where(
             KnowledgeEntry.export_id == batch.id,
-            KnowledgeEntry.asset_id == int(item[5:]),
+            KnowledgeEntry.asset_id == asset_id,
             KnowledgeEntry.kind == "document",
         )
     ).first()
@@ -329,7 +356,9 @@ def document(token: Token, item: str, db: DB, key: Key) -> Response:
 
 class ExportIssue(BaseModel):
     asset_id: int
+    item: str = ""
     message: str
+    view_path: str = ""
 
 
 class ExportSummary(BaseModel):
@@ -352,6 +381,7 @@ def export_history(key_id: int, db: DB) -> list[ExportSummary]:
         "too_many_parts": "分卷过多，请缩短资料",
         "too_large": "资料超出大小限制",
         "metrics_mismatch": "指标归属异常，请重新采集",
+        "distill_unavailable": "博主蒸馏报告暂不可用，请重新生成蒸馏",
     }
     result = []
     for batch in db.scalars(
@@ -365,15 +395,50 @@ def export_history(key_id: int, db: DB) -> list[ExportSummary]:
     ):
         issues = []
         if batch.failed:
-            for aid, code in db.execute(
-                select(KnowledgeEntry.asset_id, KnowledgeEntry.error_code)
-                .where(
-                    KnowledgeEntry.export_id == batch.id, KnowledgeEntry.kind == "error"
+            failed_rows = list(
+                db.execute(
+                    select(KnowledgeEntry.asset_id, KnowledgeEntry.error_code)
+                    .where(
+                        KnowledgeEntry.export_id == batch.id,
+                        KnowledgeEntry.kind == "error",
+                    )
+                    .order_by(KnowledgeEntry.asset_id)
+                    .limit(5)
                 )
-                .order_by(KnowledgeEntry.asset_id)
-                .limit(5)
-            ):
-                issues.append(ExportIssue(asset_id=aid, message=reasons.get(code, "请检查资料格式")))
+            )
+            pub_ids = [
+                aid - DISTILL_ITEM_BASE
+                for aid, _code in failed_rows
+                if aid >= DISTILL_ITEM_BASE
+            ]
+            tracks = (
+                dict(
+                    db.execute(
+                        select(
+                            CreatorDistillPublication.id,
+                            CreatorDistillPublication.track,
+                        ).where(CreatorDistillPublication.id.in_(pub_ids))
+                    ).all()
+                )
+                if pub_ids
+                else {}
+            )
+            for aid, code in failed_rows:
+                if aid >= DISTILL_ITEM_BASE:
+                    track = tracks.get(aid - DISTILL_ITEM_BASE)
+                    view_path = (
+                        "/article-distill" if track == "article" else "/followed-creators"
+                    )
+                else:
+                    view_path = f"/assets?asset_id={aid}"
+                issues.append(
+                    ExportIssue(
+                        asset_id=aid,
+                        item=knowledge_item(aid),
+                        view_path=view_path,
+                        message=reasons.get(code, "请检查资料格式"),
+                    )
+                )
         result.append(
             ExportSummary(
                 revision=batch.id,

@@ -57,6 +57,8 @@ class Action(str, Enum):
     IMPORT_MANAGE = "import.manage"
     MEDIA_READ = "media.read"
     ANALYTICS_READ = "analytics.read"
+    CREATOR_DISTILL_READ = "creator_distill.read"
+    CREATOR_DISTILL_MANAGE = "creator_distill.manage"
 
     # --- AI 接入 / 流水线 ---
     AI_ACCESS_READ = "ai_access.read"
@@ -127,6 +129,8 @@ POLICY: dict[Action, Policy] = {
     Action.IMPORT_MANAGE: _ADMIN_ONLY,
     Action.MEDIA_READ: _ADMIN_ONLY,
     Action.ANALYTICS_READ: _ADMIN_ONLY,
+    Action.CREATOR_DISTILL_READ: _ADMIN_ONLY,
+    Action.CREATOR_DISTILL_MANAGE: _ADMIN_ONLY,
     # AI 接入 / 流水线
     Action.AI_ACCESS_READ: _ADMIN_ONLY,
     Action.AI_KEY_MANAGE: _ADMIN_ONLY,

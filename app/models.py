@@ -1289,3 +1289,168 @@ class KnowledgePair(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime)
     key_id: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ============================================================
+# 博主蒸馏（视频轨 / 文章轨）
+# ============================================================
+
+
+class CreatorDistillRun(Base):
+    """一次「蒸馏该博主」运行：一个 (platform, author_id, track) 同时只能有一个活动 run。
+
+    两轨共享这一张运行表与阶段/进度/报告外壳，轨道内部逻辑（契约、测量、卡片表、
+    任务类型）各自独立。``corpus`` 保存语料盘点（纳入/排除作品与原因、窗口、指纹），
+    ``report`` 保存最终结构化报告，``validation`` 保存校验问题清单与是否用过修复。
+    """
+
+    __tablename__ = "creator_distill_run"
+    __table_args__ = (
+        Index(
+            "uq_creator_distill_active",
+            "platform",
+            "author_id",
+            "track",
+            unique=True,
+            postgresql_where=text("status IN ('waiting', 'queued', 'running')"),
+            sqlite_where=text("status IN ('waiting', 'queued', 'running')"),
+        ),
+        Index(
+            "ix_creator_distill_run_lookup",
+            "platform",
+            "author_id",
+            "track",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32), index=True)
+    author_id: Mapped[str] = mapped_column(String(128))
+    author_name: Mapped[str] = mapped_column(String(128), default="")
+    track: Mapped[str] = mapped_column(String(16))  # video / article
+    # waiting/queued/running/done/error/cancelled
+    status: Mapped[str] = mapped_column(String(24), default="waiting", index=True)
+    stage: Mapped[str] = mapped_column(String(32), default="")  # supplement/craft/card/cluster/pillar/global/repair/done
+    options: Mapped[dict] = mapped_column(JSON, default=dict)
+    corpus: Mapped[dict] = mapped_column(JSON, default=dict)
+    progress: Mapped[dict] = mapped_column(JSON, default=dict)
+    report: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    validation: Mapped[dict] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    contract_version: Mapped[str] = mapped_column(String(32), default="")
+    produced_by: Mapped[str] = mapped_column(String(32), default="platform")
+    corpus_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    parent_run_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prior_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class VideoCraftAnalysis(Base):
+    """视频轨的确定性测量 + 九层视听工艺拆解：一条素材一行（asset_id 唯一）。
+
+    按 ``source_hash`` 缓存：视频文件/转录/契约/镜头检测配置任一变化才重跑。
+    """
+
+    __tablename__ = "video_craft_analysis"
+    __table_args__ = (Index("uq_video_craft_analysis_asset_id", "asset_id", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    asset_id: Mapped[int] = mapped_column(Integer)
+    content_id: Mapped[int] = mapped_column(Integer, index=True)
+    contract_version: Mapped[str] = mapped_column(String(32), default="")
+    source_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    measurements: Mapped[dict] = mapped_column(JSON, default=dict)
+    craft: Mapped[dict] = mapped_column(JSON, default=dict)
+    shot_count: Mapped[int] = mapped_column(Integer, default=0)
+    duration_sec: Mapped[float | None] = mapped_column(Float, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/done/error
+    error: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str] = mapped_column(String(128), default="")
+    usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    routing: Mapped[dict] = mapped_column(JSON, default=dict)
+    produced_by: Mapped[str] = mapped_column(String(32), default="platform")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class CreatorVideoCard(Base):
+    """单条视频的结构化卡片（卡片阶段产物，供汇总成栏目/全局方法论）。"""
+
+    __tablename__ = "creator_video_card"
+    __table_args__ = (Index("uq_creator_video_card_content_id", "content_id", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    content_id: Mapped[int] = mapped_column(Integer)
+    asset_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    platform: Mapped[str] = mapped_column(String(32), default="")
+    author_id: Mapped[str] = mapped_column(String(128), default="", index=True)
+    source_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/done/error
+    error: Mapped[str] = mapped_column(Text, default="")
+    card: Mapped[dict] = mapped_column(JSON, default=dict)
+    model: Mapped[str] = mapped_column(String(128), default="")
+    usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    contract_version: Mapped[str] = mapped_column(String(32), default="")
+    produced_by: Mapped[str] = mapped_column(String(32), default="platform")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class CreatorArticleCard(Base):
+    """单篇公众号文章的结构化卡片（含确定性 HTML/文本测量）。"""
+
+    __tablename__ = "creator_article_card"
+    __table_args__ = (Index("uq_creator_article_card_content_id", "content_id", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    content_id: Mapped[int] = mapped_column(Integer)
+    platform: Mapped[str] = mapped_column(String(32), default="")
+    author_id: Mapped[str] = mapped_column(String(128), default="", index=True)
+    source_hash: Mapped[str] = mapped_column(String(64), default="", index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending")  # pending/done/error
+    error: Mapped[str] = mapped_column(Text, default="")
+    measurements: Mapped[dict] = mapped_column(JSON, default=dict)
+    card: Mapped[dict] = mapped_column(JSON, default=dict)
+    model: Mapped[str] = mapped_column(String(128), default="")
+    usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    contract_version: Mapped[str] = mapped_column(String(32), default="")
+    produced_by: Mapped[str] = mapped_column(String(32), default="platform")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class CreatorDistillPublication(Base):
+    """已发布到知识库的博主蒸馏报告：一个 ``(平台, 作者键, 轨道)`` 一行。
+
+    ``id`` 决定知识库里的稳定条目标识 ``distill{id}``：同一博主重跑蒸馏只更新
+    ``latest_run_id``，条目标识不变，接收端因此能按增量拿到新版报告；即使历史
+    run 被清理也不会让条目「换号」。``latest_run_id`` 指向最新一次完成的运行。
+    """
+
+    __tablename__ = "creator_distill_publication"
+    __table_args__ = (
+        UniqueConstraint(
+            "platform",
+            "author_id",
+            "track",
+            name="uq_creator_distill_publication_key",
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    platform: Mapped[str] = mapped_column(String(32))
+    author_id: Mapped[str] = mapped_column(String(128))
+    author_name: Mapped[str] = mapped_column(String(128), default="")
+    track: Mapped[str] = mapped_column(String(16))  # video / article
+    latest_run_id: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

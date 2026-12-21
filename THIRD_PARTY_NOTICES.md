@@ -27,6 +27,8 @@
 | playwright-stealth | 浏览器反检测（可选 extra: browser） | MIT |
 | faster-whisper | 语音转录（可选 extra: transcribe） | MIT |
 | mcp | MCP 服务（可选 extra: mcp） | MIT |
+| PySceneDetect | 视频镜头切分（依赖 OpenCV 等，传递依赖遵循各自许可证） | BSD-3-Clause |
+| librosa | 音频节拍/卡点分析（可选 extra: audio） | ISC |
 
 ## 开发依赖
 

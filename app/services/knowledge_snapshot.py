@@ -11,6 +11,7 @@ from app.core import queue
 from app.core.db_ops import upsert
 from app.models import (
     ApiKey,
+    CreatorDistillPublication,
     JobQueue,
     KnowledgeChange,
     KnowledgeEntry,
@@ -19,7 +20,13 @@ from app.models import (
     SystemSetting,
     utcnow,
 )
-from app.services.knowledge_export import ExportFailure, generate_batch
+from app.services.creator_distill_publication import distill_kb_ready, sync_publications
+from app.services.knowledge_export import (
+    DISTILL_ITEM_BASE,
+    ExportFailure,
+    generate_batch,
+    generate_distill_batch,
+)
 
 PAGE_SIZE = 100
 TTL = timedelta(hours=24)
@@ -66,13 +73,23 @@ def _schedule(db: Session, batch: KnowledgeExport):
 
 
 def create(db: Session, key: ApiKey, request_id: str, base: KnowledgeExport | None):
+    sync_publications(db)
+    media_ceiling = db.scalar(select(func.max(MediaAsset.id))) or 0
+    pub_ceiling = (
+        db.scalar(select(func.max(CreatorDistillPublication.id))) or 0
+        if distill_kb_ready(db)
+        else 0
+    )
+    ceiling = media_ceiling
+    if pub_ceiling:
+        ceiling = max(ceiling, DISTILL_ITEM_BASE + pub_ceiling)
     batch = KnowledgeExport(
         owner=owner_id(key),
         request_id=request_id,
         token=uuid4().hex,
         base_token=base.token if base else None,
         source=source_id(db),
-        ceiling=db.scalar(select(func.max(MediaAsset.id))) or 0,
+        ceiling=ceiling,
         expires_at=utcnow() + TTL,
     )
     db.add(batch)
@@ -111,7 +128,22 @@ def build_page(db: Session, export_id: int, cursor: int):
             .limit(PAGE_SIZE + 1)
         )
     )
-    page = ids[:PAGE_SIZE]
+    all_ids = list(ids)
+    if len(ids) <= PAGE_SIZE and batch.ceiling >= DISTILL_ITEM_BASE:
+        remaining = PAGE_SIZE + 1 - len(ids)
+        synthetic = CreatorDistillPublication.id + DISTILL_ITEM_BASE
+        distill_ids = list(
+            db.scalars(
+                select(synthetic)
+                .where(synthetic > cursor, synthetic <= batch.ceiling)
+                .order_by(CreatorDistillPublication.id)
+                .limit(remaining)
+            )
+        )
+        all_ids.extend(distill_ids)
+    page = all_ids[:PAGE_SIZE]
+    media_page = [aid for aid in page if aid < DISTILL_ITEM_BASE]
+    distill_page = [aid for aid in page if aid >= DISTILL_ITEM_BASE]
     prior = {}
     if batch.base_token:
         # 过期批次清理时会保留仍有构建任务依赖的基线。
@@ -135,15 +167,19 @@ def build_page(db: Session, export_id: int, cursor: int):
         }
     # Read the change marker BEFORE the payload. If a writer commits between
     # these reads, the next pass sees a new marker and checks the item again.
-    stamps = dict(
-        db.execute(
-            select(KnowledgeChange.asset_id, KnowledgeChange.stamp).where(
-                KnowledgeChange.asset_id.in_(page)
-            )
-        ).all()
+    stamps = (
+        dict(
+            db.execute(
+                select(KnowledgeChange.asset_id, KnowledgeChange.stamp).where(
+                    KnowledgeChange.asset_id.in_(media_page)
+                )
+            ).all()
+        )
+        if media_page
+        else {}
     )
     pending = []
-    for aid in page:
+    for aid in media_page:
         old = prior.get(aid)
         if not old or not old.stamp or stamps.get(aid) != old.stamp:
             pending.append(aid)
@@ -185,9 +221,32 @@ def build_page(db: Session, export_id: int, cursor: int):
         if row.kind != "unchanged":
             batch.changed += 1
         db.add(row)
+    # 蒸馏报告没有 KnowledgeChange 行：每次按内容哈希与基线比对，语义与素材
+    # 「文档变了 → document，没变 → unchanged」一致。失败会持续报错直到修好。
+    for doc in generate_distill_batch(db, distill_page) if distill_page else ():
+        batch.scanned += 1
+        row = KnowledgeEntry(export_id=batch.id, asset_id=doc.asset_id)
+        old = prior.get(doc.asset_id)
+        if isinstance(doc, ExportFailure):
+            row.kind = "error"
+            row.error_code = doc.code
+            batch.failed += 1
+        else:
+            manifest = doc.manifest(batch.source, batch.id)
+            row.sha256 = manifest["sha256"]
+            row.size = manifest["size"]
+            row.metrics = doc.metrics
+            if old and old.kind != "error" and old.sha256 == row.sha256:
+                row.kind = "unchanged"
+            else:
+                row.kind = "document"
+                row.body = doc.body
+        if row.kind != "unchanged":
+            batch.changed += 1
+        db.add(row)
     if page:
         batch.cursor = page[-1]
-    if len(ids) > PAGE_SIZE:
+    if len(all_ids) > PAGE_SIZE:
         _schedule(db, batch)
     else:
         batch.status = "ready"

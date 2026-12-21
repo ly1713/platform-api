@@ -10,14 +10,20 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.crypto import redact_text
+from app.models import CreatorDistillPublication, CreatorDistillRun
 from app.services import queries
 
 PART_LIMIT = 11_000
 MAX_PARTS = 256
 MAX_BYTES = 8 * 1024 * 1024
+
+#: 蒸馏报告在知识库里的条目存储号起点。普通素材 id 远小于它；``asset_id = base + pub.id``
+#: 对应条目标识 ``distill{pub.id}``（接收端协议只允许多种条目前缀的稳定编号）。
+DISTILL_ITEM_BASE = 10**15
 _SECRET = re.compile(
     r"cookie|password|authorization|token|secret|api[_-]?key|credential|"
     r"routing|headers|rawpayload|filepath|localpath|storageroot|url$|accesskey|"
@@ -30,6 +36,26 @@ _SECRET = re.compile(
 
 class ExportError(ValueError):
     """单条资料不能安全生成，调用方保留旧版并记录原因。"""
+
+
+def knowledge_item(asset_id: int) -> str:
+    """存储号 → 接收端条目标识（普通素材 ``assetN``，蒸馏报告 ``distillN``）。"""
+    if asset_id >= DISTILL_ITEM_BASE:
+        return f"distill{asset_id - DISTILL_ITEM_BASE}"
+    return f"asset{asset_id}"
+
+
+def parse_knowledge_item(item: str) -> int | None:
+    """接收端条目标识 → 存储号；未知前缀或越界返回 ``None``。"""
+    asset = re.fullmatch(r"asset([1-9][0-9]{0,17})", item or "")
+    if asset:
+        value = int(asset.group(1))
+        return value if value < DISTILL_ITEM_BASE else None
+    distill = re.fullmatch(r"distill([1-9][0-9]{0,17})", item or "")
+    if distill:
+        value = int(distill.group(1))
+        return DISTILL_ITEM_BASE + value if value < DISTILL_ITEM_BASE else None
+    return None
 
 
 @dataclass(frozen=True)
@@ -57,7 +83,7 @@ class KnowledgeDocument:
         return {
             "version": 1,
             "source": source,
-            "item": f"asset{self.asset_id}",
+            "item": knowledge_item(self.asset_id),
             "revision": revision,
             "size": len(self.body),
             "sha256": hashlib.sha256(self.body).hexdigest(),
@@ -97,6 +123,32 @@ def _clean(text: str) -> str:
     # free text inside nested JSON.
     text = _LINK.sub(lambda match: _public_link(match.group()) or "[链接已隐藏]", text)
     text = _ABS_PATH.sub("[路径已隐藏]", text)
+    return redact_text(_CREDENTIAL.sub("[凭据已隐藏]", text))
+
+
+# 蒸馏报告是中文长文，正文常见「点赞/播放」这类用斜杠连接的词。原 ``_ABS_PATH``
+# 会把中文斜杠词误判成本地路径；报告专用规则要求 POSIX 路径首段以 ASCII 路径字符
+# 开头，既保留中文斜杠词，也能隐藏紧贴中文后（如「保存在/home/...」）的绝对路径。
+_REPORT_STOP = r"""\s<>"'，。；：、（）()\[\]【】{},;!?「」『』“”‘’《》〈〉"""
+_REPORT_PATH = re.compile(
+    r"""(?ix)(?:
+        # Windows drive path; allow it right after Chinese text or a full-width colon.
+        (?<![A-Za-z0-9_])[a-z]:[\\/][^""" + _REPORT_STOP + r"""]*|
+        # UNC path.
+        \\\\[^\s\\/]+\\[^""" + _REPORT_STOP + r"""]*|
+        # POSIX path. Require the first component to start with an ASCII path
+        # character so Chinese slash compounds such as 点赞/播放 stay intact,
+        # while paths adjacent to Chinese prose (保存在/home/...) still match.
+        (?<![A-Za-z0-9_.\-/\\])/(?:[A-Za-z0-9_.~@%+\-]+/)+[^\s/""" + _REPORT_STOP + r"""]+|
+        (?<![A-Za-z0-9_.\-/\\])/[A-Za-z0-9_.~@%+\-]+
+    )""",
+)
+
+
+def clean_report_text(text: str) -> str:
+    """清洗蒸馏报告的自由文本：隐藏私密链接、本地路径与凭据。"""
+    text = _LINK.sub(lambda match: _public_link(match.group()) or "[链接已隐藏]", text)
+    text = _REPORT_PATH.sub("[路径已隐藏]", text)
     return redact_text(_CREDENTIAL.sub("[凭据已隐藏]", text))
 
 
@@ -291,6 +343,115 @@ class ExportFailure:
     code: str = "invalid_document"
 
 
+def _failure_code(reason: str) -> str:
+    return {
+        "无人声状态与原文冲突": "transcript_conflict",
+        "作品超过分卷上限": "too_many_parts",
+        "作品超过字节上限": "too_large",
+        "指标与作品不匹配": "metrics_mismatch",
+        "蒸馏报告不存在": "distill_unavailable",
+        "蒸馏报告不可用": "distill_unavailable",
+        "报告尚未生成": "distill_unavailable",
+    }.get(reason, "invalid_document")
+
+
+def generate_distill(pub: CreatorDistillPublication, run: CreatorDistillRun) -> KnowledgeDocument:
+    """把一条已完成的博主蒸馏报告编码成原媒体 parts 格式（接收端 v1 兼容）。"""
+    from app.services.creator_distill_doc import render_report_markdown
+
+    if pub.track != run.track:
+        raise ExportError("蒸馏报告轨道不匹配")
+    report = run.report if isinstance(run.report, dict) else None
+    if not report or run.status != "done":
+        raise ExportError("报告尚未生成")
+    markdown = clean_report_text(render_report_markdown(run))
+    author = clean_report_text(run.author_name or pub.author_name or run.author_id or "未知作者").strip()
+    track_label = "视频轨" if run.track == "video" else "文章轨"
+    title = (f"博主蒸馏报告 · {author} · {track_label}")[:256]
+
+    works = [w for w in (run.corpus or {}).get("works") or [] if isinstance(w, dict)]
+    window = (run.corpus or {}).get("window") or {}
+    validation = run.validation if isinstance(run.validation, dict) else {}
+    issues = validation.get("issues") or []
+    fields = {
+        "资料类型": "博主蒸馏报告",
+        "平台": run.platform,
+        "博主": author,
+        "博主编号": run.author_id,
+        "轨道": track_label,
+        "运行编号": run.id,
+        "契约版本": run.contract_version or report.get("contract_version") or "",
+        "总体置信度": report.get("confidence"),
+        "语料作品数": len(works),
+        "时间窗口": f"{window.get('start') or '未知'} ~ {window.get('end') or '未知'}",
+        "校验问题数": len(issues) if isinstance(issues, list) else 0,
+        "是否用过修复": "是" if validation.get("repair_used") else "否",
+    }
+    metadata = "\n".join(line for k, v in fields.items() for line in _lines(k, v))
+
+    parts: list[dict] = []
+
+    def add(origin: str, text: str) -> None:
+        for chunk in _split(text):
+            if len(parts) >= MAX_PARTS:
+                raise ExportError("作品超过分卷上限")
+            parts.append({"origin": origin, "text": chunk})
+
+    if metadata:
+        add("metadata", metadata)
+    add("analysis", markdown)
+
+    payload = {"title": title, "transcript_state": "unknown", "parts": parts}
+    encoded = json.dumps(
+        payload,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode()
+    if len(encoded) > MAX_BYTES:
+        raise ExportError("作品超过字节上限")
+    return KnowledgeDocument(DISTILL_ITEM_BASE + pub.id, encoded, None, ())
+
+
+def generate_distill_batch(
+    db: Session, asset_ids: list[int]
+) -> Iterator[KnowledgeDocument | ExportFailure]:
+    """按存储号生成蒸馏报告条目；``asset_ids`` 只含 ``DISTILL_ITEM_BASE + pub.id``。"""
+    if len(asset_ids) > 500:
+        raise ExportError("单批最多 500 条")
+    pub_ids = [sid - DISTILL_ITEM_BASE for sid in dict.fromkeys(asset_ids) if sid >= DISTILL_ITEM_BASE]
+    pubs = {
+        p.id: p
+        for p in db.scalars(
+            select(CreatorDistillPublication).where(CreatorDistillPublication.id.in_(pub_ids))
+        )
+    } if pub_ids else {}
+    run_ids = [p.latest_run_id for p in pubs.values() if p.latest_run_id is not None]
+    runs = {
+        r.id: r
+        for r in db.scalars(
+            select(CreatorDistillRun).where(CreatorDistillRun.id.in_(run_ids))
+        )
+    } if run_ids else {}
+    for sid in dict.fromkeys(asset_ids):
+        pub = pubs.get(sid - DISTILL_ITEM_BASE)
+        run = runs.get(pub.latest_run_id) if pub is not None and pub.latest_run_id is not None else None
+        if pub is None or run is None:
+            yield ExportFailure(sid, "蒸馏报告不存在", "distill_unavailable")
+            continue
+        if run.status != "done" or not isinstance(run.report, dict):
+            yield ExportFailure(sid, "蒸馏报告不可用", "distill_unavailable")
+            continue
+        try:
+            yield generate_distill(pub, run)
+        except ExportError as exc:
+            yield ExportFailure(sid, str(exc), _failure_code(str(exc)))
+        except Exception:
+            # 单条资料渲染失败只影响该条，不能让整批导出任务中断。
+            yield ExportFailure(sid, "资料格式异常")
+
+
 def generate_batch(
     db: Session, asset_ids: list[int]
 ) -> Iterator[KnowledgeDocument | ExportFailure]:
@@ -305,12 +466,7 @@ def generate_batch(
             try:
                 yield generate(bundle, snapshots.get(bundle.content.id))
             except ExportError as exc:
-                code = {
-                    "无人声状态与原文冲突": "transcript_conflict",
-                    "作品超过分卷上限": "too_many_parts",
-                    "作品超过字节上限": "too_large",
-                    "指标与作品不匹配": "metrics_mismatch",
-                }.get(str(exc), "invalid_document")
-                yield ExportFailure(aid, str(exc), code)
-            except (ValueError, TypeError, RecursionError):
+                yield ExportFailure(aid, str(exc), _failure_code(str(exc)))
+            except Exception:
+                # 单条资料渲染失败只影响该条，不能让整批导出任务中断。
                 yield ExportFailure(aid, "资料格式异常")

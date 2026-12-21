@@ -858,6 +858,29 @@ def get_creator_report(author_id: str, platform: str = "") -> dict:
 
 
 @tool()
+def list_creator_distill_runs(
+    platform: str = "", author_id: str = "", track: str = "", limit: int = 20
+) -> dict:
+    """列出博主蒸馏运行记录（可按平台/博主/轨道筛选），看哪些博主已有蒸馏报告。"""
+    return _get(
+        "/api/skills/creator-distill/runs",
+        platform=platform or None,
+        author_id=author_id or None,
+        track=track or None,
+        limit=limit,
+    )
+
+
+@tool()
+def get_creator_distill_report(run_id: int, include_markdown: bool = False) -> dict:
+    """读取博主蒸馏报告：结构化方法论、证据校验、语料覆盖；include_markdown=true 附带 Markdown。"""
+    return _get(
+        f"/api/skills/creator-distill/runs/{run_id}",
+        include_markdown=include_markdown,
+    )
+
+
+@tool()
 def refresh_asset_metrics(asset_id: int) -> dict:
     """入队刷新单条素材的最新互动指标（播放/点赞/评论/收藏/分享），返回 job_id。"""
     return _post(f"/api/skills/assets/{asset_id}/refresh-metrics", {})

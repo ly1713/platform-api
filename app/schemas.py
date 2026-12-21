@@ -1481,3 +1481,171 @@ class SemanticIndexOut(BaseModel):
 class SemanticClearOut(BaseModel):
     ok: bool = True
     removed: int = 0
+
+
+# ---------- 博主蒸馏（creator-distill） ----------
+class CreatorDistillOptionsIn(BaseModel):
+    selection: str = "recent"
+    max_works: int | None = None
+    auto_transcribe: bool = True
+    auto_download_missing: bool = False
+
+
+class CreatorDistillPreviewIn(BaseModel):
+    platform: str = Field(min_length=1, max_length=32)
+    author_id: str = ""
+    author_name: str = ""
+    track: str
+    options: CreatorDistillOptionsIn = Field(default_factory=CreatorDistillOptionsIn)
+
+
+class CreatorDistillStartIn(CreatorDistillPreviewIn):
+    pass
+
+
+class ArticleAuthorOut(BaseModel):
+    platform: str
+    author_id: str = ""
+    author_name: str = ""
+    author_key: str
+    author_id_fallback: bool = False
+    article_count: int = 0
+    latest_published_at: str | None = None
+    latest_title: str = ""
+
+
+class CreatorDistillAuthorListOut(BaseModel):
+    items: list[ArticleAuthorOut] = []
+    count: int = 0
+
+
+class CreatorDistillWorkOut(BaseModel):
+    content_id: int
+    asset_id: int | None = None
+    title: str = ""
+    published_at: str | None = None
+    duration_sec: int = 0
+    status: str = ""
+    has_transcript: bool = False
+    has_understanding: bool = False
+    has_craft: bool = False
+    auto_category: str = ""
+    chars: int = 0
+    error: str = ""
+
+
+class CreatorDistillExcludedOut(BaseModel):
+    content_id: int
+    title: str = ""
+    reason: str = ""
+
+
+class CreatorDistillCorpusOut(BaseModel):
+    platform: str = ""
+    author_id: str = ""
+    author_name: str = ""
+    works: list[CreatorDistillWorkOut] = []
+    counts: dict[str, int] = {}
+    excluded_reasons: list[CreatorDistillExcludedOut] = []
+    window: dict[str, str | None] = {}
+    corpus_hash: str = ""
+
+
+class CreatorDistillModelCheckOut(BaseModel):
+    work_type: str
+    configured: bool = False
+    usable: bool = False
+
+
+class CreatorDistillModelsOut(BaseModel):
+    ready: bool = False
+    required: list[CreatorDistillModelCheckOut] = []
+
+
+class CreatorDistillEstimateOut(BaseModel):
+    video_calls: int = 0
+    text_calls: int = 0
+    works: int = 0
+
+
+class CreatorDistillRunBriefOut(BaseModel):
+    id: int
+    status: str
+    stage: str = ""
+    progress: dict[str, Any] = {}
+    created_at: str | None = None
+    finished_at: str | None = None
+
+
+class CreatorDistillLastRunOut(BaseModel):
+    run_id: int
+    status: str
+    finished_at: str | None = None
+    corpus_hash: str = ""
+    works_count: int = 0
+    contract_version: str = ""
+
+
+class CreatorDistillPreviewOut(BaseModel):
+    track: str
+    platform: str
+    author_id: str
+    author_name: str = ""
+    options: CreatorDistillOptionsIn
+    corpus: CreatorDistillCorpusOut
+    models: CreatorDistillModelsOut
+    active_run: CreatorDistillRunBriefOut | None = None
+    last_done_run: CreatorDistillLastRunOut | None = None
+    estimate: CreatorDistillEstimateOut
+    can_start: bool = False
+    blockers: list[str] = []
+
+
+class CreatorDistillStartOut(BaseModel):
+    run_id: int
+    status: str
+
+
+class CreatorDistillRunOut(BaseModel):
+    id: int
+    platform: str
+    author_id: str
+    author_name: str = ""
+    track: str
+    status: str
+    stage: str = ""
+    progress: dict[str, Any] = {}
+    error: str = ""
+    contract_version: str = ""
+    produced_by: str = "platform"
+    model: str = ""
+    corpus_hash: str = ""
+    parent_run_id: int | None = None
+    counts: dict[str, Any] = {}
+    window: dict[str, Any] = {}
+    has_report: bool = False
+    created_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    updated_at: str | None = None
+
+
+class CreatorDistillRunListOut(BaseModel):
+    items: list[CreatorDistillRunOut] = []
+    count: int = 0
+
+
+class CreatorDistillRunDetailOut(CreatorDistillRunOut):
+    options: dict[str, Any] = {}
+    corpus: CreatorDistillCorpusOut = Field(default_factory=CreatorDistillCorpusOut)
+    validation: dict[str, Any] = {}
+    report: dict[str, Any] | None = None
+    usage: dict[str, Any] = {}
+    diff: dict[str, Any] | None = None
+    prior_snapshot: dict[str, Any] | None = None
+
+
+class CreatorDistillCancelOut(BaseModel):
+    run_id: int
+    status: str
+    cancelled: bool = True

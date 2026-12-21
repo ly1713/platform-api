@@ -95,6 +95,12 @@ class KnowledgeExportPayload(_Payload):
     cursor: int
 
 
+class CreatorDistillPayload(_Payload):
+    run_id: int
+    phase: str = ""
+    cursor: str = ""
+
+
 class EmbedAssetsPayload(_Payload):
     asset_ids: list[int] | None = None
     all: bool = False
@@ -167,6 +173,7 @@ JOB_SPECS: dict[str, JobSpec] = {
         _field_identity("asset_id"),
         "asset",
         "asset_id",
+        ("workflow", "asset_state", "alerts", "events", "creator_distill_supplement"),
     ),
     "transcribe": JobSpec(
         "transcribe",
@@ -175,7 +182,7 @@ JOB_SPECS: dict[str, JobSpec] = {
         _field_identity("asset_id"),
         "asset",
         "asset_id",
-        ("workflow", "asset_state", "alerts", "events"),
+        ("workflow", "asset_state", "alerts", "events", "creator_distill_supplement"),
     ),
     "analyze": JobSpec(
         "analyze",
@@ -272,6 +279,32 @@ JOB_SPECS: dict[str, JobSpec] = {
         "embed_batch",
         None,
         ("alerts", "events"),
+    ),
+    "creator_distill_video": JobSpec(
+        "creator_distill_video",
+        CreatorDistillPayload,
+        ("run_id", "phase", "cursor"),
+        lambda data: {
+            "run_id": _as_int(data.get("run_id")),
+            "phase": str(data.get("phase") or ""),
+            "cursor": str(data.get("cursor") or ""),
+        },
+        "creator_distill_run",
+        "run_id",
+        ("creator_distill", "alerts", "events"),
+    ),
+    "creator_distill_article": JobSpec(
+        "creator_distill_article",
+        CreatorDistillPayload,
+        ("run_id", "phase", "cursor"),
+        lambda data: {
+            "run_id": _as_int(data.get("run_id")),
+            "phase": str(data.get("phase") or ""),
+            "cursor": str(data.get("cursor") or ""),
+        },
+        "creator_distill_run",
+        "run_id",
+        ("creator_distill", "alerts", "events"),
     ),
 }
 

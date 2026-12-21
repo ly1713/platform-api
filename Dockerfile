@@ -35,7 +35,7 @@ COPY scripts/ scripts/
 # which crashes on ``av.open(metadata_errors=...)``).  The lock keeps the tested
 # wheel set, including av 17.1.0, instead of changing production by build date.
 RUN uv export --frozen --no-dev --no-emit-project \
-      --extra postgres --extra transcribe --extra browser --extra mcp \
+      --extra postgres --extra transcribe --extra browser --extra mcp --extra audio \
       --format requirements-txt --output-file /tmp/requirements.lock \
     && uv pip install --system --no-deps -r /tmp/requirements.lock \
     && uv pip install --system --no-deps . \

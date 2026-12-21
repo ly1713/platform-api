@@ -73,8 +73,8 @@ say "环境：uv 就绪（Python ${PYVER}）；Node $NODE_DESC"
 
 # ---- 1) Python 依赖 ----
 # worker 的下载/转录/同步是产品核心链路，默认装齐；只有用户显式跳过才裁剪。
-EXTRAS="--extra browser --extra transcribe"
-[ "${SKIP_BROWSER:-0}" = "1" ] && EXTRAS="--extra transcribe"
+EXTRAS="--extra browser --extra transcribe --extra audio"
+[ "${SKIP_BROWSER:-0}" = "1" ] && EXTRAS="--extra transcribe --extra audio"
 [ "${SKIP_TRANSCRIBE:-0}" = "1" ] && EXTRAS="${EXTRAS/--extra transcribe/}"
 EXTRAS="$(echo "$EXTRAS" | xargs)"
 if [ -n "$DB_URL" ]; then

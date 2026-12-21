@@ -406,6 +406,16 @@ def finalize_job(
             db, job, final, error=job.error or error, commit=False
         )
 
+    if "creator_distill" in hooks and terminal and job.status == "error":
+        from app.services import creator_distill_service
+
+        creator_distill_service.on_distill_job_terminal(db, job, error=job.error or error)
+
+    if "creator_distill_supplement" in hooks and (succeeded or terminal):
+        from app.services import creator_distill_service
+
+        creator_distill_service.on_supplement_job_finished(db, job_type, payload)
+
     if "events" in hooks:
         _publish_job_finished(db, job, final)
 
