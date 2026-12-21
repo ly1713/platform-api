@@ -470,4 +470,3 @@ def unresolved_pillar_hard_issues(synth: Any, repaired_pillars: Any) -> list[dic
             continue
         out.extend(hard_issues)
     return out
-
