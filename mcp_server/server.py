@@ -253,7 +253,7 @@ def _get_text(path: str, **params) -> str:
 
 
 def _post(path: str, body: dict | None = None, params: dict | None = None, *, remote_ok: str = ""):
-    # 写操作唯一的出口就在这里（43 个工具里所有写都走 _post）。把远程写开关
+    # 写操作唯一的出口就在这里（所有工具的写都走 _post）。把远程写开关
     # 做在这一层，新增工具不可能漏——放到工具定义里就会漏。
     #
     # ``remote_ok``：远程通道下也**应当**允许的写，值为允许它的理由（必须写理由，
