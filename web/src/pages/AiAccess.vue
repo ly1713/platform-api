@@ -416,7 +416,10 @@
             装好星算桌面端后，直接点「用星算助手一键导入」：星采生成一次性授权码唤起桌面端，
             在桌面端确认一次，全部资料会以 Markdown 文件导入所选知识库并建立索引。
             <template v-if="!secureOrigin">
-              当前页面地址不是 HTTPS，也不是本机回环地址，桌面端会拒绝连接；请改用 HTTPS 域名或在本机用 127.0.0.1 打开。
+              当前页面地址不是 HTTPS，也不是本机回环或局域网私有地址，桌面端会拒绝连接；请改用 HTTPS 域名，或在本机/局域网私有地址打开。
+            </template>
+            <template v-else-if="lanPlainHttp">
+              当前是局域网明文 HTTP：一次性授权码和只读密钥只在这次导入中经局域网传输，请只在可信网络里使用。
             </template>
           </small>
         </el-form-item>
@@ -475,7 +478,7 @@
       <template v-if="knowledgeMode">
         <p>在目标知识库打开「导入资料 → 外部资料」，填写服务地址和下方密钥。</p>
         <p v-if="secureOrigin">服务地址 <code>{{ secureOrigin }}</code></p>
-        <el-alert v-else type="warning" :closable="false" title="跨设备连接请使用受信任的 HTTPS 地址，当前地址不能直接连接。" />
+        <el-alert v-else type="warning" :closable="false" title="跨设备连接请使用受信任的 HTTPS 地址，或本机/局域网私有地址，当前地址不能直接连接。" />
         <p>知识导出密钥</p>
       </template>
       <el-input :model-value="newKey" readonly>
@@ -506,6 +509,7 @@ import {
   statusNote,
 } from '../utils/callLog'
 import { formatDateTime } from '../utils/time'
+import { isPlainHttpOrigin, pairOrigin } from '../utils/pairOrigin'
 
 const tab = ref('keys')
 const keys = ref<ApiKeyOut[]>([])
@@ -526,10 +530,8 @@ function openKey(knowledge: boolean) {
   dialog.value = true
 }
 
-const secureOrigin = computed(() => {
-  const url = new URL(backendOrigin())
-  return url.protocol === 'https:' || ['127.0.0.1', '[::1]'].includes(url.hostname) ? url.origin : ''
-})
+const secureOrigin = computed(() => pairOrigin(backendOrigin()))
+const lanPlainHttp = computed(() => Boolean(secureOrigin.value) && isPlainHttpOrigin(secureOrigin.value))
 const historyOpen = ref(false)
 const historyKey = ref<ApiKeyOut>()
 const history = ref<ExportSummary[]>([])
@@ -868,7 +870,7 @@ const { run: create, loading: creating } = useAction(async () => {
 // 星算助手；桌面端凭码换长期只读密钥并保存到系统钥匙串。长期密钥绝不进 URL。
 const { run: pairWithDesktop, loading: pairing } = useAction(async () => {
   if (!secureOrigin.value) {
-    ElMessage.warning('请使用 HTTPS 域名，或在本机用 127.0.0.1 打开页面')
+    ElMessage.warning('请使用 HTTPS 域名，或在本机/局域网私有地址打开页面')
     return
   }
   try {
