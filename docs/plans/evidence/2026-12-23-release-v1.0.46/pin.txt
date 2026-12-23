@@ -1,0 +1,10 @@
+pinned_at=2026-12-23T18:50:37Z
+method: main stack via updater container app.updater.versionstate.write_pinned_version('/compose/.env', 'v1.0.46', updater_version='v1.0.46'); MCP stack via sed -E on host .env
+--main--
+9:PLATFORM_VERSION=v1.0.46
+23:PLATFORM_UPDATER_VERSION=v1.0.46
+--mcp--
+3:PLATFORM_VERSION=v1.0.46
+--perm--
+-rwx------ 1 ztb Users  204 Dec 24 02:50 /vol1/1000/docker/platform-api-mcp/.env
+-rwxr-xr-x 1 ztb Users 1439 Dec 24 02:50 /vol1/1000/docker/platform-api/src/.env

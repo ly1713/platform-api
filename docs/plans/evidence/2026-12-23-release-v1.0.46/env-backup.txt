@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+-rwx------ 1 ztb Users  204 Dec 23 09:05 /vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.46-20261223T182709Z
+-rwxr-xr-x 1 ztb Users 1439 Dec 23 09:05 /vol1/1000/docker/platform-api/src/.env.bak-v1.0.46-20261223T182709Z
+PLATFORM_VERSION=v1.0.45
+PLATFORM_UPDATER_VERSION=v1.0.45
+PLATFORM_VERSION=v1.0.45

@@ -1,0 +1,15 @@
+captured_at=2026-12-23T18:56:12Z
+container=platform-api-platform-worker-1 (ghcr.io/ly1713/platform-api:v1.0.46)
+{"path": "400台Figure机器人24小时不停地进行一项疯狂实验！_太炸裂了！Figure把400台机器人关在同一栋楼里24_7722200750645906722.mp4", "version": "forensics-v2", "errors": [], "shots": 3, "transitions": [null, "cut", "cut"], "rhythm": {"cut_count": 2, "avg_shot_s": 4.1, "cut_density": 0.163, "bpm": 104.17, "tempo_estimate": 104.17, "cut_on_beat_ratio": 0.0, "key": "A minor", "audio_available": true, "rhythm_detected": true, "analysis_seconds": 12.307, "reason": ""}, "provenance": {"generator": [], "editor": [], "camera": [], "aigc_label": null, "encoder": "Lavf58.76.100", "software": "", "platform_hints": [], "transcoded": true, "has_tags": true}}
+--- prompt_block ---
+以下是本地算法对视频做的确定性取证（不是模型猜测）。**只引用、不重算**这些数字；镜头切点/转场/节奏与容器线索均为本地直接测量。
+- 全片镜头数：3；切点 2 个；平均镜长 4.1s；切点密度 0.163 次/秒
+- 音频节奏：BPM 104.17；切点落拍比 0.0；调性 A minor；仅分析前 12 秒音频（其余部分未纳入）
+- 容器线索：编码器：Lavf58.76.100；容器显示经过二次转码
+- 镜头（时间 | 入镜转场）：
+  - 0.0-4.6s | 入镜转场：未知
+  - 4.6-8.5s | 入镜转场：cut
+  - 8.5-12.3s | 入镜转场：cut
+- 包装层：不可用（包装层（OCR 字幕 / 贴纸 / 音效分离）尚未接入）
+== null metrics in content_metric_snapshot (comment_gate NULL fix relevance)
+null_metrics|like_null=935|comment_null=0|total=64220

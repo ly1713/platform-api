@@ -1,0 +1,39 @@
+captured_at=2026-12-23T18:27:10Z
+== version
+{"app_version":"v1.0.45","git_commit":"9e6112914788161f40b795683548f0f2c9972d50","build_time":"2026-12-23T00:42:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== containers
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 17 hours (healthy)
+platform-api-platform-updater-1|ghcr.io/ly1713/platform-api-updater:v1.0.45|Up 17 hours (healthy)
+platform-api-platform-worker-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 17 hours
+platform-api-platform-api-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 17 hours (healthy)
+platform-api-db-1|postgres:17-alpine|Up 7 days (healthy)
+mcp-oauth-gateway|mcp-oauth-gateway:local|Up 2 weeks (healthy)
+fnmusic-sources|fnmusic-sources:latest|Up 3 weeks (healthy)
+bili-sync-rs|amtoaer/bili-sync-rs:latest|Up 3 weeks
+mediacrawler|mediacrawler-mediacrawler|Up 3 weeks
+xingsuanai|xingsuanai-xingsuanai|Up 3 weeks (healthy)
+zentools|ghcr.io/panda-995/zentools:latest|Up 3 weeks (healthy)
+lunatv-enhanced-core-fnos|ghcr.nju.edu.cn/szemeng76/lunatv:latest|Up 3 weeks
+lunatv-enhanced-kvrocks-fnos|apache/kvrocks|Up 3 weeks (healthy)
+wechat-article-exporter|ee047d558a87|Up 2 weeks
+== env pins
+PLATFORM_VERSION=v1.0.45
+PLATFORM_UPDATER_VERSION=v1.0.45
+PLATFORM_VERSION=v1.0.45
+== queue
+transcribe|queued|21
+transcribe|running|1
+understand_video|queued|10
+stuck|8221|transcribe|running|2026-12-23 02:06:02.484174|2026-12-23 18:26:53.683113|{"asset_id": 10455, "run_id": 5504, "step": "transcribe"}
+== worker log around stuck job (2026-12-23 02:06 UTC)
+2026-12-23 02:06:02,531 INFO platform.worker 处理任务 #8221 transcribe (第 1 次)
+2026-12-23 02:06:03,248 INFO platform.transcription 加载 whisper 模型 medium (device=cpu compute=int8)
+2026-12-23 02:06:06,127 INFO httpx HTTP Request: GET https://huggingface.co/api/models/Systran/faster-whisper-medium/revision/main "HTTP/1.1 200 OK"
+...
+2026-12-23 02:06:07,018 INFO httpx HTTP Request: HEAD https://huggingface.co/Systran/faster-whisper-medium/resolve/08e178d48790749d25932bbc082711ddcfdfbc4f/model.bin "HTTP/1.1 302 Found"
+2026-12-23 02:06:07,430 INFO httpx HTTP Request: GET https://huggingface.co/api/models/Systran/faster-whisper-medium/xet-read-token/08e178d48790749d25932bbc082711ddcfdfbc4f "HTTP/1.1 200 OK"
+(此后直到 18:27 UTC 无任何日志：xet 传输挂起，.incomplete 停在 469,074,285 字节)
+== whisper-models volume prep
+local: ~/.cache/huggingface/hub/models--Systran--faster-whisper-medium (1.5G)
+nas: /vol1/docker/volumes/platform-api_platform-data/_data/whisper-models/models--Systran--faster-whisper-medium
+worker container check: /data/whisper-models/models--Systran--faster-whisper-medium/snapshots/08e178d48790749d25932bbc082711ddcfdfbc4f/model.bin -> 1527906378 bytes

@@ -1,0 +1,27 @@
+first_pull_started_at=2026-12-23T18:50:43Z
+first_pull_rc=0
+first_pull_finished_at=2026-12-23T18:52:44Z
+ b069c128a025 Extracting [=>                                                 ]  393.2kB/18.85MB
+ b069c128a025 Extracting [====================>                              ]  7.864MB/18.85MB
+ b069c128a025 Extracting [============================================>      ]  16.91MB/18.85MB
+ b069c128a025 Extracting [==================================================>]  18.85MB/18.85MB
+ b069c128a025 Pull complete 
+ ae6aec49f0c6 Extracting [>                                                  ]    426kB/41.14MB
+ ae6aec49f0c6 Extracting [==============>                                    ]  11.93MB/41.14MB
+ ae6aec49f0c6 Extracting [===========================>                       ]  22.58MB/41.14MB
+ ae6aec49f0c6 Extracting [========================================>          ]  33.65MB/41.14MB
+ ae6aec49f0c6 Extracting [==================================================>]  41.14MB/41.14MB
+ ae6aec49f0c6 Pull complete 
+ platform-updater Pulled 
+--verify_pull--
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+ platform-worker Skipped - Image is already being pulled by platform-api 
+ db Pulling 
+ platform-api Pulling 
+ platform-updater Pulling 
+ platform-updater Pulled 
+ platform-api Pulled 
+ db Pulled 
+--image digests--
+ghcr.io/ly1713/platform-api@sha256:65c3e90cb96c83aed51b2202640311f7f5c614f1db407c60b95fec297ad7816b
+ghcr.io/ly1713/platform-api-updater@sha256:5f6d0ceccdc7bee4a2d9373a60acac51e5975965718510788f6100b498d06038

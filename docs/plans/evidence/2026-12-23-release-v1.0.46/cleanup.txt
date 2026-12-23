@@ -1,0 +1,27 @@
+captured_at=2026-12-23T19:34:52Z
+== local temp files
+ls: 无法访问 '/tmp/pull-v1046.txt': 没有那个文件或目录
+ls: 无法访问 '/tmp/nas-v1046': 没有那个文件或目录
+== NAS env backups
+-rwx------ 1 ztb Users  204 Dec 23 09:05 /vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.46-20261223T182709Z
+-rwxr-xr-x 1 ztb Users 1439 Dec 23 09:05 /vol1/1000/docker/platform-api/src/.env.bak-v1.0.46-20261223T182709Z
+== unchanged config
+      work_type      | primary_model_id | fallback_model_id | left_empty |         updated_at         
+---------------------+------------------+-------------------+------------+----------------------------
+ video_understanding |                  |                   | t          | 2026-12-23 01:58:59.308196
+(1 row)
+
+ breakdown_executor_rows 
+-------------------------
+                       0
+(1 row)
+
+ understand_executor 
+---------------------
+ internal
+(1 row)
+
+== model cache kept on persistent volume (intentional)
+-rw-rw-r-- 1 ztb Administrators 1527906378 Nov  3 08:59 /vol1/docker/volumes/platform-api_platform-data/_data/whisper-models/models--Systran--faster-whisper-medium/snapshots/08e178d48790749d25932bbc082711ddcfdfbc4f/model.bin
+== note
+No temporary admin token or config change was made in this v1.0.46 acceptance; API checks were loopback read-only (/api/system/version).

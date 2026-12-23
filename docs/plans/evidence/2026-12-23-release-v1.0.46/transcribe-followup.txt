@@ -1,0 +1,44 @@
+captured_at=2026-12-23T19:34:18Z
+== worker log: #8241 fail -> #8321 -> #8327 -> #8333
+2026-12-23 19:22:05,568 WARNING platform.worker 任务 #8241 不可重试失败: 视频理解没有配置可用模型
+2026-12-23 19:22:05,736 INFO platform.worker 处理任务 #8321 transcribe (第 1 次)
+2026-12-23 19:22:06,773 INFO faster_whisper Processing audio with duration 05:00.000
+2026-12-23 19:22:08,260 INFO faster_whisper VAD filter removed 00:00.000 of audio
+2026-12-23 19:22:26,178 INFO faster_whisper Detected language 'zh' with probability 1.00
+2026-12-23 19:28:46,372 INFO faster_whisper Processing audio with duration 03:45.616
+2026-12-23 19:28:49,143 INFO faster_whisper VAD filter removed 00:00.000 of audio
+2026-12-23 19:33:20,262 INFO platform.worker 处理任务 #8327 transcribe (第 1 次)
+2026-12-23 19:33:26,634 INFO faster_whisper Processing audio with duration 02:51.015
+2026-12-23 19:33:28,791 INFO faster_whisper VAD filter removed 02:36.039 of audio
+2026-12-23 19:33:35,755 INFO faster_whisper Detected language 'en' with probability 0.99
+2026-12-23 19:33:44,077 INFO platform.worker 处理任务 #8333 transcribe (第 1 次)
+2026-12-23 19:33:45,464 INFO faster_whisper Processing audio with duration 04:27.240
+2026-12-23 19:33:46,361 INFO faster_whisper VAD filter removed 00:00.000 of audio
+== job rows
+  id  |  job_type  | status  | attempts |         created_at         |         updated_at         
+------+------------+---------+----------+----------------------------+----------------------------
+ 8221 | transcribe | done    |        2 | 2026-12-23 01:29:24.756545 | 2026-12-23 18:54:24.546438
+ 8321 | transcribe | done    |        1 | 2026-12-23 09:09:33.921125 | 2026-12-23 19:33:20.014821
+ 8327 | transcribe | done    |        1 | 2026-12-23 09:49:35.785502 | 2026-12-23 19:33:43.838483
+ 8333 | transcribe | running |        1 | 2026-12-23 10:19:27.993565 | 2026-12-23 19:34:14.157881
+(4 rows)
+
+  id  | asset_id | language | model  | text_len |         created_at         
+------+----------+----------+--------+----------+----------------------------
+ 7703 |    10455 | en       | medium |        0 | 2026-12-23 18:54:24.052649
+ 7704 |    10459 | zh       | medium |     3103 | 2026-12-23 19:33:19.695856
+ 7705 |    10460 | en       | medium |      128 | 2026-12-23 19:33:43.547049
+(3 rows)
+
+== queue snapshot
+    job_type    | status  | count 
+----------------+---------+-------
+ analyze        | queued  |     2
+ download       | queued  |   459
+ download       | running |     3
+ fetch_comments | queued  |    36
+ sync           | queued  |     1
+ transcribe     | queued  |   145
+ transcribe     | running |     1
+(7 rows)
+

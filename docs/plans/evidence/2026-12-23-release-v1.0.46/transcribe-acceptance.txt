@@ -1,0 +1,24 @@
+captured_at=2026-12-23T18:56:39Z
+== worker startup + job #8221 log (platform-api-platform-worker-1, v1.0.46)
+[entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+2026-12-23 18:53:41,597 INFO platform.worker worker 启动，车道：长任务 1 槽（creator_distill_video, transcribe, understand_video），短任务 3 槽（analyze, breakdown, crawl, creator_distill_article, delete_asset, download, embed_assets, fetch_comments, knowledge_export, probe_model, refresh_metrics, sync）
+2026-12-23 18:53:41,687 INFO platform.worker 旧模型配置：未发现旧版 llm_* 配置
+2026-12-23 18:53:43,033 INFO platform.worker 启动回收卡死任务 1 个
+2026-12-23 18:53:43,606 INFO platform.worker 处理任务 #8221 transcribe (第 2 次)
+2026-12-23 18:53:49,326 INFO platform.transcription 加载 whisper 模型 medium（本地缓存 /data/whisper-models/models--Systran--faster-whisper-medium/snapshots/08e178d48790749d25932bbc082711ddcfdfbc4f, device=cpu compute=int8）
+2026-12-23 18:54:16,179 INFO faster_whisper Processing audio with duration 00:12.307
+2026-12-23 18:54:17,173 INFO faster_whisper VAD filter removed 00:12.307 of audio
+2026-12-23 18:54:22,711 INFO faster_whisper Detected language 'en' with probability 0.51
+2026-12-23 18:54:24,333 INFO platform.worker.handlers 素材 #10455 无人声（no_speech），转录步骤按内容事实跳过
+2026-12-23 18:54:25,677 INFO platform.worker 处理任务 #8231 understand_video (第 1 次)
+2026-12-23 18:55:06,168 INFO httpx HTTP Request: POST https://api.xsai5.xyz/v1/chat/completions "HTTP/1.1 200 OK"
+2026-12-23 18:56:07,723 WARNING platform.worker 任务 #8231 不可重试失败: 视频理解没有配置可用模型
+2026-12-23 18:56:08,051 INFO platform.worker 处理任务 #8232 understand_video (第 1 次)
+== job #8221
+job|8221|transcribe|done|2||
+asset|10455|no_speech|pending|
+transcript|7703|10455|en|medium|0|[]
+== queue snapshot
+queue|transcribe|queued|22
+queue|understand_video|queued|8
+queue|understand_video|running|1

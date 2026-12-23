@@ -1,0 +1,11 @@
+backup_started_at=2026-12-23T18:33:28Z
+{"ok": true, "path": "/backups/backup-v1.0.45-20261223T183337Z.tar.gz"}
+backup_finished_at=2026-12-23T18:37:54Z
+backup_path=/backups/backup-v1.0.45-20261223T183337Z.tar.gz
+size_bytes=2078864394
+sha256=16d7aa6f293e655e963bd345ef8e7e371fa5f571f89a7de5c42a59b28f949ef2
+backup-v1.0.45-20261223T183337Z.tar.gz: OK
+sha256sum -c rc=0
+members=manifest.json,db.dump,data.tar.gz
+manifest={ "version": "v1.0.45", "created_at": "20261223T183337Z", "database": "postgresql", "db_file": "db.dump", "includes": [ "db.dump", "data.tar.gz" ], "checksums": { "db.dump": "9922b31b885ebfbd7c54d2e719f14e901045a9185e4e67cd7808e37f764b7367", "data.tar.gz": "6fc6c9aca9fc6410d9780b423b64b9d2cf999e1ddfdb82a942be2cd5dbfd15b5" }, "members": [ "manifest.json", "db.dump", "data.tar.gz" ] }
+host_path=/vol1/docker/volumes/platform-api_platform-backups/_data/backup-v1.0.45-20261223T183337Z.tar.gz

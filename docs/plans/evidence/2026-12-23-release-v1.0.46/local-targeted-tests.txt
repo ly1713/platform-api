@@ -1,0 +1,356 @@
+........................................................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 46%]
+........................................................................ [ 61%]
+........................................................................ [ 76%]
+........................................................................ [ 92%]
+....................................                                     [100%]
+=============================== warnings summary ===============================
+tests/test_video_craft_service.py: 76 warnings
+tests/test_breakdown_api.py: 225 warnings
+tests/test_breakdown_claim.py: 119 warnings
+tests/test_breakdown_dispatch.py: 260 warnings
+tests/test_breakdown_doc_export.py: 40 warnings
+tests/test_breakdown_packet.py: 50 warnings
+tests/test_breakdown.py: 9 warnings
+tests/test_breakdown_service.py: 153 warnings
+tests/test_breakdown_viral_gate.py: 9 warnings
+tests/test_understand_dispatch.py: 142 warnings
+tests/test_understand_handler_external.py: 40 warnings
+tests/test_understanding_api.py: 220 warnings
+tests/test_understanding_claim.py: 216 warnings
+tests/test_understand_service.py: 190 warnings
+tests/test_understand_settings_api.py: 10 warnings
+tests/test_agent_breakdown_api.py: 371 warnings
+tests/test_agent_understanding.py: 347 warnings
+tests/test_comment_gate.py: 67 warnings
+tests/test_transcription_no_speech.py: 134 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/models.py:24: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    return datetime.utcnow()
+
+tests/test_breakdown_api.py: 69 warnings
+tests/test_breakdown_doc_export.py: 12 warnings
+tests/test_breakdown_viral_gate.py: 7 warnings
+tests/test_understanding_api.py: 53 warnings
+tests/test_understand_settings_api.py: 16 warnings
+tests/test_agent_breakdown_api.py: 52 warnings
+tests/test_agent_understanding.py: 19 warnings
+tests/test_comment_gate.py: 24 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/security.py:91: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    return datetime.utcnow()
+
+tests/test_breakdown_api.py: 5 warnings
+tests/test_breakdown_dispatch.py: 3 warnings
+tests/test_understand_dispatch.py: 1 warning
+tests/test_understanding_api.py: 6 warnings
+tests/test_understanding_claim.py: 1 warning
+tests/test_agent_understanding.py: 1 warning
+tests/test_comment_gate.py: 6 warnings
+tests/test_transcription_no_speech.py: 7 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/queue.py:74: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    run_after=run_after or datetime.utcnow(),
+
+tests/test_breakdown_api.py: 5 warnings
+tests/test_breakdown_dispatch.py: 3 warnings
+tests/test_understand_dispatch.py: 1 warning
+tests/test_understanding_api.py: 6 warnings
+tests/test_understanding_claim.py: 1 warning
+tests/test_agent_understanding.py: 1 warning
+tests/test_comment_gate.py: 6 warnings
+tests/test_transcription_no_speech.py: 7 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/queue.py:86: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    "created_at": datetime.utcnow(),
+
+tests/test_breakdown_api.py: 5 warnings
+tests/test_breakdown_dispatch.py: 3 warnings
+tests/test_understand_dispatch.py: 1 warning
+tests/test_understanding_api.py: 6 warnings
+tests/test_understanding_claim.py: 1 warning
+tests/test_agent_understanding.py: 1 warning
+tests/test_comment_gate.py: 6 warnings
+tests/test_transcription_no_speech.py: 7 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/queue.py:87: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    "updated_at": datetime.utcnow(),
+
+tests/test_breakdown_api.py: 8 warnings
+tests/test_breakdown_claim.py: 14 warnings
+tests/test_breakdown_dispatch.py: 18 warnings
+tests/test_breakdown_service.py: 35 warnings
+tests/test_understand_dispatch.py: 1 warning
+tests/test_understanding_api.py: 6 warnings
+tests/test_understanding_claim.py: 14 warnings
+tests/test_understand_service.py: 34 warnings
+tests/test_agent_breakdown_api.py: 25 warnings
+tests/test_agent_understanding.py: 11 warnings
+tests/test_transcription_no_speech.py: 15 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/events.py:66: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row = EventOutbox(event=event[:64], data=data, created_at=datetime.utcnow())
+
+tests/test_breakdown_api.py: 4 warnings
+tests/test_breakdown_dispatch.py: 22 warnings
+tests/test_understand_dispatch.py: 5 warnings
+tests/test_understand_handler_external.py: 2 warnings
+tests/test_understanding_api.py: 7 warnings
+tests/test_understanding_claim.py: 11 warnings
+tests/test_agent_understanding.py: 14 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:252: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row.finished_at = datetime.utcnow()
+
+tests/test_breakdown_api.py: 18 warnings
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_api.py:55: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    captured_at=datetime.utcnow(),
+
+tests/test_breakdown_api.py: 2 warnings
+tests/test_breakdown_dispatch.py: 20 warnings
+tests/test_understand_dispatch.py: 4 warnings
+tests/test_understanding_claim.py: 11 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:263: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    asset.updated_at = datetime.utcnow()
+
+tests/test_breakdown_api.py: 1 warning
+tests/test_breakdown_dispatch.py: 3 warnings
+tests/test_understand_dispatch.py: 5 warnings
+tests/test_understanding_api.py: 1 warning
+tests/test_understanding_claim.py: 1 warning
+tests/test_agent_understanding.py: 1 warning
+tests/test_transcription_no_speech.py: 5 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:431: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row.finished_at = datetime.utcnow()
+
+tests/test_breakdown_api.py: 1 warning
+tests/test_breakdown_dispatch.py: 2 warnings
+tests/test_understand_dispatch.py: 4 warnings
+tests/test_understanding_api.py: 1 warning
+tests/test_understanding_claim.py: 1 warning
+tests/test_agent_breakdown_api.py: 3 warnings
+tests/test_agent_understanding.py: 1 warning
+tests/test_transcription_no_speech.py: 2 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:395: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    run.finished_at = run.finished_at or datetime.utcnow()
+
+tests/test_breakdown_claim.py: 23 warnings
+tests/test_breakdown_dispatch.py: 6 warnings
+tests/test_understanding_claim.py: 16 warnings
+tests/test_agent_breakdown_api.py: 35 warnings
+tests/test_agent_understanding.py: 21 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/claim_lease.py:50: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    return datetime.utcnow()
+
+tests/test_breakdown_claim.py::test_takeover_after_expiry_rotates_token
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_claim.py:95: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow() + timedelta(minutes=31)
+
+tests/test_breakdown_claim.py::test_exhausted_after_max_attempts
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_claim.py:104: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_breakdown_claim.py::test_verify_lease_rejects_wrong_and_expired
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_claim.py:118: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    session, a.id, claim.lease_token, now=datetime.utcnow() + timedelta(hours=2)
+
+tests/test_breakdown_claim.py::test_expired_claims_lists_only_live_tokens
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_claim.py:159: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    future = datetime.utcnow() + timedelta(hours=1)
+
+tests/test_breakdown_claim.py::test_reconcile_skips_claim_when_external_step_is_gone
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_claim.py:190: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    claim.lease_until = datetime.utcnow() - timedelta(minutes=1)
+
+tests/test_breakdown_dispatch.py: 2 warnings
+tests/test_understand_dispatch.py: 4 warnings
+tests/test_understanding_api.py: 1 warning
+tests/test_understanding_claim.py: 1 warning
+tests/test_agent_understanding.py: 1 warning
+tests/test_transcription_no_speech.py: 9 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:468: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    asset.updated_at = datetime.utcnow()
+
+tests/test_breakdown_dispatch.py::test_reconcile_returns_expired_lease_to_queue
+tests/test_breakdown_dispatch.py::test_reconcile_falls_back_to_internal_after_max_attempts
+tests/test_breakdown_dispatch.py::test_reconcile_marks_visible_error_when_fallback_disabled
+tests/test_breakdown_dispatch.py::test_reconcile_never_touches_done_report
+tests/test_breakdown_dispatch.py::test_manual_reclaim_after_exhaustion_is_refused
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_dispatch.py:256: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    claim.lease_until = datetime.utcnow() - timedelta(minutes=minutes)
+
+tests/test_breakdown_dispatch.py::test_reconcile_falls_back_to_internal_after_max_attempts
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_dispatch.py:282: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_breakdown_dispatch.py::test_reconcile_marks_visible_error_when_fallback_disabled
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_dispatch.py:304: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_breakdown_dispatch.py::test_reconcile_marks_visible_error_when_fallback_disabled
+tests/test_understanding_claim.py::test_reconcile_releases_then_errors_when_exhausted
+tests/test_agent_breakdown_api.py::test_submit_report_lands_and_marks_producer
+tests/test_agent_breakdown_api.py::test_submit_ignores_external_metrics
+tests/test_agent_breakdown_api.py::test_submit_drops_fabricated_criterion_and_reports_it
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:988: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_breakdown_dispatch.py::test_manual_reclaim_after_exhaustion_is_refused
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_dispatch.py:351: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_breakdown_dispatch.py::test_manual_reclaim_after_exhaustion_is_refused
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_dispatch.py:356: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    claim_svc.claim_breakdown(session, a.id, agent_name="late", now=datetime.utcnow())
+
+tests/test_breakdown_doc_export.py::test_assets_export_breakdown_returns_full_document
+tests/test_breakdown_doc_export.py::test_skills_export_forwards_breakdown
+tests/test_breakdown_doc_export.py::test_export_skips_unfinished_breakdown_explicitly
+tests/test_breakdown_doc_export.py::test_existing_formats_unchanged[md]
+tests/test_breakdown_doc_export.py::test_existing_formats_unchanged[json]
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_doc_export.py:67: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    captured_at=datetime.utcnow(),
+
+tests/test_breakdown_doc_export.py: 15 warnings
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_doc_export.py:81: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    created_at=datetime.utcnow(),
+
+tests/test_breakdown_doc_export.py::test_assets_export_breakdown_returns_full_document
+tests/test_breakdown_doc_export.py::test_skills_export_forwards_breakdown
+tests/test_breakdown_doc_export.py::test_export_skips_unfinished_breakdown_explicitly
+tests/test_breakdown_doc_export.py::test_existing_formats_unchanged[md]
+tests/test_breakdown_doc_export.py::test_existing_formats_unchanged[json]
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_doc_export.py:109: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    created_at=datetime.utcnow(),
+
+tests/test_breakdown_doc_export.py: 2 warnings
+tests/test_agent_breakdown_api.py: 45 warnings
+tests/test_agent_understanding.py: 16 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/api_auth.py:38: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    current = now or datetime.utcnow()
+
+tests/test_breakdown_doc_export.py: 2 warnings
+tests/test_agent_breakdown_api.py: 45 warnings
+tests/test_agent_understanding.py: 16 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/api_auth.py:77: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    "now": now or datetime.utcnow(),
+
+tests/test_breakdown_doc_export.py: 4 warnings
+tests/test_agent_breakdown_api.py: 90 warnings
+tests/test_agent_understanding.py: 32 warnings
+  /www/wwwroot/xsai-workbench/platform-api/.venv/lib/python3.12/site-packages/sqlalchemy/engine/default.py:952: DeprecationWarning: The default datetime adapter is deprecated as of Python 3.12; see the sqlite3 documentation for suggested replacement recipes
+    cursor.execute(statement, parameters)
+
+tests/test_breakdown_doc_export.py::test_skills_export_forwards_breakdown
+tests/test_breakdown_doc_export.py::test_skills_export_rejects_unknown_format_with_422
+  /www/wwwroot/xsai-workbench/platform-api/app/core/api_auth.py:132: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    key.last_used_at = datetime.utcnow()
+
+tests/test_breakdown_packet.py: 10 warnings
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_packet.py:79: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    captured_at=datetime.utcnow(),
+
+tests/test_breakdown_packet.py::test_packet_rejects_soft_deleted_asset
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_packet.py:230: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    a.deleted_at = datetime.utcnow()
+
+tests/test_breakdown_service.py: 10 warnings
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_service.py:79: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    captured_at=when or datetime.utcnow(),
+
+tests/test_breakdown_service.py::test_data_context_uses_latest_snapshot
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_breakdown_service.py:301: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    base = datetime.utcnow()
+
+tests/test_understand_handler_external.py: 3 warnings
+tests/test_understanding_claim.py: 10 warnings
+tests/test_agent_understanding.py: 15 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:518: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    asset.updated_at = datetime.utcnow()
+
+tests/test_understanding_api.py::test_post_process_enqueues_advanced
+tests/test_understanding_api.py::test_post_process_enqueues_basic_transcribe
+tests/test_understanding_api.py::test_post_process_reports_skip_without_crashing
+tests/test_understanding_api.py::test_post_process_force_category_validated
+tests/test_understanding_api.py::test_post_reclassify_enqueues_understand
+tests/test_understanding_api.py::test_post_reclassify_use_cover_false_string
+tests/test_understanding_api.py::test_post_reclassify_use_cover_true_and_force_category
+  /www/wwwroot/xsai-workbench/platform-api/app/services/asset_service.py:55: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    asset.updated_at = datetime.utcnow()
+
+tests/test_understanding_claim.py::test_reconcile_releases_then_errors_when_exhausted
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:495: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    asset.updated_at = datetime.utcnow()
+
+tests/test_understand_service.py::test_ensure_cover_download_failure_falls_back
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_understand_service.py:465: RuntimeWarning: coroutine 'test_ensure_cover_download_failure_falls_back.<locals>.boom' was never awaited
+    raise error()
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+
+tests/test_agent_breakdown_api.py: 26 warnings
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_agent_breakdown_api.py:137: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    captured_at=datetime.utcnow(),
+
+tests/test_agent_breakdown_api.py: 44 warnings
+tests/test_agent_understanding.py: 15 warnings
+  /www/wwwroot/xsai-workbench/platform-api/app/core/api_auth.py:162: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    key.last_used_at = datetime.utcnow()
+
+tests/test_agent_breakdown_api.py::test_expired_lease_can_be_taken_over
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_agent_breakdown_api.py:258: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    claim.lease_until = datetime.utcnow() - timedelta(minutes=1)
+
+tests/test_agent_breakdown_api.py::test_claim_exhausted_after_max_attempts
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_agent_breakdown_api.py:276: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    claim.lease_until = datetime.utcnow() - timedelta(minutes=1)
+
+tests/test_agent_breakdown_api.py::test_pending_lists_unclaimed_only
+tests/test_agent_breakdown_api.py::test_pending_skips_exhausted_claims
+tests/test_agent_breakdown_api.py::test_pending_ignores_pending_row_without_external_step
+  /www/wwwroot/xsai-workbench/platform-api/app/api/agent_breakdown.py:202: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_agent_breakdown_api.py::test_pending_skips_exhausted_claims
+  /www/wwwroot/xsai-workbench/platform-api/tests/test_agent_breakdown_api.py:419: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    claim.lease_until = datetime.utcnow() - timedelta(minutes=1)
+
+tests/test_agent_understanding.py::test_packet_and_claim_allow_no_speech_asset_with_empty_transcript
+tests/test_transcription_no_speech.py::test_no_speech_asset_reused_for_new_workflow_runs_visual_understanding_without_transcribe_job
+tests/test_transcription_no_speech.py::test_force_transcribe_after_no_speech_requeues_and_clears_skip
+tests/test_transcription_no_speech.py::test_force_transcribe_after_no_speech_requeues_and_clears_skip
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:246: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row.finished_at = datetime.utcnow()
+
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_audio-transcribe_result0]
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_speech-transcribe_result1]
+tests/test_transcription_no_speech.py::test_runner_forwards_success_skip_reason
+  /www/wwwroot/xsai-workbench/platform-api/app/core/queue.py:165: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    JobQueue.run_after <= datetime.utcnow(),
+
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_audio-transcribe_result0]
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_speech-transcribe_result1]
+tests/test_transcription_no_speech.py::test_runner_forwards_success_skip_reason
+  /www/wwwroot/xsai-workbench/platform-api/app/core/queue.py:190: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_audio-transcribe_result0]
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_speech-transcribe_result1]
+tests/test_transcription_no_speech.py::test_runner_forwards_success_skip_reason
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:1024: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row.started_at = datetime.utcnow()
+
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_audio-transcribe_result0]
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_speech-transcribe_result1]
+tests/test_transcription_no_speech.py::test_runner_forwards_success_skip_reason
+  /www/wwwroot/xsai-workbench/platform-api/app/services/workflow_engine.py:1057: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    row.finished_at = datetime.utcnow()
+
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_audio-transcribe_result0]
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_speech-transcribe_result1]
+tests/test_transcription_no_speech.py::test_runner_forwards_success_skip_reason
+  /www/wwwroot/xsai-workbench/platform-api/app/services/asset_state.py:227: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    asset.updated_at = datetime.utcnow()
+
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_audio-transcribe_result0]
+tests/test_transcription_no_speech.py::test_transcribe_no_speech_skips_text_downstream_but_keeps_visual_understanding[no_speech-transcribe_result1]
+tests/test_transcription_no_speech.py::test_runner_forwards_success_skip_reason
+  /www/wwwroot/xsai-workbench/platform-api/app/services/alerts.py:164: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+    now = datetime.utcnow()
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+468 passed, 3942 warnings in 39.45s

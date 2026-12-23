@@ -1,0 +1,59 @@
+captured_at=2026-12-23T19:34:26Z
+== main version (host 9100)
+{"app_version":"v1.0.46","git_commit":"8599af42b90c450e0ae2859bab630fef73efddae","build_time":"2026-12-23T18:33:07Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== mcp version (host 9101)
+{"app_version":"v1.0.46","git_commit":"8599af42b90c450e0ae2859bab630fef73efddae","build_time":"2026-12-23T18:33:07Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== containers
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.46|Up 40 minutes (healthy)
+platform-api-platform-updater-1|ghcr.io/ly1713/platform-api-updater:v1.0.46|Up 40 minutes (healthy)
+platform-api-platform-worker-1|ghcr.io/ly1713/platform-api:v1.0.46|Up 40 minutes
+platform-api-platform-api-1|ghcr.io/ly1713/platform-api:v1.0.46|Up 41 minutes (healthy)
+platform-api-db-1|postgres:17-alpine|Up 7 days (healthy)
+== log error lines since upgrade
+api=0
+worker=0
+updater=0
+mcp=0
+== mcp unauth /mcp status
+401
+== pg idle in transaction
+ count 
+-------
+     3
+(1 row)
+
+  pid   |        state        |    xact_age     |                                    query                                    
+--------+---------------------+-----------------+-----------------------------------------------------------------------------
+ 860075 | idle in transaction | 00:00:58.920901 | SELECT system_setting.key, system_setting.value, system_setting.updated_at +
+        |                     |                 | FROM
+ 860632 | idle in transaction | 00:09:31.06229  | SELECT system_setting.key, system_setting.value, system_setting.updated_at +
+        |                     |                 | FROM
+ 860162 | idle in transaction | 00:00:08.758826 | SELECT system_setting.key, system_setting.value, system_setting.updated_at +
+        |                     |                 | FROM
+(3 rows)
+
+== alembic / queue
+ version_num 
+-------------
+ 0051
+(1 row)
+
+    job_type    | status  | count 
+----------------+---------+-------
+ analyze        | queued  |     2
+ download       | queued  |   458
+ download       | running |     3
+ fetch_comments | queued  |    36
+ sync           | queued  |     1
+ transcribe     | queued  |   145
+ transcribe     | running |     1
+(7 rows)
+
+  id  |  job_type  | status  | err |         updated_at         
+------+------------+---------+-----+----------------------------
+ 8221 | transcribe | done    |     | 2026-12-23 18:54:24.546438
+ 8321 | transcribe | done    |     | 2026-12-23 19:33:20.014821
+ 8327 | transcribe | done    |     | 2026-12-23 19:33:43.838483
+ 8333 | transcribe | running |     | 2026-12-23 19:34:14.157881
+(4 rows)
+
