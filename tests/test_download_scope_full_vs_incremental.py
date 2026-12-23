@@ -12,7 +12,8 @@
    队列，并把这个数字记在 ``sync_run.queued`` —— 否则「全量同步完成：新增 0 条」
    看起来像什么都没做；
 2. 全量抓取不会被增量那 10~18 条的随机批量卡住，也不会被 ``max_items``（单次入库
-   上限，增量节流阀）截断；
+   上限，增量节流阀）截断；但**每轮真正排进下载队列的条数**必须受「每次同步数量」
+   约束（新内容 + 历史补下载共用同一份额度），剩下的等下一轮继续补，不能一轮灌爆；
 3. 增量档绝不碰历史内容：不刷新字段、不补下载，保持"从现在开始"的字面语义。
 """
 
@@ -86,6 +87,31 @@ def _download_jobs(session):
     return session.scalars(
         select(JobQueue).where(JobQueue.job_type == "download")
     ).all()
+
+
+def _set_batch(session, lo, hi):
+    """写入「每次同步数量」区间（模拟用户在设置页保存过 / 老库里的值）。"""
+    from app.models import SystemSetting
+
+    for key, value in (("sync_batch_min", lo), ("sync_batch_max", hi)):
+        row = session.get(SystemSetting, key)
+        if row is None:
+            row = SystemSetting(key=key, value=str(value))
+            session.add(row)
+        else:
+            row.value = str(value)
+    session.commit()
+
+
+def _finish_downloads(session):
+    """把当前已排队的下载都模拟成「已下完」：删任务、素材置 done 并写文件名。"""
+    for job in _download_jobs(session):
+        session.delete(job)
+    for asset in session.scalars(select(MediaAsset)).all():
+        if asset.download_status == "pending":
+            asset.download_status = "done"
+            asset.video_file = f"videos/{asset.id}.mp4"
+    session.commit()
 
 
 # ------------------------------------------------------- 全量：补下载历史视频
@@ -270,6 +296,78 @@ def test_incremental_sync_does_not_backfill_or_refresh(session, monkeypatch):
     assert run.queued == 0
     session.refresh(v1)
     assert v1.title == "旧标题"
+
+
+def test_full_sync_caps_downloads_per_run_and_drains_over_rounds(session, monkeypatch):
+    """一轮全量最多按「每次同步数量」排下载；剩下的历史内容分轮补完。
+
+    复现 NAS 的爆发场景：首次全量抓到 5 条、配置每次 2 条 —— 内容可以 5 条都入库，
+    但这一轮只能排 2 条下载；之后每轮再补 2 条，直到 5 条全部下完。
+    这就是抖小云「BatchCount 满了等下一轮」的均匀节奏。
+    """
+    _, sub = _seed(session, only_new=False)
+    _set_batch(session, 2, 2)
+    _patch_fetch(monkeypatch, "bilibili", [_item(f"v{i}") for i in range(5)])
+
+    run1 = asyncio.run(sync_service.run_subscription_sync(session, sub))
+    assert run1.status == "success"
+    assert run1.added == 5, "内容照常全部入库，只是下载分轮"
+    assert len(_download_jobs(session)) == 2, "首轮新内容最多只能排 2 条下载"
+
+    _finish_downloads(session)
+    _patch_fetch(monkeypatch, "bilibili", [])
+    run2 = asyncio.run(sync_service.run_subscription_sync(session, sub))
+    assert run2.queued == 2, "第二轮从历史积压里再补 2 条"
+    assert len(_download_jobs(session)) == 2
+
+    _finish_downloads(session)
+    run3 = asyncio.run(sync_service.run_subscription_sync(session, sub))
+    assert run3.queued == 1, "第三轮补完最后 1 条"
+    assert len(_download_jobs(session)) == 1
+    assert len(session.scalars(select(MediaAsset)).all()) == 5
+
+
+def test_new_items_and_backfill_share_one_batch_budget(session, monkeypatch):
+    """本轮新内容排掉的下载额度，要从全量补下载里扣掉，不能各算一份。"""
+    _, sub = _seed(session, only_new=False, auto_download=False)
+    _set_batch(session, 3, 3)
+    # 先入库两条「老内容」但不下载（模拟已安装用户历史积压）。
+    _patch_fetch(monkeypatch, "bilibili", [_item("old1"), _item("old2")])
+    asyncio.run(sync_service.run_subscription_sync(session, sub))
+    assert _download_jobs(session) == []
+
+    sub.auto_download = True
+    session.commit()
+    _patch_fetch(monkeypatch, "bilibili", [_item("new1"), _item("new2")])
+    run = asyncio.run(sync_service.run_subscription_sync(session, sub))
+
+    assert run.added == 2
+    assert run.queued == 1, "新内容占 2 条额度，补下载只能再补 1 条"
+    assert len(_download_jobs(session)) == 3
+
+
+def test_full_sync_without_saved_settings_uses_safe_default_batch(session, monkeypatch):
+    """已安装但没保存过同步设置的用户：走内置默认 10~18 条/轮，不会一次全排。"""
+    _, sub = _seed(session, only_new=False)
+    _patch_fetch(monkeypatch, "bilibili", [_item(f"v{i}") for i in range(25)])
+
+    run = asyncio.run(sync_service.run_subscription_sync(session, sub))
+
+    assert run.added == 25
+    jobs = _download_jobs(session)
+    assert 10 <= len(jobs) <= 18, "默认每轮 10~18 条，不能把 25 条一次全排进队列"
+
+
+def test_stored_over_ceiling_batch_is_clamped_for_existing_installs(session, monkeypatch):
+    """老库里存了超上限的每次同步数量（如 99）：读取时钳到 30，已安装用户同样受保护。"""
+    _, sub = _seed(session, only_new=False)
+    _set_batch(session, 25, 99)
+    _patch_fetch(monkeypatch, "bilibili", [_item(f"v{i}") for i in range(40)])
+
+    run = asyncio.run(sync_service.run_subscription_sync(session, sub))
+
+    assert run.added == 40
+    assert 25 <= len(_download_jobs(session)) <= 30
 
 
 def test_adapter_without_full_keyword_still_works(session, monkeypatch):

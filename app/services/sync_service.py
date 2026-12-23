@@ -122,18 +122,23 @@ async def run_subscription_sync(
     if fetch is None:
         return _finish(db, run, RUN_SKIPPED, error=f"{adapter.label} 暂不支持订阅同步")
 
-    # 本次同步的条数上限。两个档位是两种意图，不能用同一个上限：
+    # 本次同步的条数上限。两个档位是两种意图：
     # - **增量**（only_new=True，默认）：只关心「从现在开始的新视频」，按设置页的随机
     #   批量区间取一次（照抄抖小云 BatchCount），并受 _SYNC_FETCH_LIMIT 约束。
     # - **全量**（only_new=False）：要往回翻到该来源名下所有视频，用增量那 10~18 条的
-    #   批量只会每次翻到同一页最新内容，永远摸不到老视频，所以直接顶到天花板。
+    #   批量只会每次翻到同一页最新内容，永远摸不到老视频，所以抓取范围直接顶到天花板。
+    # 但「抓取范围大」不等于「一轮全塞进下载队列」：设置页的「每次同步数量」同样决定
+    # 这一轮最多新排多少条下载（照抄抖小云 BatchCount：每轮只下这么多，剩下的等下一轮
+    # 继续补）。否则首次全量会把几百条下载任务一次性灌进队列（实测 NAS 一轮 498 条），
+    # 长时间占满下载通道、把同步任务挤在队列后面。
     full = not subscription.only_new
     from app.core.sync_settings import get_sync_settings, pick_batch_size
 
+    batch = pick_batch_size(get_sync_settings(db))
+    download_budget = batch
     if full:
         fetch_limit = _FULL_FETCH_CEIL
     else:
-        batch = pick_batch_size(get_sync_settings(db))
         fetch_limit = min(batch, _SYNC_FETCH_LIMIT)
     try:
         from app.modules.platform_http import PlatformAuthError, PlatformError, PlatformRateLimitError
@@ -164,6 +169,7 @@ async def run_subscription_sync(
     attempted = 0
     failed = 0
     first_failure = ""
+    downloads_queued = 0
     touched: list[ContentItem] = []
     for item in items:
         attempted += 1
@@ -174,8 +180,14 @@ async def run_subscription_sync(
                 content, is_new = _upsert_content(db, subscription, item)
                 _persist_foundation(db, subscription.platform, "subscription", content, item)
                 _record_metric(db, content, item)
-                if is_new and subscription.auto_download and content.content_type == "video":
+                if (
+                    is_new
+                    and subscription.auto_download
+                    and content.content_type == "video"
+                    and downloads_queued < download_budget
+                ):
                     _ensure_download(db, content, subscription.download_quality)
+                    downloads_queued += 1
         except Exception as exc:  # noqa: BLE001 单条数据错误必须隔离
             failed += 1
             if not first_failure:
@@ -208,10 +220,13 @@ async def run_subscription_sync(
     # 全量 = **该来源名下所有视频都要落到本地**，而不只是"这次抓到的那几条刷新了标题"。
     # 已入库但没下载（历史孤儿内容、下载失败、文件丢了）的视频在这里统一补进下载队列。
     # 增量档不碰这一步：增量的语义就是"从现在开始的新视频"。
+    # 本轮新内容已经用掉的下载额度要扣掉：一轮总共最多排 batch 条，剩下的下一轮继续补。
     queued = 0
     backfill_failed = 0
     if full and subscription.auto_download:
-        queued, backfill_failed = _backfill_downloads(db, subscription)
+        queued, backfill_failed = _backfill_downloads(
+            db, subscription, limit=max(0, download_budget - downloads_queued)
+        )
     notes = [failure_error] if failure_error else []
     if backfill_failed:
         notes.append(f"补下载有 {backfill_failed} 条失败")
@@ -485,14 +500,8 @@ def _ensure_download(db: Session, content: ContentItem, quality: str = "best") -
     content_service.ensure_download(db, content, quality=quality)
 
 
-# 全量补下载一次最多排多少个。全量是"往回翻到全部视频"，一个老博主可能有几百条；
-# 一次全塞进队列会把下载通道占满好几小时（下载是串行 + 随机间隔的）。分批推进，
-# 每轮同步继续补，用户看到的是"越来越全"，而不是队列被瞬间灌爆。
-_BACKFILL_BATCH = 200
-
-
-def _backfill_downloads(db: Session, sub: Subscription) -> tuple[int, int]:
-    """把该订阅名下「已入库但还没有可用文件」的视频重新排进下载队列。
+def _backfill_downloads(db: Session, sub: Subscription, *, limit: int) -> tuple[int, int]:
+    """把该订阅名下「已入库但还没有可用文件」的视频按本轮剩余额度补进下载队列。
 
     全量的承诺是**所有视频都下载**，所以这里不看本次抓到了什么，而是回头查这个
     订阅的全部内容。三种情况都要补：
@@ -501,10 +510,17 @@ def _backfill_downloads(db: Session, sub: Subscription) -> tuple[int, int]:
     - ``download_status`` 是 error / pending（下过但失败、或排了没跑）；
     - 状态写着 done 但 ``video_file`` 为空（文件记录丢了，等于没下）。
 
-    已经在队列里（queued/running）的不重复投递：``enqueue`` 自己的 dedup 会挡住，
-    这里先查一遍是为了把 ``queued`` 计数报准。
+    ``limit`` 是本轮剩余的「每次同步数量」额度（见 ``run_subscription_sync``）：
+    一次全量最多补这么多，其余按最新优先留到下一轮继续补，避免把下载队列瞬间灌爆。
+    额度为 0 直接返回，不查库。
+
+    已经在队列里（queued/running）的不重复投递：在 SQL 里直接排除掉，否则它们会
+    占满 ``limit``（本轮额度），把真正该补的历史条目挤到下一轮。
     """
     from app.models import JobQueue
+
+    if limit <= 0:
+        return 0, 0
 
     content_ids = select(ContentSource.content_id).where(
         ContentSource.subscription_id == sub.id, ContentSource.active.is_(True)
@@ -533,6 +549,11 @@ def _backfill_downloads(db: Session, sub: Subscription) -> tuple[int, int]:
             pending_assets.add(int((payload or {}).get("asset_id")))
         except (TypeError, ValueError):
             continue
+    if pending_assets:
+        broken_asset = and_(
+            broken_asset,
+            or_(MediaAsset.id.is_(None), MediaAsset.id.notin_(pending_assets)),
+        )
 
     rows = db.execute(
         select(ContentItem.id, MediaAsset.id)
@@ -550,7 +571,7 @@ def _backfill_downloads(db: Session, sub: Subscription) -> tuple[int, int]:
             broken_asset,
         )
         .order_by(ContentItem.published_at.desc().nullslast(), ContentItem.id.desc())
-        .limit(_BACKFILL_BATCH)
+        .limit(limit)
     ).all()
 
     queued = 0
