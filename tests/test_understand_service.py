@@ -14,6 +14,7 @@ import os
 import pytest
 
 import app.services.understand_service as svc
+from app.modules import video_signals
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +104,7 @@ def test_run_understand_writes(monkeypatch, session):
     assert u.summary == "s"
     assert u.dimensions == {"product": "裙子"}
     assert u.timeline == [{"t": 1, "event": "展示"}]
-    assert u.prompt_version == "v1:commerce"
+    assert u.prompt_version == "v2:commerce"
     assert u.status == "done"
     assert u.usage == {"video_tokens": 10}
     session.refresh(c)
@@ -112,6 +113,82 @@ def test_run_understand_writes(monkeypatch, session):
     assert c.category_confidence == 0.9
     assert a.understand_status == "done"
     assert a.process_tier == "advanced"
+
+
+def test_run_understand_passes_forensics_to_prompt_and_keeps_old_signals(monkeypatch, session):
+    """P0：确定性镜头取证写进 signals["forensics"]，旧信号键保留，提示词附带取证段落。"""
+    from app.modules import video_forensics
+
+    c, a = _seed(session, duration=12)
+    monkeypatch.setattr(svc, "classify", _fake_classify({"type": "commerce", "confidence": 0.9, "reason": "x", "signals": []}))
+    captured: dict = {}
+
+    async def fake_understand(_path, prompt, **_k):
+        captured["prompt"] = prompt
+        return {"text": '{"summary":"s","dimensions":{}}', "usage": {}, "model": "m", "provider": "qwen"}
+
+    async def fake_signals(_path, duration=None):
+        return video_signals.MediaSignals(duration=12.0, cut_times=[4.0], loud_peaks=[video_signals.TimeRange(3.0, 4.0, 0.5)])
+
+    fake_forensics = {
+        "version": video_forensics.FORENSICS_VERSION,
+        "duration": 12.0,
+        "video_context": {"transcoded": True, "platform": [], "fps": 30.0, "native30": None},
+        "provenance": {"generator": [], "editor": [], "camera": [], "aigc_label": None, "encoder": "Lavf", "transcoded": True},
+        "shots": [
+            {"index": 1, "start": 0.0, "end": 4.0, "duration": 4.0, "transition_in": None,
+             "base": {"label": "live_action", "label_zh": "实拍", "confidence": 0.8, "uncertain": None}},
+            {"index": 2, "start": 4.0, "end": 12.0, "duration": 8.0, "transition_in": "cut",
+             "base": {"label": "uncertain", "label_zh": "不确定", "confidence": 0.5, "uncertain": "证据接近"}},
+        ],
+        "rhythm": {"cut_count": 1, "avg_shot_s": 6.0, "cut_density": 0.083, "bpm": None, "cut_on_beat_ratio": None, "key": None, "reason": "无音轨"},
+        "packaging": {"available": False, "reason": "尚未接入"},
+        "audio": {"available": False, "has_voice": None, "has_bgm": None, "vocal_style": None, "reason": "未接入"},
+        "errors": [],
+    }
+
+    async def fake_collect(_path, **kwargs):
+        captured["forensics_kwargs"] = kwargs
+        return fake_forensics
+
+    monkeypatch.setattr(svc.vision, "understand", fake_understand)
+    monkeypatch.setattr(video_signals, "collect_signals", fake_signals)
+    monkeypatch.setattr(video_forensics, "collect_forensics", fake_collect)
+
+    u = asyncio.run(svc.run_understand(session, a.id))
+
+    assert "【系统镜头取证】" in captured["prompt"]
+    # 制作方式初判准确率不达标（验收兜底）：只喂确定性测量，不把初判标签喂给模型
+    assert "0.0-4.0s" in captured["prompt"] and "入镜转场" in captured["prompt"]
+    assert "实拍" not in captured["prompt"]
+    assert "制作方式分布" not in captured["prompt"]
+    # 旧信号键保持兼容 + 新 forensics 子键
+    assert u.signals["duration"] == 12.0
+    assert u.signals["cut_times"] == [4.0]
+    assert u.signals["forensics"]["version"] == video_forensics.FORENSICS_VERSION
+    assert len(u.signals["forensics"]["shots"]) == 2
+    # 取证复用了信号的切点（12s 片 4s 处切一刀 → 2 个镜头）
+    passed_shots = captured["forensics_kwargs"]["shots"]
+    assert [(s["start"], s["end"]) for s in passed_shots] == [(0.0, 4.0), (4.0, 12.0)]
+
+
+def test_run_understand_forensics_failure_does_not_block(monkeypatch, session):
+    """取证失败只记日志：理解照常完成，signals 里没有 forensics 键。"""
+    from app.modules import video_forensics
+
+    c, a = _seed(session)
+    monkeypatch.setattr(svc, "classify", _fake_classify({"type": "commerce", "confidence": 0.9, "reason": "x", "signals": []}))
+    monkeypatch.setattr(svc.vision, "understand", _fake_understand('{"summary":"s","dimensions":{}}'))
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("取证炸了")
+
+    monkeypatch.setattr(video_forensics, "collect_forensics", boom)
+
+    u = asyncio.run(svc.run_understand(session, a.id))
+    assert u.status == "done"
+    assert u.summary == "s"
+    assert not (u.signals or {}).get("forensics")
 
 
 def test_run_understand_force_category_skips_classify(monkeypatch, session):
@@ -129,7 +206,7 @@ def test_run_understand_force_category_skips_classify(monkeypatch, session):
 
     assert called["classify"] is False
     assert u.category == "drama"
-    assert u.prompt_version == "v1:drama"
+    assert u.prompt_version == "v2:drama"
 
 
 def test_run_understand_classify_failure_falls_back_to_other(monkeypatch, session):

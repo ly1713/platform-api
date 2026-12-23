@@ -48,6 +48,7 @@ from app.modules import (
     prefilter,
     understand_rollup,
     video_chunking,
+    video_forensics,
     video_prepare,
     video_signals,
     vision,
@@ -58,7 +59,7 @@ from app.modules.video_prepare import VideoTooLarge
 logger = logging.getLogger("platform.understand")
 
 _MB = video_prepare.MB
-_PROMPT_VERSION = "v1"
+_PROMPT_VERSION = "v2"
 # 转录送入视频理解的截断长度（理解默认已「看视频」，转录只作补充）。
 _TRANSCRIPT_LIMIT = 2000
 # 封面下载超时（秒）。
@@ -88,6 +89,8 @@ def build_prompt(
     evidence_class: str = "words",
     chunk_note: str = "",
     moments: list[dict] | None = None,
+    forensics: dict | None = None,
+    forensics_span: tuple[float, float] | None = None,
 ) -> str:
     """按类型拼装理解提示词（纯函数）。
 
@@ -104,6 +107,10 @@ def build_prompt(
         chunk_note: 分块说明（这段是原片的哪一段）。缺了它模型会以为自己看到的
             是完整视频，把局部结论写成整体结论。
         moments: 由视听信号融合出的候选片段，作为客观证据给模型参考。
+        forensics: 确定性镜头取证结果（`app.modules.video_forensics`）；有就附在提示词里，
+            只喂确定性测量（切点/转场/节奏/容器线索），制作方式初判只落库作参考字段，
+            不进提示词（分块时按 ``forensics_span`` 只取本段镜头）。
+        forensics_span: 分块时本段在原片里的 ``(start, end)`` 秒；镜头时间会换算成本段相对秒。
     """
     dim_lines = "\n".join(f"- {d['key']}（{d['name']}）：{d['ask']}" for d in dimensions)
     body = (
@@ -139,6 +146,20 @@ def build_prompt(
                 "\n【系统测得的重点时段】以下是 ffmpeg 从音轨与画面测出的高能区间"
                 "（响度/镜头切换/运动量），不是猜测；可作为判断节奏与重点位置的客观依据：\n"
                 + "\n".join(lines)
+            )
+    if forensics:
+        span = forensics_span if isinstance(forensics_span, tuple) and len(forensics_span) == 2 else None
+        block = video_forensics.forensics_prompt_block(
+            forensics,
+            chunk_start=span[0] if span else None,
+            chunk_end=span[1] if span else None,
+        )
+        if block:
+            body += (
+                "\n【系统镜头取证】以下是本地算法对画面/容器做的确定性取证"
+                "（镜头切点、转场、节奏、容器线索；不是模型猜测）。"
+                "可作为描述画面节奏与结构的客观依据：\n"
+                + block
             )
     info = compression or {}
     if info.get("compressed"):
@@ -434,6 +455,7 @@ async def _understand_video(
     evidence: str,
     moments: list[dict],
     call_model,
+    forensics: dict | None = None,
 ) -> tuple[dict, list[dict], dict]:
     """单次理解或「分块理解 + 汇总」。返回 ``(parsed, timeline, usage)``。
 
@@ -451,6 +473,7 @@ async def _understand_video(
             compression=compression,
             evidence_class=evidence,
             moments=moments,
+            forensics=forensics,
         )
         result = await vision.understand(
             inline_path, prompt, provider=provider, call_model=call_model
@@ -482,6 +505,8 @@ async def _understand_video(
             evidence_class=evidence,
             chunk_note=_chunk_note(chunk, total, duration),
             moments=_shift_moments(moments, offset=chunk.start, start=chunk.start, end=chunk.end),
+            forensics=forensics,
+            forensics_span=(chunk.start, chunk.end),
         )
         result = await vision.understand(
             inline_path, prompt, provider=provider, call_model=call_model
@@ -792,6 +817,26 @@ async def run_understand(
             except Exception as exc:  # noqa: BLE001 信号是增强项
                 logger.warning("视听信号采集失败（不影响理解）: %s", exc)
 
+        # ③b 确定性镜头取证（容器线索 + 逐镜画面特征 + 制作方式初判 + 节奏）。
+        # 与视听信号一样是纯本地增强项：失败只记日志，不影响理解主链路。
+        forensics: dict | None = None
+        if s.get("signals_enabled", True):
+            try:
+                preset_shots = (
+                    video_forensics.shots_from_cuts(signals.cut_times, duration)
+                    if signals.cut_times and duration
+                    else None
+                )
+                forensics = await video_forensics.collect_forensics(
+                    video_path,
+                    duration=duration or None,
+                    shots=preset_shots,
+                    transcript_text=transcript_for_prompt,
+                )
+            except Exception as exc:  # noqa: BLE001 取证是增强项
+                logger.warning("镜头取证失败（不影响理解）: %s", exc)
+                forensics = None
+
         # ④ 视频理解：长视频分块，短视频单次
         work_dir = str(workspace.path / "_inline")
         max_mb = float(s.get("video_max_mb", 15))
@@ -820,6 +865,7 @@ async def run_understand(
             evidence=evidence,
             moments=moments,
             call_model=call_model,
+            forensics=forensics,
         )
         summary = parsed.get("summary") if isinstance(parsed.get("summary"), str) else ""
         dims = parsed.get("dimensions") if isinstance(parsed.get("dimensions"), dict) else {}
@@ -838,7 +884,12 @@ async def run_understand(
         existing.low_confidence = low_confidence
         existing.understanding_confidence = understanding_confidence
         existing.evidence_class = evidence
-        existing.signals = signals.as_dict() if signals.duration else None
+        # signals 结构向后兼容：原来只有 ffmpeg 曲线字段，现在多一个 `forensics` 子键
+        # （确定性镜头取证）。读旧数据的代码只认老键，新键缺失也要能正常跑。
+        signals_dict = signals.as_dict() if signals.duration else {}
+        if forensics:
+            signals_dict["forensics"] = forensics
+        existing.signals = signals_dict or None
         existing.moments = moments or None
         existing.chunk_count = len(chunk_plan) or 1
         existing.chunk_plan = [_chunk_dict(c) for c in chunk_plan] or None

@@ -164,7 +164,7 @@ def test_run_breakdown_persists_row(monkeypatch, session):
     assert row.understanding_available is True  # 前置视频理解已完成
     assert row.model == "gw-model"  # 用响应里的 model，而非入参
     # v2：转录改为「只发带时间戳的分段」，并新增截断/低置信标注。
-    assert row.prompt_version == "v2"
+    assert row.prompt_version == "v3"
     assert row.usage == {"total_tokens": 123}
 
 

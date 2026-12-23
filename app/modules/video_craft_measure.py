@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Any
 
 from app.core import proc
+from app.core import video_craft_contract as craft_contract
 from app.core.workspace import JobWorkspace
-from app.modules import video_signals
+from app.modules import video_forensics, video_signals
 
 logger = logging.getLogger("platform.video_craft_measure")
 
@@ -51,6 +52,16 @@ BEAT_MIN_TEMPO_STRENGTH = 0.2
 SCENEDETECT_DETECTOR = "detect-adaptive"
 #: None 表示用检测器默认阈值（detect-adaptive 默认 adaptive_ratio 3.0）。
 SCENEDETECT_THRESHOLD: float | None = None
+#: 测量字典口径版本（进 shot_config / source_hash）：测量字段或取证合并口径变化时递增，
+#: 旧缓存随之失效重算。
+MEASUREMENTS_VERSION = "measure-v2"
+#: 取证转场英文 → 人读中文（与契约层 summarize_shot_forensics 的键一致）。
+_TRANSITION_ZH = {"cut": "硬切", "jump_cut": "跳切", "fade": "淡入淡出"}
+#: 单镜运动量分档（低/中/高）：取证 ``measured.motion`` 是相邻采样帧灰度的
+#: 平均绝对差（0-255 标度，见 video_forensics.aggregate_shot_features）；
+#: 低于 1.5 视为基本静止，高于 6.0 视为激烈运动。
+MOTION_LOW_CUT = 1.5
+MOTION_HIGH_CUT = 6.0
 
 
 # ============================================================
@@ -513,6 +524,92 @@ def _assign_shot_ids(shots: list[dict]) -> list[dict]:
     return out
 
 
+def grade_motion(value: float) -> str:
+    """运动量分档：低 / 中 / 高（纯函数，阈值见 ``MOTION_LOW_CUT`` / ``MOTION_HIGH_CUT``）。"""
+    if value < MOTION_LOW_CUT:
+        return "低"
+    if value < MOTION_HIGH_CUT:
+        return "中"
+    return "高"
+
+
+def map_transition(value: str | None) -> str:
+    """取证转场英文 → 中文；首镜（无入镜转场）标「首镜」，认不出的标「未知」。"""
+    if not value:
+        return "首镜"
+    return _TRANSITION_ZH.get(str(value), "未知")
+
+
+def enrich_shots_with_forensics(shots: list[dict], forensics: dict | None) -> list[dict]:
+    """把取证结果的逐镜判断（制作方式 / 入镜转场 / 运动分级）合并进测量镜头表（纯函数）。
+
+    按起止时间匹配（总误差 ≤ 0.5s 才认，避免错位），匹配不上的镜头保持原样不伪造。
+    返回新列表（不改入参）。写入字段：``production`` / ``production_group`` /
+    ``production_confidence`` / ``production_uncertain`` / ``transition_in`` /
+    ``motion_score`` / ``motion_level`` / ``static_ratio``。
+    """
+    out = [dict(shot) for shot in shots if isinstance(shot, dict)]
+    if not isinstance(forensics, dict):
+        return out
+    fshots = [s for s in (forensics.get("shots") or []) if isinstance(s, dict)]
+    if not fshots:
+        return out
+    used: set[int] = set()
+    for shot in out:
+        try:
+            start = float(shot.get("start", 0.0))
+            end = float(shot.get("end", start))
+        except (TypeError, ValueError):
+            continue
+        best_i: int | None = None
+        best_d: float | None = None
+        for i, fs in enumerate(fshots):
+            if i in used:
+                continue
+            try:
+                fstart = float(fs.get("start", 0.0))
+                fend = float(fs.get("end", fstart))
+            except (TypeError, ValueError):
+                continue
+            dist = abs(fstart - start) + abs(fend - end)
+            if best_d is None or dist < best_d:
+                best_d, best_i = dist, i
+        if best_i is None or best_d is None or best_d > 0.5:
+            continue
+        used.add(best_i)
+        fs = fshots[best_i]
+        base = fs.get("base") if isinstance(fs.get("base"), dict) else {}
+        label_zh = base.get("label_zh") or video_forensics.LABEL_ZH.get(
+            str(base.get("label") or ""), ""
+        )
+        if label_zh:
+            shot["production"] = label_zh
+        if isinstance(base.get("group"), str) and base["group"]:
+            shot["production_group"] = base["group"]
+        if isinstance(base.get("confidence"), (int, float)) and not isinstance(
+            base.get("confidence"), bool
+        ):
+            shot["production_confidence"] = round(float(base["confidence"]), 2)
+        if base.get("uncertain"):
+            shot["production_uncertain"] = True
+        measured = base.get("measured") if isinstance(base.get("measured"), dict) else {}
+        static_ratio = measured.get("static_ratio")
+        if isinstance(static_ratio, (int, float)) and not isinstance(static_ratio, bool):
+            shot["static_ratio"] = round(float(static_ratio), 2)
+        motion = measured.get("motion")
+        if isinstance(motion, (int, float)) and not isinstance(motion, bool):
+            shot["motion_score"] = round(float(motion), 2)
+            shot["motion_level"] = grade_motion(float(motion))
+        raw_transition = fs.get("transition_in")
+        if isinstance(raw_transition, str) and raw_transition:
+            shot["transition_in"] = map_transition(raw_transition)
+        elif len(fshots) > 0 and best_i == 0:
+            shot["transition_in"] = "首镜"
+        elif "transition_in" in fs:
+            shot["transition_in"] = "未知"
+    return out
+
+
 async def collect_measurements(
     video_path: str,
     *,
@@ -626,6 +723,48 @@ async def collect_measurements(
             ),
         }
 
+        # 6) 确定性镜头取证（制作方式 / 入镜转场 / 运动分级）：复用已有镜头表与节拍，
+        #    不重复抽音频（include_audio=False），节拍结果直接并进 rhythm。
+        forensics_block: dict[str, Any] = {"available": False, "reason": "未计算"}
+        try:
+            forensics = await video_forensics.collect_forensics(
+                str(path),
+                duration=duration or None,
+                shots=[{"start": s["start"], "end": s["end"]} for s in shots],
+                transcript_text=transcript_text,
+                work_dir=tmp_dir,
+                include_audio=False,
+            )
+            shots = enrich_shots_with_forensics(shots, forensics)
+            rhythm = dict(forensics.get("rhythm") or {})
+            if isinstance(beat, dict):
+                if beat.get("available"):
+                    rhythm["bpm"] = beat.get("bpm")
+                    rhythm["cut_on_beat_ratio"] = beat.get("cut_on_beat_ratio")
+                    rhythm["audio_available"] = True
+                    rhythm["reason"] = beat.get("reason") or ""
+                elif not rhythm.get("reason"):
+                    rhythm["reason"] = beat.get("reason") or ""
+            forensics_block = {
+                "available": True,
+                "version": forensics.get("version") or video_forensics.FORENSICS_VERSION,
+                "video_context": forensics.get("video_context") or {},
+                "provenance": forensics.get("provenance") or {},
+                "packaging": forensics.get("packaging") or {},
+                "audio": forensics.get("audio") or {},
+                "rhythm": rhythm,
+                "errors": list(forensics.get("errors") or []),
+            }
+            forensics_block.update(craft_contract.summarize_shot_forensics(shots))
+            for err in forensics_block["errors"]:
+                errors.append(f"镜头取证: {err}"[:200])
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 取证是增强项，失败不影响主测量
+            reason = f"镜头取证失败: {exc}"[:200]
+            forensics_block = {"available": False, "reason": reason}
+            errors.append(reason)
+
         return {
             "duration_sec": round(float(duration), 3) if duration else 0.0,
             "fps": meta.get("fps"),
@@ -639,6 +778,7 @@ async def collect_measurements(
             "motion": motion,
             "beat": beat,
             "speech": speech,
+            "forensics": forensics_block,
             "errors": errors,
         }
     finally:

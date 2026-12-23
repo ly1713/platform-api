@@ -126,6 +126,14 @@ def _comments_block(db: Session, content_id: int, limit: int) -> list[dict]:
     return svc._comment_digest(db, content_id, top_n=limit)
 
 
+def _forensics_block(db: Session, asset_id: int) -> dict | None:
+    """确定性镜头取证（理解阶段落库）；老素材没有就返回 None，不伪造。"""
+    row = db.scalar(select(VideoUnderstanding).where(VideoUnderstanding.asset_id == asset_id))
+    signals = row.signals if row is not None and isinstance(row.signals, dict) else {}
+    forensics = signals.get("forensics")
+    return forensics if isinstance(forensics, dict) and forensics else None
+
+
 def _rules_block(
     settings_map: dict, evidence_class: str, transcript_text: str
 ) -> dict:
@@ -235,6 +243,9 @@ def build_packet(
         "transcript": transcript,
         "understanding": understanding,
         "signals": {"moments": svc._moments(db, asset_id)},
+        # 确定性镜头取证（引擎结果，不是模型产出）：外部做 shot_plan 时照这些镜头时间点填，
+        # 并遵守「标注不确定的镜头不得当已确认事实」。老素材没有此键（值为 null）。
+        "forensics": _forensics_block(db, asset_id),
         "comments": _comments_block(db, content.id, comment_limit),
         "rules": _rules_block(
             settings_map,

@@ -160,6 +160,36 @@ def test_build_breakdown_prompt_without_understanding_and_comments():
     assert "abc" in user
 
 
+def test_build_breakdown_prompt_renders_forensics_and_shot_plan_hint():
+    """P1：有镜头取证时提示词附带镜头表与 shot_plan 写作要求；没有时该段为（无）。"""
+    from app.modules.breakdown import build_breakdown_prompt
+
+    forensics = {
+        "version": "forensics-v1",
+        "shots": [
+            {"index": 1, "start": 0.0, "end": 2.4, "duration": 2.4, "transition_in": None,
+             "base": {"label": "live_action", "label_zh": "实拍", "confidence": 0.8, "uncertain": None}},
+            {"index": 2, "start": 2.4, "end": 6.0, "duration": 3.6, "transition_in": "cut",
+             "base": {"label": "uncertain", "label_zh": "不确定", "confidence": 0.5, "uncertain": "证据接近"}},
+        ],
+        "rhythm": {"cut_count": 1, "avg_shot_s": 3.0, "cut_density": 0.167},
+        "provenance": {"generator": [], "editor": ["剪映"], "camera": [], "encoder": "Lavf", "transcoded": True},
+        "video_context": {"transcoded": True},
+    }
+    _, user = build_breakdown_prompt({"title": "T", "forensics": forensics})
+    assert "【确定性镜头取证】" in user
+    assert "0.0-2.4s" in user and "入镜转场" in user
+    # 验收兜底：制作方式初判不进提示词，模型按镜头自行判断（没有依据填「不确定」）
+    assert "实拍" not in user
+    assert "制作方式分布" not in user
+    assert "不确定" in user
+    assert "shot_plan" in user
+    assert "只引用" in user
+
+    _, user2 = build_breakdown_prompt({"title": "T"})
+    assert "【确定性镜头取证】\n（无）" in user2
+
+
 class _GatewayResult:
     def __init__(self, data, *, model="m", usage=None):
         self.data = data

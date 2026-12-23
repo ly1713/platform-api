@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
+from app.core.video_craft_contract import VIDEO_CRAFT_CONTRACT_VERSION
 from app.core.workspace import JobWorkspace
 from app.models import ContentItem, MediaAsset, Transcript, VideoCraftAnalysis
 from app.services import video_craft_service as vcs
@@ -288,7 +289,7 @@ def test_analyze_asset_success_and_cache(session, tmp_path, monkeypatch, env):
     assert row.status == "done", row.error
     assert row.shot_count == 2
     assert row.duration_sec == 30.0
-    assert row.contract_version == "craft-v1"
+    assert row.contract_version == VIDEO_CRAFT_CONTRACT_VERSION
     assert row.model == "fake-video-model"
     assert row.usage == {"total_tokens": 100}
     assert row.routing["video_understanding"] == {"stage": "test", "model": "fake-video-model"}

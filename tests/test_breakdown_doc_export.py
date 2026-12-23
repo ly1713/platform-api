@@ -179,6 +179,30 @@ def test_render_never_crashes_on_partial_report():
     assert "（无结论）" in md
 
 
+def test_render_renders_shot_plan_table():
+    """ext-v2 的镜头计划要落进导出文档；脏数据收进 raw 而不崩。"""
+    from app.services.breakdown_doc import render_breakdown_markdown
+
+    md = render_breakdown_markdown(
+        title="标题",
+        breakdown={
+            "verdict": "结论",
+            "sections": {
+                "shot_plan": [
+                    {"shot_id": "s1", "start": 0.0, "end": 2.4, "production": "实拍",
+                     "role": "钩子", "note": "开场吸睛"},
+                    {"shot_id": "s2", "production": "不确定"},
+                    {"raw": "脏数据"},
+                ]
+            },
+        },
+    )
+    assert "## 镜头计划" in md
+    assert "| s1 | 0.0-2.4s | 实拍 | 钩子 | 开场吸睛 |" in md
+    assert "| s2 | — | 不确定 | — | — |" in md
+    assert "脏数据" in md
+
+
 # ------------------------------------------------------------------
 # 端点
 # ------------------------------------------------------------------

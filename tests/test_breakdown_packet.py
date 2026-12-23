@@ -168,6 +168,28 @@ def test_packet_understanding_carries_uncertainty(session):
     assert und["evidence_class"] == "words"
 
 
+def test_packet_includes_forensics_from_understanding_signals(session):
+    """P1：确定性镜头取证随料包下发；老素材没有该子键时为 null，不伪造。"""
+    from app.models import VideoUnderstanding
+
+    _, a = _seed(session)
+    assert packet_svc.build_packet(session, a.id)["forensics"] is None
+    row = session.query(VideoUnderstanding).filter_by(asset_id=a.id).one()
+    forensics = {
+        "version": "forensics-v1",
+        "shots": [{"index": 1, "start": 0.0, "end": 3.0, "duration": 3.0,
+                   "base": {"label": "live_action", "label_zh": "实拍", "confidence": 0.8}}],
+        "rhythm": {"cut_count": 0},
+    }
+    row.signals = {"duration": 30.0, "forensics": forensics}
+    session.commit()
+    got = packet_svc.build_packet(session, a.id)["forensics"]
+    assert got["version"] == "forensics-v1"
+    assert got["shots"][0]["base"]["label_zh"] == "实拍"
+    # 服务层同一个读取入口：内部提示词与外部料包看到同一份取证
+    assert svc._forensics(session, a.id)["version"] == "forensics-v1"
+
+
 def test_packet_segments_are_raw_not_truncated(session):
     """分段不跟 max_chars 裁剪：按字符切分段会切出不存在的秒数区间。"""
     long_text = "字" * 20

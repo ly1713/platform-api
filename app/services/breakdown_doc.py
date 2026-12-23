@@ -239,6 +239,37 @@ def render_breakdown_markdown(
             lines.append(f"- {_raw_text(pacing_raw)}")
         lines.append("")
 
+    # ---- 镜头计划（模型结合确定性镜头取证给出的逐镜判断）----
+    shot_plan_raw = sections.get("shot_plan")
+    if shot_plan_raw:
+        shot_items = _as_list(shot_plan_raw)
+        if shot_items:
+            lines += [
+                "## 镜头计划",
+                "",
+                "| 镜头 | 时间 | 制作方式 | 作用 | 说明 |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+            for item in shot_items:
+                if not isinstance(item, dict):
+                    lines.append(f"| — | — | — | — | {_raw_text(item)} |")
+                    continue
+                start, end = item.get("start"), item.get("end")
+                if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+                    span = f"{start}-{end}s"
+                else:
+                    span = "—"
+                if "raw" in item and not any(
+                    item.get(k) for k in ("shot_id", "production", "role", "note")
+                ):
+                    lines.append(f"| — | — | — | — | {_raw_text(item['raw'])} |")
+                    continue
+                lines.append(
+                    f"| {item.get('shot_id') or '—'} | {span} | {item.get('production') or '—'} | "
+                    f"{item.get('role') or '—'} | {item.get('note') or '—'} |"
+                )
+            lines.append("")
+
     # ---- 文案 ----
     script_raw = sections.get("script")
     if script_raw:

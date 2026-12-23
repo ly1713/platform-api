@@ -28,6 +28,7 @@ from app.core.hook_criteria import (
     criteria_prompt_block,
     hook_matches_instruction,
 )
+from app.modules import video_forensics
 from app.modules.json_output import parse_json_object
 
 logger = logging.getLogger("platform.breakdown")
@@ -87,6 +88,7 @@ def build_breakdown_prompt(payload: dict) -> tuple[str, str]:
         hook_criteria,     # 爆点判据表（list[{id,name,ask}]，可配置）
         evidence_class,    # words/reaction/visual，决定「该信哪路证据」
         moments,           # 视听信号融合出的候选片段（客观测量，非模型产出）
+        forensics,         # 确定性镜头取证（镜头/制作方式/节奏/转场，非模型产出）
 
     system 提示词优先取 payload["prompt"]（服务层从设置读取，可在线改），否则用内置默认。
     判据表与证据类别**追加**在 system 之后：用户的自定义提示词仍然是最主要的约束，
@@ -153,6 +155,18 @@ def build_breakdown_prompt(payload: dict) -> tuple[str, str]:
         why = "/".join(drivers.keys()) if isinstance(drivers, dict) and drivers else "综合"
         moment_lines.append(f"- {start}-{end}s（{why}，强度 {m.get('score', 0)}）")
 
+    forensics_text = "（无）"
+    forensics = payload.get("forensics")
+    if isinstance(forensics, dict) and forensics:
+        block = video_forensics.forensics_prompt_block(forensics)
+        if block:
+            forensics_text = (
+                block
+                + "\n写 shot_plan 时：镜头时间点以以上取证为准（shot_id 依次用 s1、s2…），"
+                "逐个主要镜头给 production（制作方式）/role（段落作用）/note；"
+                "制作方式没有可靠依据时填「不确定」，不要猜。"
+            )
+
     user = (
         "【作品元数据】\n"
         f"平台：{_fmt(payload.get('platform'))}\n"
@@ -176,6 +190,8 @@ def build_breakdown_prompt(payload: dict) -> tuple[str, str]:
             if moment_lines
             else "（无）"
         )
+        + "\n\n【确定性镜头取证】\n"
+        + forensics_text
         + "\n\n【评论区 Top 摘要】\n"
         + ("\n".join(f"- {c}" for c in comment_lines) if comment_lines else "（无评论摘要）")
     )

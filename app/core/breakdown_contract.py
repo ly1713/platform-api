@@ -23,7 +23,8 @@ from typing import Any
 
 # 契约版本：外部执行方据此判断「我拿到的输入/输出结构是不是我认识的那一版」。
 # 改动字段名、增删必填项都必须递增；只是改说明文字不需要。
-BREAKDOWN_CONTRACT_VERSION = "ext-v1"
+# ext-v2：新增 shot_plan（按镜头给制作方式与作用）、R2 扩到确定性取证数字、新增 R4（不确定镜头）。
+BREAKDOWN_CONTRACT_VERSION = "ext-v2"
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,24 @@ OUTPUT_FIELDS: tuple[OutputField, ...] = (
             "re_engagement_points": [0],
             "emotion_curve": "情绪曲线描述",
         },
+    ),
+    OutputField(
+        key="shot_plan",
+        prompt_literal=(
+            '[{"shot_id": "s1", "start": 0.0, "end": 2.4, '
+            '"production": "实拍/AI生成/3D渲染/代码模板/录屏/其他/不确定", '
+            '"role": "钩子/展开/转折/高潮/CTA/其他", "note": "这个镜头起什么作用"}]'
+        ),
+        example=[
+            {
+                "shot_id": "s1",
+                "start": 0.0,
+                "end": 2.4,
+                "production": "实拍",
+                "role": "钩子",
+                "note": "这个镜头起什么作用",
+            }
+        ],
     ),
     OutputField(
         key="script",
@@ -149,10 +168,18 @@ HARD_RULES: tuple[HardRule, ...] = (
     HardRule(
         id="R2",
         text=(
-            "数字（播放/点赞/相对中位数倍数/互动率）已由系统算好，你**只引用、不重算**，更不许杜撰新数字。"
+            "数字（播放/点赞/相对中位数倍数/互动率，以及镜头数/切点密度/平均镜长/BPM 等镜头取证数字）"
+            "已由系统算好，你**只引用、不重算**，更不许杜撰新数字。"
         ),
     ),
     HardRule(id="R3", text="只输出 JSON，不要解释、不要 Markdown 代码块。"),
+    HardRule(
+        id="R4",
+        text=(
+            "镜头取证里标注「不确定」的镜头不得当作已确认事实，引用时注明不确定；"
+            "没有镜头取证材料时，不要凭空给出精确的镜头时间点。"
+        ),
+    ),
 )
 
 PROMPT_PREAMBLE = (
@@ -210,6 +237,7 @@ FIELD_TYPES: dict[str, str] = {
     "hook": "object",
     "structure": "array<object>",
     "pacing": "object",
+    "shot_plan": "array<object> 每项为 shot_id / start / end / production / role / note",
     "script": "object",
     "psych_triggers": "array<string>",
     "cta": "object",
@@ -239,6 +267,8 @@ def schema_description() -> dict:
             f"hook_matches 最多保留 {MAX_HOOK_MATCHES} 条，缺 criterion 或 evidence 的条目会被丢弃。",
             "材料里没有的信息填 null 或空数组，不要编造。",
             "score 超出 0-100 会被收敛到边界，非法值记 0。",
+            f"shot_plan 最多保留 {MAX_SHOT_PLAN} 条；每条是模型判断（制作方式/段落作用），"
+            "镜头时间点应与料包里的确定性镜头取证一致，标为「不确定」的镜头不要当已确认事实。",
         ],
     }
 
@@ -316,6 +346,8 @@ def truncate_transcript(text: object, limit: int) -> tuple[str, dict]:
 
 # 单条判据命中最多保留多少条。太多意味着模型在凑数，报告的「为什么火」会失焦。
 MAX_HOOK_MATCHES = 12
+# 镜头计划最多保留多少条。长视频镜头可能过百，报告只保留模型判过的主要镜头。
+MAX_SHOT_PLAN = 60
 
 
 def normalize_score(value: object) -> float:
@@ -368,6 +400,58 @@ def _normalize_string_list(value: object) -> list | None:
     return [value]
 
 
+def normalize_shot_plan(value: object) -> list | None:
+    """镜头计划归一：只留对象项，规整已知字段、限长；模型给错类型时保留原文。
+
+    每项字段（都可缺，缺了不补）：
+    ``shot_id`` 字符串、``start``/``end`` 秒数（数字）、``production`` 制作方式、
+    ``role`` 段落作用、``note`` 说明。未知字段原样保留，避免丢模型输出。
+    """
+    import math
+
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return [{"raw": value}]
+    out: list = []
+    for item in value:
+        if not isinstance(item, dict):
+            if item is not None:
+                out.append({"raw": item})
+            continue
+        entry = dict(item)
+        for key, limit in (("shot_id", 40), ("production", 40), ("role", 40), ("note", 300)):
+            raw = entry.get(key)
+            if isinstance(raw, str):
+                entry[key] = raw.strip()[:limit]
+        for key in ("start", "end"):
+            raw = entry.get(key)
+            if isinstance(raw, bool):
+                entry.pop(key, None)
+            elif isinstance(raw, (int, float)):
+                num = float(raw)
+                if math.isfinite(num):
+                    entry[key] = round(num, 2)
+                else:
+                    entry.pop(key, None)
+            elif isinstance(raw, str):
+                try:
+                    num = float(raw.strip())
+                except ValueError:
+                    entry.pop(key, None)
+                    continue
+                if math.isfinite(num):
+                    entry[key] = round(num, 2)
+                else:
+                    entry.pop(key, None)
+            elif raw is not None:
+                entry.pop(key, None)
+        out.append(entry)
+        if len(out) >= MAX_SHOT_PLAN:
+            break
+    return out
+
+
 def normalize_sections(parsed: dict) -> dict:
     """定性板块：归一为已知形状，同时保留模型给错类型时的原文。
 
@@ -381,6 +465,7 @@ def normalize_sections(parsed: dict) -> dict:
         "hook": _normalize_object_section(source.get("hook")),
         "structure": _normalize_structure(source.get("structure")),
         "pacing": _normalize_object_section(source.get("pacing")),
+        "shot_plan": normalize_shot_plan(source.get("shot_plan")),
         "script": _normalize_object_section(source.get("script")),
         "psych_triggers": _normalize_string_list(source.get("psych_triggers")),
         "cta": _normalize_object_section(source.get("cta")),

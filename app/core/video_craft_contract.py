@@ -32,7 +32,9 @@ from app.core.evidence import (
     soft,
 )
 
-VIDEO_CRAFT_CONTRACT_VERSION = "craft-v1"
+# craft-v2：测量块加入确定性镜头取证（逐镜制作方式/运动分级/入镜转场、制作方式占比、
+# 转场分布、容器线索、包装层可用性），渲染格式随之变化，缓存按版本号失效重算。
+VIDEO_CRAFT_CONTRACT_VERSION = "craft-v2"
 
 SHOT_SIZE_VALUES = ("特写", "近景", "中景", "全景", "远景", "其他")
 CAMERA_ANGLE_VALUES = ("平视", "仰拍", "俯拍", "航拍", "第一人称", "其他")
@@ -222,7 +224,11 @@ HARD_RULES: tuple[HardRule, ...] = (
     ),
     HardRule(
         id="R2",
-        text="时长、镜头数、镜头起止、响度、节拍等数字已由后端测量块给出，只引用不重算，禁止新造统计数字。",
+        text=(
+            "时长、镜头数、镜头起止、响度、节拍等数字，以及镜头取证给出的制作方式初判、"
+            "运动分级、入镜转场与占比/分布已由后端测量块给出，只引用不重算，禁止新造统计数字；"
+            "标注「不确定」的镜头不要当已确认事实。"
+        ),
     ),
     HardRule(
         id="R3",
@@ -283,10 +289,74 @@ def build_system_prompt() -> str:
 _SHOT_MID = lambda shot: (float(shot.get("start", 0.0)) + float(shot.get("end", 0.0))) / 2.0  # noqa: E731
 
 
+def summarize_shot_forensics(shots: list[dict]) -> dict:
+    """从镜头表统计制作方式占比 / 入镜转场分布 / 运动分级（纯函数）。
+
+    只读镜头上的取证字段（``production`` / ``production_group`` / ``transition_in`` /
+    ``motion_level`` / ``motion_score``）；缺少字段的镜头跳过，不伪造 0。
+    切片后由 ``slice_measurements`` 重算，保证本段统计与镜头表一致。
+    """
+    production: dict[str, dict] = {}
+    dur_by_prod: dict[str, float] = {}
+    transitions: dict[str, int] = {}
+    motion_levels = {"低": 0, "中": 0, "高": 0}
+    motion_values: list[float] = []
+    total_dur = 0.0
+    for shot in as_list(shots):
+        if not isinstance(shot, dict):
+            continue
+        try:
+            start = float(shot.get("start", 0.0))
+            end = float(shot.get("end", start))
+        except (TypeError, ValueError):
+            continue
+        dur = max(0.0, end - start)
+        total_dur += dur
+        prod = as_str(shot.get("production"))
+        if prod:
+            entry = production.setdefault(prod, {"shot_count": 0})
+            entry["shot_count"] += 1
+            dur_by_prod[prod] = dur_by_prod.get(prod, 0.0) + dur
+        tr = shot.get("transition_in")
+        # 只统计真实转场（首镜无入镜转场、匹配不到的「未知」不计入分布）
+        if isinstance(tr, str) and tr in ("硬切", "跳切", "淡入淡出"):
+            transitions[tr] = transitions.get(tr, 0) + 1
+        level = shot.get("motion_level")
+        if isinstance(level, str) and level in motion_levels:
+            motion_levels[level] += 1
+        mv = as_float(shot.get("motion_score"))
+        if mv is not None:
+            motion_values.append(mv)
+    prod_count = sum(entry["shot_count"] for entry in production.values())
+    if prod_count:
+        for prod, entry in production.items():
+            entry["ratio"] = round(entry["shot_count"] / prod_count, 3)
+            entry["duration_share"] = (
+                round(dur_by_prod.get(prod, 0.0) / total_dur, 3) if total_dur > 0 else None
+            )
+    ordered_prod = dict(sorted(production.items(), key=lambda kv: (-kv[1]["shot_count"], kv[0])))
+    ordered_trans = dict(sorted(transitions.items(), key=lambda kv: (-kv[1], kv[0])))
+    return {
+        "production_share": ordered_prod,
+        "transition_distribution": ordered_trans,
+        "jump_cut_count": transitions.get("跳切", 0),
+        "motion_grade": {
+            "低": motion_levels["低"],
+            "中": motion_levels["中"],
+            "高": motion_levels["高"],
+            "avg_motion": round(sum(motion_values) / len(motion_values), 3) if motion_values else None,
+        },
+    }
+
+
 def slice_measurements(
     measurements: dict, *, chunk_start: float | None = None, chunk_end: float | None = None
 ) -> dict:
-    """按块裁剪镜头表（按镜头中点归属），其余测量字段原样保留。"""
+    """按块裁剪镜头表（按镜头中点归属），其余测量字段原样保留。
+
+    附带镜头取证时，制作方式占比/转场分布/运动分级按**本段镜头**重算——不重算的话
+    模型看到的是全片分布，却只输出本段 shots，统计和镜头表对不上。
+    """
     view = dict(measurements or {})
     shots = [s for s in as_list(view.get("shots")) if isinstance(s, dict)]
     if chunk_start is not None or chunk_end is not None:
@@ -294,6 +364,10 @@ def slice_measurements(
         hi = float(chunk_end) if chunk_end is not None else float("inf")
         shots = [s for s in shots if lo <= _SHOT_MID(s) < hi]
     view["shots"] = shots
+    if isinstance(view.get("forensics"), dict):
+        updated = dict(view["forensics"])
+        updated.update(summarize_shot_forensics(shots))
+        view["forensics"] = updated
     return view
 
 
@@ -329,15 +403,24 @@ def measurements_prompt_block(
         f"- 镜头来源：{as_str(view.get('shot_source')) or '未知'}；全片镜头数："
         f"{len(as_list(m.get('shots')))}；本段镜头数：{len(shots)}"
     )
-    lines.append("- 镜头表（shot_id | 起-止 | 时长）：")
+    lines.append("- 镜头表（shot_id | 起-止 | 时长 | 制作方式初判 | 运动 | 入镜转场）：")
     for shot in shots:
         try:
             start = float(shot.get("start", 0.0))
             end = float(shot.get("end", 0.0))
         except (TypeError, ValueError):
             continue
+        prod = as_str(shot.get("production")) or "未知"
+        conf = as_float(shot.get("production_confidence"))
+        if prod != "未知" and prod != "不确定" and conf is not None:
+            prod_text = f"{prod}({conf:.2f})"
+        else:
+            prod_text = prod
+        motion_level = as_str(shot.get("motion_level")) or "?"
+        transition = as_str(shot.get("transition_in")) or "未知"
         lines.append(
             f"  {as_str(shot.get('shot_id'))} | {start:.2f}-{end:.2f} | {max(0.0, end - start):.2f}s"
+            f" | {prod_text} | 运动{motion_level} | 入镜{transition}"
         )
     if not shots and (chunk_start is not None or chunk_end is not None):
         # 超长镜头横跨整段时，按中点归属本段可能一个镜头都没有（P2.1 实测 671s 视频
@@ -371,6 +454,71 @@ def measurements_prompt_block(
             )
     else:
         lines.append(f"- 节拍：不可用（{as_str(beat.get('reason')) or '未计算'}）")
+    forensic = as_dict(view.get("forensics"))
+    if forensic:
+        if forensic.get("available") is False:
+            lines.append(f"- 镜头取证：不可用（{as_str(forensic.get('reason')) or '未计算'}）")
+        else:
+            prov = as_dict(forensic.get("provenance"))
+            clues: list[str] = []
+            for key, label in (
+                ("generator", "生成器"),
+                ("editor", "剪辑软件"),
+                ("camera", "拍摄设备"),
+            ):
+                values = as_str_list(prov.get(key), limit=4)
+                if values:
+                    clues.append(f"{label} {'/'.join(values)}")
+            encoder = as_str(prov.get("encoder"))
+            if encoder:
+                clues.append(f"编码器 {encoder}")
+            aigc = as_str(prov.get("aigc_label"))
+            if aigc:
+                clues.append(f"容器 AIGC 标识 {aigc}")
+            if clues:
+                lines.append(f"- 容器线索：{'；'.join(clues)}")
+            share = as_dict(forensic.get("production_share"))
+            if share:
+                parts = []
+                for label, info in share.items():
+                    info = as_dict(info)
+                    ratio = as_float(info.get("ratio"))
+                    count = info.get("shot_count")
+                    if ratio is not None and isinstance(count, (int, float)):
+                        parts.append(f"{label} {ratio:.0%}（{int(count)} 镜）")
+                if parts:
+                    lines.append(f"- 制作方式分布（本段）：{'、'.join(parts)}")
+            tdist = as_dict(forensic.get("transition_distribution"))
+            if tdist:
+                tparts = [f"{label} {int(count)} 次" for label, count in tdist.items()]
+                lines.append(
+                    f"- 入镜转场分布（本段）：{'、'.join(tparts)}；"
+                    f"跳切 {int(forensic.get('jump_cut_count') or 0)} 次"
+                )
+            mg = as_dict(forensic.get("motion_grade"))
+            if mg:
+                avg = as_float(mg.get("avg_motion"))
+                lines.append(
+                    f"- 运动分级（本段）：低 {int(mg.get('低') or 0)} 镜 / "
+                    f"中 {int(mg.get('中') or 0)} 镜 / 高 {int(mg.get('高') or 0)} 镜；"
+                    f"平均运动量 {f'{avg:.2f}' if avg is not None else '未知'}"
+                )
+            pkg = as_dict(forensic.get("packaging"))
+            if pkg and pkg.get("available") is False:
+                lines.append(f"- 包装层测量：不可用（{as_str(pkg.get('reason')) or '未接入'}）")
+            rhythm = as_dict(forensic.get("rhythm"))
+            if rhythm:
+                density = as_float(rhythm.get("cut_density"))
+                avg_shot = as_float(rhythm.get("avg_shot_s"))
+                rparts = []
+                if density is not None:
+                    rparts.append(f"切点密度 {density:.2f} 次/秒")
+                if avg_shot is not None:
+                    rparts.append(f"平均镜长 {avg_shot:.2f}s")
+                if rhythm.get("bpm") is not None:
+                    rparts.append(f"BPM {rhythm.get('bpm')}")
+                if rparts:
+                    lines.append(f"- 镜头节奏（全片）：{'；'.join(rparts)}")
     errs = as_str_list(view.get("errors"), limit=5)
     if errs:
         lines.append(f"- 采集异常：{'；'.join(errs)}")

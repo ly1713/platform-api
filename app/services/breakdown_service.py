@@ -40,7 +40,7 @@ from app.services import queries
 
 logger = logging.getLogger("platform.breakdown")
 
-_PROMPT_VERSION = "v2"
+_PROMPT_VERSION = "v3"
 # 分段不再限条数：时间戳是拆解定位钩子/结构的依据，砍掉尾部等于让模型
 # 在「前半段有内容、后半段空白」的材料上写结论。预算由提示词层的字符上限统一控制。
 
@@ -247,6 +247,17 @@ def _moments(db: Session, asset_id: int) -> list[dict]:
     return [m for m in data if isinstance(m, dict)] if isinstance(data, list) else []
 
 
+def _forensics(db: Session, asset_id: int) -> dict | None:
+    """确定性镜头取证（理解阶段写入 ``VideoUnderstanding.signals["forensics"]``）。
+
+    旧数据没有这个子键时返回 None——拆解提示词里那一段整体省略，不影响老素材。
+    """
+    row = db.scalar(select(VideoUnderstanding).where(VideoUnderstanding.asset_id == asset_id))
+    signals = row.signals if row is not None and isinstance(row.signals, dict) else {}
+    forensics = signals.get("forensics")
+    return forensics if isinstance(forensics, dict) and forensics else None
+
+
 def _funnel_config(db: Session) -> dict:
     """漏斗相关配置（存 process_settings，拆解这里只借用三个键）。"""
     from app.core.process_settings import get_process_settings
@@ -336,6 +347,7 @@ def _assemble_payload(
         "hook_criteria": s_criteria,
         "evidence_class": _evidence_class(db, asset.id),
         "moments": _moments(db, asset.id),
+        "forensics": _forensics(db, asset.id),
     }
 
 

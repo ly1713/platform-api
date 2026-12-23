@@ -155,7 +155,30 @@ def test_sections_keep_none_for_missing_fields():
     sections = contract.normalize_sections({})
     assert sections["hook"] is None
     assert sections["structure"] is None
-    assert len(sections) == 8  # 8 个定性板块，不含 hook_matches
+    assert sections["shot_plan"] is None
+    assert len(sections) == 9  # 9 个定性板块（含 ext-v2 shot_plan），不含 hook_matches
+
+
+def test_normalize_shot_plan_keeps_valid_items_and_bounds_fields():
+    items = [
+        {"shot_id": " s1 ", "start": "0", "end": 2.456, "production": "实拍", "role": "钩子", "note": " 开场 "},
+        {"shot_id": "s2", "start": True, "end": "nan", "production": "不确定", "extra": "保留"},
+        {"raw": 1},
+        "字符串项",
+        None,
+    ]
+    out = contract.normalize_shot_plan(items)
+    assert out[0] == {"shot_id": "s1", "start": 0.0, "end": 2.46, "production": "实拍", "role": "钩子", "note": "开场"}
+    # 布尔 start 被丢弃（不是 1.0），非法字符串 end 被丢弃；未知字段原样保留
+    assert out[1] == {"shot_id": "s2", "production": "不确定", "extra": "保留"}
+    assert out[2] == {"raw": 1}
+    assert out[3] == {"raw": "字符串项"}
+    assert len(out) == 4
+    assert contract.normalize_shot_plan("不是数组") == [{"raw": "不是数组"}]
+    assert contract.normalize_shot_plan(None) is None
+    # 上限
+    many = [{"shot_id": f"s{i}"} for i in range(contract.MAX_SHOT_PLAN + 5)]
+    assert len(contract.normalize_shot_plan(many)) == contract.MAX_SHOT_PLAN
 
 
 def test_sections_do_not_drop_bad_types_and_keep_raw():

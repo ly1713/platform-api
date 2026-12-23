@@ -41,7 +41,7 @@ from app.core.video_craft_contract import (
 )
 from app.core.workspace import JobWorkspace
 from app.models import MediaAsset, Transcript, VideoCraftAnalysis, VideoUnderstanding
-from app.modules import video_chunking, video_craft_measure, video_prepare, vision
+from app.modules import video_chunking, video_craft_measure, video_forensics, video_prepare, vision
 from app.modules.json_output import parse_json_object
 from app.services.model_access_service import (
     ModelAccessService,
@@ -94,6 +94,8 @@ def shot_config() -> dict:
         "detector": video_craft_measure.SCENEDETECT_DETECTOR,
         "threshold": video_craft_measure.SCENEDETECT_THRESHOLD,
         "beat_tolerance_sec": video_craft_measure.BEAT_TOLERANCE_SECONDS,
+        "measurements_version": video_craft_measure.MEASUREMENTS_VERSION,
+        "forensics_version": video_forensics.FORENSICS_VERSION,
     }
 
 

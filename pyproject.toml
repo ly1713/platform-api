@@ -19,6 +19,9 @@ dependencies = [
     "beautifulsoup4>=4.12",
     "twscrape>=0.21.1",
     "scenedetect>=0.6.4",
+    # 确定性镜头取证（app/modules/video_forensics.py）直接做帧级 numpy 运算，
+    # 虽然 scenedetect 已经传递依赖 numpy，但直接 import 就该直接声明。
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
