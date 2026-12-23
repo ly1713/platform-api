@@ -1,0 +1,24 @@
+upgrade_started_at=2026-12-23T20:12:05Z
+ Container platform-api-db-1  Running
+ Container platform-api-platform-api-1  Recreate
+ Container platform-api-platform-api-1  Recreated
+ Container platform-api-platform-updater-1  Recreate
+ Container platform-api-platform-worker-1  Recreate
+ Container platform-api-platform-updater-1  Recreated
+ Container platform-api-platform-worker-1  Recreated
+ Container platform-api-db-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Starting
+ Container platform-api-platform-api-1  Started
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-db-1  Waiting
+ Container platform-api-platform-api-1  Waiting
+ Container platform-api-db-1  Healthy
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-updater-1  Starting
+ Container platform-api-platform-api-1  Healthy
+ Container platform-api-platform-worker-1  Starting
+ Container platform-api-platform-worker-1  Started
+ Container platform-api-platform-updater-1  Started
+upgrade_rc=0
+upgrade_finished_at=2026-12-23T20:12:50Z

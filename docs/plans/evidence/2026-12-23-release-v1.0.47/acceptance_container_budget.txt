@@ -1,0 +1,7 @@
+captured_at=2026-12-23T20:13:25Z
+container=platform-api-platform-api-1 image=ghcr.io/ly1713/platform-api:v1.0.47
+command: ssh fnos 'docker exec -i platform-api-platform-api-1 python -' < acceptance_container_budget.py
+{"scenario": "defaults_no_saved_settings", "items": 25, "added": 25, "download_jobs": 15, "expected_batch_range": [10, 18], "ok": true}
+{"scenario": "configured_batch_2", "round1": {"added": 5, "download_jobs": 2}, "round2": {"queued": 2, "download_jobs": 2}, "round3": {"queued": 1, "download_jobs": 1}, "assets_total": 5, "ok": true}
+ALL_OK
+rc=0

@@ -1,0 +1,8 @@
+captured_at=2026-12-23T20:13:33Z
+container=platform-api-platform-api-1 image=ghcr.io/ly1713/platform-api:v1.0.47 (v1.0.47 部署镜像内，用容器默认生产库连接；单事务只读演练，结束 db.rollback())
+command: ssh fnos 'docker exec -i platform-api-platform-api-1 python -' < acceptance_prod_dryrun.py
+resolved_sync_settings: {'interval_min_minutes': 300, 'interval_max_minutes': 360, 'batch_min': 10, 'batch_max': 18, 'download_gap_min_seconds': 2.0, 'download_gap_max_seconds': 10.0}
+pick_batch_size x1000: min=10 max=18
+dry_run_subscription=201 batch=18 queued=18 failed=0 jobs_before=1850 jobs_mid=1868 jobs_after_rollback=1850 assets_before=11116 assets_mid=11134 assets_after_rollback=11116
+DRY_RUN_OK
+rc=0

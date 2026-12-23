@@ -1,0 +1,19 @@
+captured_at=2026-12-23T20:13:18Z
+== version
+{"app_version":"v1.0.47","git_commit":"4b5207091ed7c1a696b2c671a5f1f437082ed0da","build_time":"2026-12-23T19:41:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== containers
+platform-api-db-1|postgres:17-alpine|Up 7 days (healthy)
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.47|Up 10 seconds (health: starting)
+platform-api-platform-api-1|ghcr.io/ly1713/platform-api:v1.0.47|Up 47 seconds (healthy)
+platform-api-platform-updater-1|ghcr.io/ly1713/platform-api-updater:v1.0.47|Up 30 seconds (healthy)
+platform-api-platform-worker-1|ghcr.io/ly1713/platform-api:v1.0.47|Up 31 seconds
+== api error lines since upgrade
+0
+== worker error lines since upgrade
+0
+== updater error lines since upgrade
+0
+== pg idle in transaction
+3
+== alembic_version
+0051

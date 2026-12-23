@@ -1,0 +1,36 @@
+captured_at_utc=2026-12-23T19:41:34Z
+--- containers ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+platform-api-mcp-platform-api-mcp-1 ghcr.io/ly1713/platform-api:v1.0.46 Up 47 minutes (healthy)
+platform-api-platform-updater-1 ghcr.io/ly1713/platform-api-updater:v1.0.46 Up 48 minutes (healthy)
+platform-api-platform-worker-1 ghcr.io/ly1713/platform-api:v1.0.46 Up 48 minutes
+platform-api-platform-api-1 ghcr.io/ly1713/platform-api:v1.0.46 Up 48 minutes (healthy)
+platform-api-db-1 postgres:17-alpine Up 7 days (healthy)
+--- env pin (main) ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+9:PLATFORM_VERSION=v1.0.46
+23:PLATFORM_UPDATER_VERSION=v1.0.46
+--- env pin (mcp) ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+3:PLATFORM_VERSION=v1.0.46
+--- version api (loopback) ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+{"app_version":"v1.0.46","git_commit":"8599af42b90c450e0ae2859bab630fef73efddae","build_time":"2026-12-23T18:33:07Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+--- sync_* system_setting rows ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+--- full-mode subscriptions ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+3|水球泡|douyin|creator|f|t|360|t|t
+--- download job_queue by status ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+done|1420
+error|1
+queued|426
+running|3
+--- sub 3 sync_run latest ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+4659|3|success|500|498|2|0|2026-12-23 19:13:10.355016|2026-12-23 19:16:47.772494
+--- sub 201 missing-asset videos (dry-run candidate) ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+3|0|426
+201|62|0

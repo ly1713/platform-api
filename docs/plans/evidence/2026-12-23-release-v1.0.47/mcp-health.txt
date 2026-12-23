@@ -1,0 +1,12 @@
+captured_at=2026-12-23T20:13:45Z
+== mcp container
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.47|Up 36 seconds (healthy)
+mcp-oauth-gateway|mcp-oauth-gateway:local|Up 2 weeks (healthy)
+== mcp version (host 9101)
+{"app_version":"v1.0.47","git_commit":"4b5207091ed7c1a696b2c671a5f1f437082ed0da","build_time":"2026-12-23T19:41:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+
+== mcp unauth /mcp status
+401
+
+== mcp logs error lines since recreate
+0

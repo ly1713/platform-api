@@ -1,0 +1,55 @@
+captured_at=2026-12-23T19:58:32Z
+== platform-api:v1.0.47
+Name:      ghcr.io/ly1713/platform-api:v1.0.47
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:4f37e4981ca73637ff3ef58603a5c1152334b47b90c0a1758b92617a66190aa3
+           
+Manifests: 
+  Name:        ghcr.io/ly1713/platform-api:v1.0.47@sha256:df575a53e40d3e81b24f0719086c7c51b2b7151002449af678e691fbeaedfea5
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+               
+  Name:        ghcr.io/ly1713/platform-api:v1.0.47@sha256:070c06b25fa6291de4ce0f60208a7875da8c376a865f01ae443759cee93cd2fc
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/arm64
+               
+  Name:        ghcr.io/ly1713/platform-api:v1.0.47@sha256:a29e8fe3f10516724ec9b704a2c13fca44f4cde3e4f494209b21e8d44173db54
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:df575a53e40d3e81b24f0719086c7c51b2b7151002449af678e691fbeaedfea5
+    vnd.docker.reference.type:   attestation-manifest
+               
+  Name:        ghcr.io/ly1713/platform-api:v1.0.47@sha256:5ec406dc956bc1d705fa62fb34189c08681591a777742898a6006c262c6d36e0
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:070c06b25fa6291de4ce0f60208a7875da8c376a865f01ae443759cee93cd2fc
+    vnd.docker.reference.type:   attestation-manifest
+== platform-api-updater:v1.0.47
+Name:      ghcr.io/ly1713/platform-api-updater:v1.0.47
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:2839606cee9fcba03be9a021b614e0caef311719846a7f279684e3f0bd14a59c
+           
+Manifests: 
+  Name:        ghcr.io/ly1713/platform-api-updater:v1.0.47@sha256:727b4eac57bacf6a0cb456c5b6dbc4529246e1560f73954b31a4bdbb7ac0ce13
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+               
+  Name:        ghcr.io/ly1713/platform-api-updater:v1.0.47@sha256:d4074fd3225112c0e747e8c6d92244c7db67322d8e2735c2b73bd54406eef5a6
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/arm64
+               
+  Name:        ghcr.io/ly1713/platform-api-updater:v1.0.47@sha256:8dd14d1569b61f0ca3346d582741d37f41a23cb79f5d24b26b785a91edcda23e
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:727b4eac57bacf6a0cb456c5b6dbc4529246e1560f73954b31a4bdbb7ac0ce13
+    vnd.docker.reference.type:   attestation-manifest
+               
+  Name:        ghcr.io/ly1713/platform-api-updater:v1.0.47@sha256:ec47985a0a1fe5eb8ab830d6cfd4ef31506e869658401a02cc1d7d1e14461d37
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:d4074fd3225112c0e747e8c6d92244c7db67322d8e2735c2b73bd54406eef5a6
+    vnd.docker.reference.type:   attestation-manifest

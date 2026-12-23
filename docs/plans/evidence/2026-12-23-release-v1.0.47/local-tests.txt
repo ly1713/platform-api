@@ -1,0 +1,10 @@
+captured_at_utc=2026-12-23T19:42:12Z
+commit=4b5207091ed7c1a696b2c671a5f1f437082ed0da tag=v1.0.47
+$ .venv/bin/python -m pytest tests/test_download_scope_full_vs_incremental.py tests/test_sync_settings.py tests/test_sync_settings_api.py -q
+.........................................                                [100%]
+41 passed in 8.01s
+--- full suite (run before commit, same tree) ---
+$ .venv/bin/python -m pytest tests/ -q
+tests/test_workflow_engine.py::test_failed_understand_does_not_set_shared_asset_error
+2576 passed, 2 skipped, 101318 warnings in 481.04s (0:08:01)
+EXIT:0

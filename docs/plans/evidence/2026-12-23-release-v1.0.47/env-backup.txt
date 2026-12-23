@@ -1,0 +1,14 @@
+backed_up_at=2026-12-23T19:43:21Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+-rwxr-xr-x 1 ztb Users 1439 Dec 24 02:50 .env
+-rwxr-xr-x 1 ztb Users 1439 Dec 24 02:50 .env.bak-v1.0.47-20261223T194321Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+-rwx------ 1 ztb Users 204 Dec 24 02:50 .env
+-rwx------ 1 ztb Users 204 Dec 24 02:50 .env.bak-v1.0.47-20261223T194321Z
+--- old values (main) ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+PLATFORM_VERSION=v1.0.46
+PLATFORM_UPDATER_VERSION=v1.0.46
+--- old values (mcp) ---
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+PLATFORM_VERSION=v1.0.46

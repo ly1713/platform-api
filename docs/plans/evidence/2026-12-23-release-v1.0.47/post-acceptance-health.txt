@@ -1,0 +1,42 @@
+captured_at=2026-12-23T20:13:57Z
+== version (main 9100)
+{"app_version":"v1.0.47","git_commit":"4b5207091ed7c1a696b2c671a5f1f437082ed0da","build_time":"2026-12-23T19:41:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+
+== version (mcp 9101)
+{"app_version":"v1.0.47","git_commit":"4b5207091ed7c1a696b2c671a5f1f437082ed0da","build_time":"2026-12-23T19:41:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+
+== containers
+platform-api-db-1|postgres:17-alpine|Up 7 days (healthy)
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.47|Up 49 seconds (healthy)
+platform-api-platform-api-1|ghcr.io/ly1713/platform-api:v1.0.47|Up About a minute (healthy)
+platform-api-platform-updater-1|ghcr.io/ly1713/platform-api-updater:v1.0.47|Up About a minute (healthy)
+platform-api-platform-worker-1|ghcr.io/ly1713/platform-api:v1.0.47|Up About a minute
+== log error lines since upgrade (api/worker/updater/mcp)
+platform-api-platform-api-1=0
+platform-api-platform-worker-1=0
+platform-api-platform-updater-1=0
+platform-api-mcp-platform-api-mcp-1=0
+== download job_queue by status
+done|1482
+error|1
+queued|364
+running|3
+== latest sync_run by id
+4664|117|success|16|16|0|2026-12-23 19:15:20.437721|2026-12-23 19:15:35.641038
+4663|577|success|18|18|0|2026-12-23 19:15:10.173163|2026-12-23 19:15:20.219423
+4662|583|success|18|18|0|2026-12-23 19:14:58.511882|2026-12-23 19:15:09.973667
+4661|539|success|16|9|0|2026-12-23 19:14:42.646907|2026-12-23 19:14:58.383378
+4660|228|success|16|0|0|2026-12-23 19:14:25.107367|2026-12-23 19:14:42.536036
+== sync_* system_setting rows (expect none)
+== alembic_version / pg idle in transaction
+0051
+3
+== worker log: startup + first minutes (filtered)
+2026-12-23 20:13:06,066 INFO platform.worker 启动回收卡死任务 4 个
+2026-12-23 20:13:06,917 INFO platform.worker 处理任务 #8393 transcribe (第 2 次)
+2026-12-23 20:13:07,410 INFO platform.worker 处理任务 #8897 download (第 2 次)
+2026-12-23 20:13:08,711 INFO platform.worker 处理任务 #8900 download (第 2 次)
+2026-12-23 20:13:08,900 INFO platform.worker 处理任务 #8902 download (第 2 次)
+2026-12-23 20:13:21,466 INFO platform.transcription 加载 whisper 模型 medium（本地缓存 /data/whisper-models/models--Systran--faster-whisper-medium/snapshots/08e178d48790749d25932bbc082711ddcfdfbc4f, device=cpu compute=int8）
+2026-12-23 20:13:44,739 INFO platform.worker 处理任务 #8903 download (第 1 次)
+2026-12-23 20:13:50,625 INFO faster_whisper Detected language 'zh' with probability 1.00

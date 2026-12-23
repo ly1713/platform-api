@@ -1,0 +1,18 @@
+captured_at=2026-12-23T20:14:09Z
+== local temp files
+ls: 无法访问 '/tmp/ci-v1047-watch.log': 没有那个文件或目录
+ls: 无法访问 '/tmp/v1047-backup.log': 没有那个文件或目录
+ls: 无法访问 '/tmp/ci-run-v1047.json': 没有那个文件或目录
+ls: 无法访问 '/tmp/release-v1047.json': 没有那个文件或目录
+ls: 无法访问 '/tmp/pytest-platform-api.log': 没有那个文件或目录
+== container temp dirs (acceptance_container_budget.py SQLite)
+rm -rf /tmp/acc-sync-budget-* -> cleaned (verified with ls: no such file)
+ls: cannot access '/tmp/acc-sync-budget-*': No such file or directory
+== NAS env backups
+-rwx------ 1 ztb Users  204 Dec 24 02:50 /vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.47-20261223T194321Z
+-rwxr-xr-x 1 ztb Users 1439 Dec 24 02:50 /vol1/1000/docker/platform-api/src/.env.bak-v1.0.47-20261223T194321Z
+== no temporary admin token / no config change
+No temporary admin token was created and no system_setting changed; sync-settings HTTP GET with auth was not called (defaults verified inside deployed image via get_sync_settings / pick_batch_size).
+== sync_* system_setting rows after acceptance (expect empty)
+== pre-upgrade backup kept on NAS
+-rw------- 1 root root 2085523694 Dec 24 03:49 /vol1/docker/volumes/platform-api_platform-backups/_data/backup-v1.0.46-20261223T194326Z.tar.gz

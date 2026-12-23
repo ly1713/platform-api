@@ -1,0 +1,34 @@
+backup_started_at=2026-12-23T19:43:16Z
+{"ok": true, "path": "/backups/backup-v1.0.46-20261223T194326Z.tar.gz"}
+backup_finished_at=2026-12-23T19:49:29Z
+EXIT:0
+-rw------- 1 root root 2085523694 Dec 24 03:49 /vol1/docker/volumes/platform-api_platform-backups/_data/backup-v1.0.46-20261223T194326Z.tar.gz
+-rw-r--r-- 1 root root        105 Dec 24 03:49 /vol1/docker/volumes/platform-api_platform-backups/_data/backup-v1.0.46-20261223T194326Z.tar.gz.sha256
+--- sha256sum -c ---
+backup-v1.0.46-20261223T194326Z.tar.gz: OK
+rc=0
+--- members ---
+manifest.json
+db.dump
+data.tar.gz
+--- manifest ---
+{
+  "version": "v1.0.46",
+  "created_at": "20261223T194326Z",
+  "database": "postgresql",
+  "db_file": "db.dump",
+  "includes": [
+    "db.dump",
+    "data.tar.gz"
+  ],
+  "checksums": {
+    "db.dump": "95e9bca3c38e456f8577aee6011fa4b55a357751f7259683432b5b420bf45c7c",
+    "data.tar.gz": "97fbaa626ae132156231b02b1f05ae73c8fcc211e009423d61eb8942ef1c3b66"
+  },
+  "members": [
+    "manifest.json",
+    "db.dump",
+    "data.tar.gz"
+  ]
+}
+
