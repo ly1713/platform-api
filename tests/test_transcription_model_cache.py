@@ -192,3 +192,14 @@ def test_load_model_remembered_error_raises_fast(monkeypatch, fresh_model_state)
     with pytest.raises(RuntimeError, match="previous failure"):
         t._load_model("medium", "cpu")
     assert t._model_loader is None
+
+
+def test_resolve_local_model_path_falls_back_without_faster_whisper(monkeypatch, tmp_path):
+    """测试/快速环境没装 faster_whisper 时，标准模型名也要能命中本地缓存。"""
+    import app.modules.transcription as t
+
+    cache_root = tmp_path / "cache"
+    snap = _make_snapshot(cache_root, "Systran/faster-whisper-medium")
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    monkeypatch.setitem(sys.modules, "faster_whisper.utils", None)
+    assert t._resolve_local_model_path("medium", cache_root) == str(snap)

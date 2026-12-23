@@ -116,6 +116,32 @@ def _model_cache_root() -> Path:
     return Path(settings.data_dir) / "whisper-models"
 
 
+#: 内置的模型名 → HF repo 映射，与 faster_whisper.utils._MODELS 同步。
+#: 本模块在快速/测试环境可能没装 faster_whisper（可选 extra），不能把解析本地缓存
+#: 好模型的能力绑死在它可导入上——那样缓存里明明有模型仍会走网络下载。
+_BUILTIN_MODEL_REPOS = {
+    "tiny.en": "Systran/faster-whisper-tiny.en",
+    "tiny": "Systran/faster-whisper-tiny",
+    "base.en": "Systran/faster-whisper-base.en",
+    "base": "Systran/faster-whisper-base",
+    "small.en": "Systran/faster-whisper-small.en",
+    "small": "Systran/faster-whisper-small",
+    "medium.en": "Systran/faster-whisper-medium.en",
+    "medium": "Systran/faster-whisper-medium",
+    "large-v1": "Systran/faster-whisper-large-v1",
+    "large-v2": "Systran/faster-whisper-large-v2",
+    "large-v3": "Systran/faster-whisper-large-v3",
+    "large": "Systran/faster-whisper-large-v3",
+    "distil-large-v2": "Systran/faster-distil-whisper-large-v2",
+    "distil-medium.en": "Systran/faster-distil-whisper-medium.en",
+    "distil-small.en": "Systran/faster-distil-whisper-small.en",
+    "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+    "distil-large-v3.5": "distil-whisper/distil-large-v3.5-ct2",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+    "turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+}
+
+
 def _resolve_local_model_path(model_name: str, cache_root: Path) -> str | None:
     """在缓存目录里找已下载好的模型快照目录；没有返回 None（需要下载）。
 
@@ -131,8 +157,10 @@ def _resolve_local_model_path(model_name: str, cache_root: Path) -> str | None:
         from faster_whisper.utils import _MODELS
 
         repo_id = _MODELS.get(model_name)
-    except Exception:  # noqa: BLE001 映射表拿不到就按原样试
+    except Exception:  # noqa: BLE001 映射表拿不到就用内置表
         repo_id = None
+    if not repo_id:
+        repo_id = _BUILTIN_MODEL_REPOS.get(model_name)
     if not repo_id and "/" in model_name:
         repo_id = model_name
     if not repo_id:
