@@ -1,0 +1,210 @@
+{
+ "asset_id": 9063,
+ "status": "done",
+ "score": 88.0,
+ "verdict": "通过‘你的宽带正在被陌生人使用’这一反常识痛点，结合ASN/BGP等硬核技术科普，精准击中用户对隐私和免费软件的焦虑，实现了高收藏与分享。",
+ "sections": {
+  "hook": {
+   "first_line": "你用的代理IP可能来自别人家的路由器...这些IP,它很可能来自某个正在家里看电视的家庭,或者是正在睡觉的德国老哥的宽带路由器里。",
+   "first_frame": null,
+   "hook_type": "痛点直呼",
+   "why": "直接打破观众对‘购买服务’的认知，暗示观众自己可能也是受害者（肉鸡），利用隐私泄露的恐惧和具体的生活场景（看电视、睡觉）制造强烈的代入感和好奇缺口。"
+  },
+  "structure": [
+   {
+    "segment": "0-29s",
+    "role": "钩子",
+    "summary": "抛出核心悬念：代理IP可能来自家庭宽带，甚至是你家的路由器正在被陌生人使用。"
+   },
+   {
+    "segment": "29-49s",
+    "role": "展开",
+    "summary": "铺垫基础概念：区分静态/动态IP，为后续解释住宅IP做逻辑准备。"
+   },
+   {
+    "segment": "49-1:59s",
+    "role": "展开",
+    "summary": "核心论证：通过ASN（自治系统号）公开数据，证明机房IP易被风控识别，而住宅IP因ASN真实难以察觉。"
+   },
+   {
+    "segment": "1:59-3:04s",
+    "role": "高潮",
+    "summary": "揭秘来源：揭露P2P软件/免费APP通过SDK劫持用户宽带作为代理节点，点明‘你免费用服务，代价是宽带被卖’。"
+   },
+   {
+    "segment": "3:04-4:05s",
+    "role": "展开",
+    "summary": "进阶揭秘：讲解ASN伪装（BGP宣告）及TCP指纹风控，展示猫鼠游戏的技术细节。"
+   },
+   {
+    "segment": "4:05-5:15s",
+    "role": "CTA",
+    "summary": "商业模式总结与行动建议：指出跨境电商和爬虫是买单方，建议观众检查免费软件协议，避免成为肉鸡。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "0-29s: 场景化描述（德国老哥、看电视）",
+    "49-1:59s: 引入具体数据（AS4134, AS37963）增强可信度",
+    "1:59-3:04s: 情绪转折，从理性分析转为‘灰色地带’揭秘",
+    "3:04-4:05s: 技术细节密集输出（BGP, TCP指纹）"
+   ],
+   "re_engagement_points": [
+    180,
+    270
+   ],
+   "emotion_curve": "悬疑引入 -> 理性科普（平稳） -> 惊讶/被背叛感（P2P劫持，高能区） -> 敬畏/复杂（技术博弈） -> 警示/行动（结尾）"
+  },
+  "script": {
+   "reusable_phrases": [
+    "你以为...其实...",
+    "翻译成人话就是...",
+    "关键来了...",
+    "这就是所谓的...的真实来源"
+   ],
+   "money_lines": [
+    "你免费用了人家的服务，代价是你的宽带，被人拿去卖钱了。",
+    "你在上一些网站的时候...你自己无形中成了人家的中软站（肉鸡）。",
+    "机房IP便宜，毛钱一个，那一用就废。"
+   ]
+  },
+  "psych_triggers": [
+   "损失厌恶",
+   "隐私焦虑",
+   "反常识",
+   "掌控感缺失"
+  ],
+  "cta": {
+   "type": "行动建议+隐性关注",
+   "placement": "结尾（4:52-5:15）"
+  },
+  "blueprint": [
+   "1. 选题：寻找一个用户日常使用但不知情的‘隐形成本’（如流量、隐私、电量）。",
+   "2. 钩子：用具体且略带荒诞的场景（如德国老哥路由器）描述这个隐形成本，制造反差。",
+   "3. 逻辑链：先给概念定义（A vs B），再给出一个‘公开可查’的证据（如ASN号、协议条款）证明B比A更隐蔽/危险。",
+   "4. 揭秘：揭露中间商或技术原理如何偷换概念，点出用户是‘免费劳动力’。",
+   "5. 升华：从个人痛点上升到行业猫鼠游戏，最后给出一个低成本的个人防御建议（看协议、别乱装软件）。"
+  ],
+  "replication_tips": [
+   "口播节奏要快，技术名词（ASN, BGP）必须紧跟一句‘人话’解释，避免劝退小白。",
+   "利用‘德国老哥’、‘洗衣机’等具象化物体来指代抽象的IP节点，增加趣味性。",
+   "评论区运营重点回复‘国内是否有公网IP’等高频疑问，可作为下一条视频的选题（如：为什么你的宽带没有公网IP）。"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "hook",
+    "evidence": "你用的代理IP可能来自别人家的路由器...正在睡觉的德国老哥的宽带路由器里。",
+    "segment": "0-29s"
+   },
+   {
+    "criterion": "opinion_bomb",
+    "evidence": "你免费用了人家的服务，代价是你的宽带，被人拿去卖钱了。",
+    "segment": "2:33-2:50"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "每个IP属于哪一个ASN,这是公开信息...把全球IP一段和ASN的对应关系整理得清清楚楚，而且都是免费开放的。",
+    "segment": "1:10-1:31"
+   },
+   {
+    "criterion": "practical",
+    "evidence": "下次你免费装软件的时候记得看一眼用户协议,还有不要随随便便下一些小的软件往手机上。",
+    "segment": "4:52-5:15"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "质疑国内宽带是否有公网IP",
+   "智能家居设备（冰箱/洗衣机）是否也是肉鸡",
+   "对P2P模式的调侃与无奈"
+  ],
+  "controversies": [
+   "‘纯原生住宅’的定义争议",
+   "免费服务与隐私交换是否公平"
+  ],
+  "questions": [
+   "中国大多数宽带连公网IP都没有，怎么搞代理IP?",
+   "有推荐的住宅ip吗？",
+   "冰箱带Wi-Fi 是不是也会被攻击啊？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 1606,
+  "comment": 89,
+  "favorite": 910,
+  "share": 274,
+  "median_play": 0.0,
+  "median_like": 982.0,
+  "play_vs_median": 0.0,
+  "like_vs_median": 1.6354378818737272,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "qwen3.8-27b-uncensored",
+ "prompt_version": "v2",
+ "usage": {
+  "completion_tokens": 1638,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 4226,
+  "prompt_tokens": 4226,
+  "total_tokens": 5864
+ },
+ "created_at": "2026-10-13T03:52:14.085753",
+ "produced_by": "internal",
+ "contract_version": "ext-v1",
+ "pipeline": {
+  "run_id": 5482,
+  "asset_id": 9063,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T00:54:50.197517",
+  "finished_at": "2026-12-23T00:58:51.857664",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T00:54:50.213488"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T00:54:50.211696"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8195,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T00:54:51.089648",
+    "finished_at": "2026-12-23T00:58:51.848259"
+   }
+  ]
+ }
+}

@@ -1,0 +1,1578 @@
+{
+ "9063": {
+  "before": {
+   "contract": "ext-v1",
+   "prompt": "v2",
+   "score": 88.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 0,
+   "pacing": {
+    "pattern_interrupts": [
+     "0-29s: 场景化描述（德国老哥、看电视）",
+     "49-1:59s: 引入具体数据（AS4134, AS37963）增强可信度",
+     "1:59-3:04s: 情绪转折，从理性分析转为‘灰色地带’揭秘",
+     "3:04-4:05s: 技术细节密集输出（BGP, TCP指纹）"
+    ],
+    "re_engagement_points": [
+     180,
+     270
+    ],
+    "emotion_curve": "悬疑引入 -> 理性科普（平稳） -> 惊讶/被背叛感（P2P劫持，高能区） -> 敬畏/复杂（技术博弈） -> 警示/行动（结尾）"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "structure"
+   ],
+   "duration_s": null
+  },
+  "after": {
+   "contract": "ext-v2",
+   "prompt": "v3",
+   "score": 85.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 15,
+   "pacing": {
+    "pattern_interrupts": [
+     "每20-30秒切换一个技术概念或论证层级（从IP分类到ASN，再到P2P劫持，最后到TCP指纹）",
+     "使用“想象一下”、“关键来了”、“翻译成人话”等口语化连接词重置注意力"
+    ],
+    "re_engagement_points": [
+     119,
+     150,
+     270
+    ],
+    "emotion_curve": "从开头的悬念好奇，到中段的理性解密，在揭露“用户被劫持”时达到情绪峰值（焦虑/惊讶），最后以猫鼠游戏的对抗感和实用建议收尾。"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "shot_plan",
+    "structure"
+   ],
+   "shot_plan_production": {
+    "实拍": 1,
+    "实拍/不确定": 14
+   },
+   "shot_plan": [
+    {
+     "shot_id": "s1",
+     "start": 0.0,
+     "end": 20.1,
+     "production": "实拍",
+     "role": "钩子",
+     "note": "口播引入核心反常识观点，建立博主信任感。"
+    },
+    {
+     "shot_id": "s2",
+     "start": 20.1,
+     "end": 33.1,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "切入静态/动态IP概念，可能伴随图表辅助。"
+    },
+    {
+     "shot_id": "s3",
+     "start": 33.1,
+     "end": 49.1,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "定义机房IP与住宅IP，引出ASN概念。"
+    },
+    {
+     "shot_id": "s4",
+     "start": 49.1,
+     "end": 91.0,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "详解ASN机制，对比电信与AWS的ASN，解释风控拦截原理。此镜头较长（约42秒），可能包含屏幕录制或图表演示。"
+    },
+    {
+     "shot_id": "s5",
+     "start": 91.0,
+     "end": 119.2,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "揭示住宅IP来源之一：二级代理批发。"
+    },
+    {
+     "shot_id": "s6",
+     "start": 119.2,
+     "end": 125.2,
+     "production": "实拍/不确定",
+     "role": "转折",
+     "note": "短镜头过渡，引出“灰色地带”话题。"
+    },
+    {
+     "shot_id": "s7",
+     "start": 125.2,
+     "end": 163.1,
+     "production": "实拍/不确定",
+     "role": "高潮",
+     "note": "重点揭露P2P代理与SDK嵌入，解释用户设备沦为中转节点的逻辑。"
+    },
+    {
+     "shot_id": "s8",
+     "start": 163.1,
+     "end": 170.2,
+     "production": "实拍/不确定",
+     "role": "转折",
+     "note": "强调反向风险：自家宽带被陌生人使用。"
+    },
+    {
+     "shot_id": "s9",
+     "start": 170.2,
+     "end": 189.9,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "转入BGP伪装技术，解释机房IP如何冒充住宅IP。"
+    },
+    {
+     "shot_id": "s10",
+     "start": 189.9,
+     "end": 209.7,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "指出BGP伪装的破绽：路由路径暴露。"
+    },
+    {
+     "shot_id": "s11",
+     "start": 209.7,
+     "end": 210.6,
+     "production": "实拍/不确定",
+     "role": "其他",
+     "note": "极短镜头（约1秒），可能是转场或强调音效点。"
+    },
+    {
+     "shot_id": "s12",
+     "start": 210.6,
+     "end": 232.9,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "引入TCP指纹检测，解释TTL、窗口大小等特征。"
+    },
+    {
+     "shot_id": "s13",
+     "start": 232.9,
+     "end": 283.9,
+     "production": "实拍/不确定",
+     "role": "展开",
+     "note": "说明高端代理的内核级模拟手段，总结猫鼠游戏。此镜头最长（约51秒），可能包含详细的技术对比演示。"
+    },
+    {
+     "shot_id": "s14",
+     "start": 283.9,
+     "end": 287.2,
+     "production": "实拍/不确定",
+     "role": "CTA",
+     "note": "过渡到商业模式分析。"
+    },
+    {
+     "shot_id": "s15",
+     "start": 287.2,
+     "end": 314.0,
+     "production": "实拍/不确定",
+     "role": "CTA",
+     "note": "简述计费模式与买单方，最后给出实用建议（看用户协议）。"
+    }
+   ]
+  },
+  "forensics": {
+   "version": "forensics-v1",
+   "shots": 15,
+   "rhythm": {
+    "cut_count": 14,
+    "avg_shot_s": 20.93,
+    "cut_density": 0.045,
+    "bpm": 133.93,
+    "cut_on_beat_ratio": null,
+    "key": "B minor",
+    "audio_available": true,
+    "reason": "未检测到稳定节拍（节奏强度 0.006 < 0.2）"
+   },
+   "errors": [],
+   "alignment_exact": false,
+   "forensics_bounds": [
+    [
+     0.0,
+     20.13
+    ],
+    [
+     20.13,
+     33.13
+    ],
+    [
+     33.13,
+     49.13
+    ],
+    [
+     49.13,
+     90.97
+    ],
+    [
+     90.97,
+     119.2
+    ],
+    [
+     119.2,
+     125.17
+    ],
+    [
+     125.17,
+     163.07
+    ],
+    [
+     163.07,
+     170.17
+    ],
+    [
+     170.17,
+     189.93
+    ],
+    [
+     189.93,
+     209.73
+    ],
+    [
+     209.73,
+     210.57
+    ],
+    [
+     210.57,
+     232.87
+    ],
+    [
+     232.87,
+     283.93
+    ],
+    [
+     283.93,
+     287.2
+    ],
+    [
+     287.2,
+     314.0
+    ]
+   ],
+   "shot_plan_bounds": [
+    [
+     0.0,
+     20.1
+    ],
+    [
+     20.1,
+     33.1
+    ],
+    [
+     33.1,
+     49.1
+    ],
+    [
+     49.1,
+     91.0
+    ],
+    [
+     91.0,
+     119.2
+    ],
+    [
+     119.2,
+     125.2
+    ],
+    [
+     125.2,
+     163.1
+    ],
+    [
+     163.1,
+     170.2
+    ],
+    [
+     170.2,
+     189.9
+    ],
+    [
+     189.9,
+     209.7
+    ],
+    [
+     209.7,
+     210.6
+    ],
+    [
+     210.6,
+     232.9
+    ],
+    [
+     232.9,
+     283.9
+    ],
+    [
+     283.9,
+     287.2
+    ],
+    [
+     287.2,
+     314.0
+    ]
+   ],
+   "alignment_exact_01s": true,
+   "forensics_bounds_01": [
+    [
+     0.0,
+     20.1
+    ],
+    [
+     20.1,
+     33.1
+    ],
+    [
+     33.1,
+     49.1
+    ],
+    [
+     49.1,
+     91.0
+    ],
+    [
+     91.0,
+     119.2
+    ],
+    [
+     119.2,
+     125.2
+    ],
+    [
+     125.2,
+     163.1
+    ],
+    [
+     163.1,
+     170.2
+    ],
+    [
+     170.2,
+     189.9
+    ],
+    [
+     189.9,
+     209.7
+    ],
+    [
+     209.7,
+     210.6
+    ],
+    [
+     210.6,
+     232.9
+    ],
+    [
+     232.9,
+     283.9
+    ],
+    [
+     283.9,
+     287.2
+    ],
+    [
+     287.2,
+     314.0
+    ]
+   ],
+   "shot_plan_bounds_01": [
+    [
+     0.0,
+     20.1
+    ],
+    [
+     20.1,
+     33.1
+    ],
+    [
+     33.1,
+     49.1
+    ],
+    [
+     49.1,
+     91.0
+    ],
+    [
+     91.0,
+     119.2
+    ],
+    [
+     119.2,
+     125.2
+    ],
+    [
+     125.2,
+     163.1
+    ],
+    [
+     163.1,
+     170.2
+    ],
+    [
+     170.2,
+     189.9
+    ],
+    [
+     189.9,
+     209.7
+    ],
+    [
+     209.7,
+     210.6
+    ],
+    [
+     210.6,
+     232.9
+    ],
+    [
+     232.9,
+     283.9
+    ],
+    [
+     283.9,
+     287.2
+    ],
+    [
+     287.2,
+     314.0
+    ]
+   ]
+  }
+ },
+ "9014": {
+  "before": {
+   "contract": "ext-v1",
+   "prompt": "v2",
+   "score": 85.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 0,
+   "pacing": {
+    "pattern_interrupts": [
+     "每30-45秒切换一个技术层级（截图->识别->计算->模拟）",
+     "插入具体的代码命令或数学公式画面辅助理解",
+     "从技术原理突然跳转到商业变现逻辑，形成认知反差"
+    ],
+    "re_engagement_points": [
+     30,
+     60,
+     90,
+     120,
+     150,
+     210,
+     240
+    ],
+    "emotion_curve": "好奇（开头）-> 专注（技术拆解）-> 惊讶（发现原理如此简单）-> 恍然大悟（商业闭环）-> 批判/警示（结尾金句）"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "structure"
+   ],
+   "duration_s": null
+  },
+  "after": {
+   "contract": "ext-v2",
+   "prompt": "v3",
+   "score": 85.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 12,
+   "pacing": {
+    "pattern_interrupts": [
+     "前30秒快速切换直播间现象与主播口播，建立信任",
+     "中段技术讲解配合录屏演示，每15-20秒切换一个技术环节（截图->识别->计算->执行）",
+     "后段变现路径分析时情绪上扬，强调“暴利”"
+    ],
+    "re_engagement_points": [
+     30,
+     60,
+     90,
+     120,
+     150
+    ],
+    "emotion_curve": "好奇（高分噱头）→ 认同（模拟直播话术）→ 专注/理解（技术拆解）→ 震惊（原来如此简单）→ 警惕/愤怒（变现套路深）→ 释然（金句总结）"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "shot_plan",
+    "structure"
+   ],
+   "shot_plan_production": {
+    "录屏/实拍混合（不确定具体比例，转录提及直播间现象）": 1,
+    "实拍（主播口播）": 3,
+    "录屏（代码/命令行）": 2,
+    "录屏（图像识别演示）": 2,
+    "录屏（代码/数学公式）": 1,
+    "录屏（游戏画面）": 1,
+    "录屏/实拍混合（不确定）": 1,
+    "实拍（主播口播）/图表辅助（不确定是否有图表，转录提及闭环逻辑）": 1
+   },
+   "shot_plan": [
+    {
+     "shot_id": "s1",
+     "start": 0.0,
+     "end": 24.7,
+     "production": "录屏/实拍混合（不确定具体比例，转录提及直播间现象）",
+     "role": "钩子",
+     "note": "展示99999分噱头及直播间万人在线背景，抛出骗局质疑。"
+    },
+    {
+     "shot_id": "s2",
+     "start": 24.7,
+     "end": 30.2,
+     "production": "实拍（主播口播）",
+     "role": "转折",
+     "note": "主播模仿直播间话术，拉近与观众距离。"
+    },
+    {
+     "shot_id": "s3",
+     "start": 30.2,
+     "end": 47.0,
+     "production": "录屏（代码/命令行）",
+     "role": "展开",
+     "note": "展示ADB截图命令及原理，开始技术拆解。"
+    },
+    {
+     "shot_id": "s4",
+     "start": 47.0,
+     "end": 48.5,
+     "production": "录屏（图像识别演示）",
+     "role": "展开",
+     "note": "快速展示颜色阈值过滤小人位置的过程。"
+    },
+    {
+     "shot_id": "s5",
+     "start": 48.5,
+     "end": 54.1,
+     "production": "录屏（图像识别演示）",
+     "role": "展开",
+     "note": "展示扫描方块顶点及锁定落点的过程。"
+    },
+    {
+     "shot_id": "s6",
+     "start": 54.1,
+     "end": 84.2,
+     "production": "录屏（代码/数学公式）",
+     "role": "展开",
+     "note": "详解距离计算、1.35系数及自适应校准逻辑。"
+    },
+    {
+     "shot_id": "s7",
+     "start": 84.2,
+     "end": 95.1,
+     "production": "录屏（代码/命令行）",
+     "role": "展开",
+     "note": "展示ADB Input Swipe模拟长按的代码实现。"
+    },
+    {
+     "shot_id": "s8",
+     "start": 95.1,
+     "end": 101.3,
+     "production": "录屏（游戏画面）",
+     "role": "高潮",
+     "note": "展示脚本自动跳跃的流畅效果，对比真人操作。"
+    },
+    {
+     "shot_id": "s9",
+     "start": 101.3,
+     "end": 104.1,
+     "production": "实拍（主播口播）",
+     "role": "转折",
+     "note": "过渡到工程问题，如真机调试与防检测。"
+    },
+    {
+     "shot_id": "s10",
+     "start": 104.1,
+     "end": 140.5,
+     "production": "录屏/实拍混合（不确定）",
+     "role": "展开",
+     "note": "讲解随机抖动、插播停顿等防检测手段及水军现象。"
+    },
+    {
+     "shot_id": "s11",
+     "start": 140.5,
+     "end": 145.5,
+     "production": "实拍（主播口播）",
+     "role": "转折",
+     "note": "引出变现路径分析。"
+    },
+    {
+     "shot_id": "s12",
+     "start": 145.5,
+     "end": 269.0,
+     "production": "实拍（主播口播）/图表辅助（不确定是否有图表，转录提及闭环逻辑）",
+     "role": "CTA/总结",
+     "note": "详细阐述四条变现路径、法律风险及金句收尾。"
+    }
+   ]
+  },
+  "forensics": {
+   "version": "forensics-v1",
+   "shots": 12,
+   "rhythm": {
+    "cut_count": 11,
+    "avg_shot_s": 22.42,
+    "cut_density": 0.041,
+    "bpm": 144.23,
+    "cut_on_beat_ratio": null,
+    "key": "B minor",
+    "audio_available": true,
+    "reason": "未检测到稳定节拍（节奏强度 0.014 < 0.2）"
+   },
+   "errors": [],
+   "alignment_exact": false,
+   "forensics_bounds": [
+    [
+     0.0,
+     24.73
+    ],
+    [
+     24.73,
+     30.17
+    ],
+    [
+     30.17,
+     47.03
+    ],
+    [
+     47.03,
+     48.53
+    ],
+    [
+     48.53,
+     54.07
+    ],
+    [
+     54.07,
+     84.17
+    ],
+    [
+     84.17,
+     95.13
+    ],
+    [
+     95.13,
+     101.3
+    ],
+    [
+     101.3,
+     104.13
+    ],
+    [
+     104.13,
+     140.5
+    ],
+    [
+     140.5,
+     145.5
+    ],
+    [
+     145.5,
+     269.0
+    ]
+   ],
+   "shot_plan_bounds": [
+    [
+     0.0,
+     24.7
+    ],
+    [
+     24.7,
+     30.2
+    ],
+    [
+     30.2,
+     47.0
+    ],
+    [
+     47.0,
+     48.5
+    ],
+    [
+     48.5,
+     54.1
+    ],
+    [
+     54.1,
+     84.2
+    ],
+    [
+     84.2,
+     95.1
+    ],
+    [
+     95.1,
+     101.3
+    ],
+    [
+     101.3,
+     104.1
+    ],
+    [
+     104.1,
+     140.5
+    ],
+    [
+     140.5,
+     145.5
+    ],
+    [
+     145.5,
+     269.0
+    ]
+   ],
+   "alignment_exact_01s": true,
+   "forensics_bounds_01": [
+    [
+     0.0,
+     24.7
+    ],
+    [
+     24.7,
+     30.2
+    ],
+    [
+     30.2,
+     47.0
+    ],
+    [
+     47.0,
+     48.5
+    ],
+    [
+     48.5,
+     54.1
+    ],
+    [
+     54.1,
+     84.2
+    ],
+    [
+     84.2,
+     95.1
+    ],
+    [
+     95.1,
+     101.3
+    ],
+    [
+     101.3,
+     104.1
+    ],
+    [
+     104.1,
+     140.5
+    ],
+    [
+     140.5,
+     145.5
+    ],
+    [
+     145.5,
+     269.0
+    ]
+   ],
+   "shot_plan_bounds_01": [
+    [
+     0.0,
+     24.7
+    ],
+    [
+     24.7,
+     30.2
+    ],
+    [
+     30.2,
+     47.0
+    ],
+    [
+     47.0,
+     48.5
+    ],
+    [
+     48.5,
+     54.1
+    ],
+    [
+     54.1,
+     84.2
+    ],
+    [
+     84.2,
+     95.1
+    ],
+    [
+     95.1,
+     101.3
+    ],
+    [
+     101.3,
+     104.1
+    ],
+    [
+     104.1,
+     140.5
+    ],
+    [
+     140.5,
+     145.5
+    ],
+    [
+     145.5,
+     269.0
+    ]
+   ]
+  }
+ },
+ "9583": {
+  "before": {
+   "contract": "ext-v1",
+   "prompt": "v2",
+   "score": 85.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 0,
+   "pacing": {
+    "pattern_interrupts": [
+     "从代码界面快速切换到Vlog成品画面",
+     "插入多语言字幕自动生成的动态演示",
+     "口播情绪从兴奋展示转为理性讲解架构，再转为号召行动"
+    ],
+    "re_engagement_points": [
+     15,
+     30,
+     60,
+     75
+    ],
+    "emotion_curve": "惊艳（看到效果）-> 信任（理解原理/免费）-> 焦虑/行动（群满了要抓紧）"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "structure"
+   ],
+   "duration_s": null
+  },
+  "after": {
+   "contract": "ext-v2",
+   "prompt": "v3",
+   "score": 88.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 9,
+   "pacing": {
+    "pattern_interrupts": [
+     "0-32s：长镜头口播+录屏混合，建立概念",
+     "32-78s：快速切换不同视频片段（Vlog/宣传片），展示多场景能力",
+     "78-92s：回归口播，情绪从兴奋转为迫切分享"
+    ],
+    "re_engagement_points": [
+     32,
+     52,
+     78
+    ],
+    "emotion_curve": "惊叹（开头反差）→ 深度认可（功能演示）→ 迫切分享（免费+社群稀缺感）"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "shot_plan",
+    "structure"
+   ],
+   "shot_plan_production": {
+    "录屏/口播混合": 1,
+    "录屏": 5,
+    "口播/录屏": 1,
+    "口播": 2
+   },
+   "shot_plan": [
+    {
+     "shot_id": "s1",
+     "start": 0.0,
+     "end": 32.0,
+     "production": "录屏/口播混合",
+     "role": "钩子",
+     "note": "长镜头引入概念，展示代码到时间线的核心流程，建立‘代码式剪辑’的认知。"
+    },
+    {
+     "shot_id": "s2",
+     "start": 32.0,
+     "end": 32.8,
+     "production": "录屏",
+     "role": "过渡",
+     "note": "极短镜头，作为视觉切点，引导视线从概念转向具体演示。"
+    },
+    {
+     "shot_id": "s3",
+     "start": 32.8,
+     "end": 39.5,
+     "production": "录屏",
+     "role": "展开",
+     "note": "展示Vlog生成效果，强调情绪理解与节奏把控。"
+    },
+    {
+     "shot_id": "s4",
+     "start": 39.5,
+     "end": 45.0,
+     "production": "录屏",
+     "role": "展开",
+     "note": "演示字体精致度与完整包装感，提升产品质感。"
+    },
+    {
+     "shot_id": "s5",
+     "start": 45.0,
+     "end": 52.6,
+     "production": "录屏",
+     "role": "高潮",
+     "note": "展示英俄双语自动翻译功能，解决多语言剪辑痛点。"
+    },
+    {
+     "shot_id": "s6",
+     "start": 52.6,
+     "end": 78.7,
+     "production": "录屏",
+     "role": "高潮/证明",
+     "note": "长镜头展示宣传片效果及模板架构（代码层/素材层），强化技术壁垒感。"
+    },
+    {
+     "shot_id": "s7",
+     "start": 78.7,
+     "end": 85.2,
+     "production": "口播/录屏",
+     "role": "转折",
+     "note": "引出软件名称‘阿渡导演’，强调完全免费，打破价格顾虑。"
+    },
+    {
+     "shot_id": "s8",
+     "start": 85.2,
+     "end": 88.8,
+     "production": "口播",
+     "role": "CTA",
+     "note": "引导加群或等待教程，利用社群规模（两万多人）制造从众效应。"
+    },
+    {
+     "shot_id": "s9",
+     "start": 88.8,
+     "end": 92.0,
+     "production": "口播",
+     "role": "结尾",
+     "note": "自我介绍‘专注AI剪辑’，强化个人IP，告别。"
+    }
+   ]
+  },
+  "forensics": {
+   "version": "forensics-v1",
+   "shots": 9,
+   "rhythm": {
+    "cut_count": 8,
+    "avg_shot_s": 10.22,
+    "cut_density": 0.087,
+    "bpm": 104.17,
+    "cut_on_beat_ratio": null,
+    "key": "G minor",
+    "audio_available": true,
+    "reason": "未检测到稳定节拍（节奏强度 0.166 < 0.2）"
+   },
+   "errors": [],
+   "alignment_exact": false,
+   "forensics_bounds": [
+    [
+     0.0,
+     32.03
+    ],
+    [
+     32.03,
+     32.77
+    ],
+    [
+     32.77,
+     39.53
+    ],
+    [
+     39.53,
+     44.97
+    ],
+    [
+     44.97,
+     52.6
+    ],
+    [
+     52.6,
+     78.73
+    ],
+    [
+     78.73,
+     85.23
+    ],
+    [
+     85.23,
+     88.83
+    ],
+    [
+     88.83,
+     92.0
+    ]
+   ],
+   "shot_plan_bounds": [
+    [
+     0.0,
+     32.0
+    ],
+    [
+     32.0,
+     32.8
+    ],
+    [
+     32.8,
+     39.5
+    ],
+    [
+     39.5,
+     45.0
+    ],
+    [
+     45.0,
+     52.6
+    ],
+    [
+     52.6,
+     78.7
+    ],
+    [
+     78.7,
+     85.2
+    ],
+    [
+     85.2,
+     88.8
+    ],
+    [
+     88.8,
+     92.0
+    ]
+   ],
+   "alignment_exact_01s": true,
+   "forensics_bounds_01": [
+    [
+     0.0,
+     32.0
+    ],
+    [
+     32.0,
+     32.8
+    ],
+    [
+     32.8,
+     39.5
+    ],
+    [
+     39.5,
+     45.0
+    ],
+    [
+     45.0,
+     52.6
+    ],
+    [
+     52.6,
+     78.7
+    ],
+    [
+     78.7,
+     85.2
+    ],
+    [
+     85.2,
+     88.8
+    ],
+    [
+     88.8,
+     92.0
+    ]
+   ],
+   "shot_plan_bounds_01": [
+    [
+     0.0,
+     32.0
+    ],
+    [
+     32.0,
+     32.8
+    ],
+    [
+     32.8,
+     39.5
+    ],
+    [
+     39.5,
+     45.0
+    ],
+    [
+     45.0,
+     52.6
+    ],
+    [
+     52.6,
+     78.7
+    ],
+    [
+     78.7,
+     85.2
+    ],
+    [
+     85.2,
+     88.8
+    ],
+    [
+     88.8,
+     92.0
+    ]
+   ]
+  }
+ },
+ "9657": {
+  "before": {
+   "contract": "ext-v1",
+   "prompt": "v2",
+   "score": 85.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 0,
+   "pacing": {
+    "pattern_interrupts": [
+     "每引入一个新概念前，先用‘说完XX咱再说XX’进行过渡",
+     "每个概念都遵循‘定义+痛点/好处+具体例子’的固定节奏",
+     "在解释专业名词（MCP/CLI）时插入‘不用懵’等口语化安抚"
+    ],
+    "re_engagement_points": [
+     20,
+     60,
+     90,
+     120,
+     150
+    ],
+    "emotion_curve": "平稳上升。从困惑（开头）到豁然开朗（Skill解释），再到具象理解（连接器案例），最后达到认知闭环的满足感（总结）。"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "structure"
+   ],
+   "duration_s": null
+  },
+  "after": {
+   "contract": "ext-v2",
+   "prompt": "v3",
+   "score": 82.0,
+   "model": "deepseek-v4.1-flash-free",
+   "produced_by": "internal",
+   "shot_plan_len": 6,
+   "pacing": {
+    "pattern_interrupts": [
+     "概念切换时插入提问（「好处是什么呢」「区别是什么呢」「那连接器本质是什么呢」）",
+     "每讲一个概念插入一个生活化例子（做PPT、北京旅游调高德）",
+     "56s起穿插软件界面演示，打破纯口播画面"
+    ],
+    "re_engagement_points": [
+     0,
+     30,
+     60,
+     90,
+     120,
+     150
+    ],
+    "emotion_curve": "整体平稳理性，开头用疑问拉起好奇，中段用「不用懵，你就记住」降低焦虑，结尾用排比总结收束，情绪无剧烈起伏但认知闭合感强。"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "shot_plan",
+    "structure"
+   ],
+   "shot_plan_production": {
+    "不确定": 3,
+    "实拍": 3
+   },
+   "shot_plan": [
+    {
+     "shot_id": "s1",
+     "start": 0.0,
+     "end": 0.1,
+     "production": "不确定",
+     "role": "其他",
+     "note": "极短转场帧，内容无法确认。"
+    },
+    {
+     "shot_id": "s2",
+     "start": 0.1,
+     "end": 56.2,
+     "production": "实拍",
+     "role": "钩子",
+     "note": "真人出镜口播为主，抛出区别疑问并讲清Skill即提示词、按需加载；视频理解称此段可能穿插界面演示，但镜头取证未细分切点。"
+    },
+    {
+     "shot_id": "s3",
+     "start": 56.2,
+     "end": 87.7,
+     "production": "不确定",
+     "role": "展开",
+     "note": "视频理解称此处切入软件界面截图讲连接器/MCP/CLI及旅游案例，但制作方式无直接取证，标注不确定。"
+    },
+    {
+     "shot_id": "s4",
+     "start": 87.7,
+     "end": 92.7,
+     "production": "实拍",
+     "role": "转折",
+     "note": "切回真人出镜做概念过渡。"
+    },
+    {
+     "shot_id": "s5",
+     "start": 92.7,
+     "end": 136.0,
+     "production": "不确定",
+     "role": "展开",
+     "note": "视频理解称切至插件界面讲解插件是Skill与连接器的集合体，制作方式无直接取证，标注不确定。"
+    },
+    {
+     "shot_id": "s6",
+     "start": 136.0,
+     "end": 184.2,
+     "production": "实拍",
+     "role": "高潮",
+     "note": "真人出镜系统复盘三者区别，用排比句收束全片。"
+    }
+   ]
+  },
+  "forensics": {
+   "version": "forensics-v1",
+   "shots": 6,
+   "rhythm": {
+    "cut_count": 5,
+    "avg_shot_s": 30.69,
+    "cut_density": 0.027,
+    "bpm": 98.68,
+    "cut_on_beat_ratio": null,
+    "key": "B minor",
+    "audio_available": true,
+    "reason": "未检测到稳定节拍（节奏强度 0.022 < 0.2）"
+   },
+   "errors": [],
+   "alignment_exact": false,
+   "forensics_bounds": [
+    [
+     0.0,
+     0.1
+    ],
+    [
+     0.1,
+     56.17
+    ],
+    [
+     56.17,
+     87.7
+    ],
+    [
+     87.7,
+     92.73
+    ],
+    [
+     92.73,
+     136.03
+    ],
+    [
+     136.03,
+     184.16
+    ]
+   ],
+   "shot_plan_bounds": [
+    [
+     0.0,
+     0.1
+    ],
+    [
+     0.1,
+     56.2
+    ],
+    [
+     56.2,
+     87.7
+    ],
+    [
+     87.7,
+     92.7
+    ],
+    [
+     92.7,
+     136.0
+    ],
+    [
+     136.0,
+     184.2
+    ]
+   ],
+   "alignment_exact_01s": true,
+   "forensics_bounds_01": [
+    [
+     0.0,
+     0.1
+    ],
+    [
+     0.1,
+     56.2
+    ],
+    [
+     56.2,
+     87.7
+    ],
+    [
+     87.7,
+     92.7
+    ],
+    [
+     92.7,
+     136.0
+    ],
+    [
+     136.0,
+     184.2
+    ]
+   ],
+   "shot_plan_bounds_01": [
+    [
+     0.0,
+     0.1
+    ],
+    [
+     0.1,
+     56.2
+    ],
+    [
+     56.2,
+     87.7
+    ],
+    [
+     87.7,
+     92.7
+    ],
+    [
+     92.7,
+     136.0
+    ],
+    [
+     136.0,
+     184.2
+    ]
+   ]
+  }
+ },
+ "9381": {
+  "before": {
+   "contract": "ext-v1",
+   "prompt": "v2",
+   "score": 92.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 0,
+   "pacing": {
+    "pattern_interrupts": [
+     "每4-6秒画面强制切换",
+     "从宏观概念快速切入具体技术细节（如从‘动画’跳到‘代码生成’）",
+     "使用类比降低理解门槛（如‘组件像乐高’、‘AI开车比喻’）"
+    ],
+    "re_engagement_points": [
+     3,
+     15,
+     45,
+     60,
+     90,
+     120,
+     150
+    ],
+    "emotion_curve": "好奇（开头反差）→ 认同（痛点共鸣）→ 信服（技术细节支撑）→ 惊叹（审美手册与质检流程）→ 启发（行业趋势判断）→ 行动（留言获取资料）"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "structure"
+   ],
+   "duration_s": 72.2
+  },
+  "after": {
+   "contract": "ext-v2",
+   "prompt": "v3",
+   "score": 88.0,
+   "model": "qwen3.8-27b-uncensored",
+   "produced_by": "internal",
+   "shot_plan_len": 2,
+   "pacing": {
+    "pattern_interrupts": [
+     "每4-6秒画面必须变化一次（视频内自述规则）",
+     "从成品展示快速切入痛点分析",
+     "通过列举具体组件类型（人物关系、资金流向等）保持信息新鲜感"
+    ],
+    "re_engagement_points": [
+     0,
+     16,
+     60,
+     90,
+     150
+    ],
+    "emotion_curve": "从开头的惊讶与好奇（400万播放全AI），到中间的理性信服（方法论拆解），再到结尾的笃定与期待（行业趋势+资源获取）。"
+   },
+   "sections": [
+    "blueprint",
+    "cta",
+    "hook",
+    "hook_matches",
+    "pacing",
+    "psych_triggers",
+    "replication_tips",
+    "script",
+    "shot_plan",
+    "structure"
+   ],
+   "shot_plan_production": {
+    "录屏/其他": 2
+   },
+   "shot_plan": [
+    {
+     "shot_id": "s1",
+     "start": 0.0,
+     "end": 16.6,
+     "production": "录屏/其他",
+     "role": "钩子",
+     "note": "展示400万播放视频的成品效果，配合口播抛出核心悬念。"
+    },
+    {
+     "shot_id": "s2",
+     "start": 16.6,
+     "end": 167.4,
+     "production": "录屏/其他",
+     "role": "展开/高潮/CTA",
+     "note": "长镜头持续讲解，画面内容随口播切换展示真实素材、代码图表、组件动画及审美对比。注：虽然系统测得仅2个镜头，但根据文案‘画面每4-6秒必须变一次’，此处应为内部画面元素的高频切换而非硬切镜头。"
+    }
+   ],
+   "duration_s": 54.6
+  },
+  "forensics": {
+   "version": "forensics-v1",
+   "shots": 2,
+   "rhythm": {
+    "cut_count": 1,
+    "avg_shot_s": 83.72,
+    "cut_density": 0.006,
+    "bpm": 110.29,
+    "cut_on_beat_ratio": null,
+    "key": "D major",
+    "audio_available": true,
+    "reason": "未检测到稳定节拍（节奏强度 0.059 < 0.2）"
+   },
+   "errors": [],
+   "alignment_exact": false,
+   "forensics_bounds": [
+    [
+     0.0,
+     16.633
+    ],
+    [
+     16.633,
+     167.433
+    ]
+   ],
+   "shot_plan_bounds": [
+    [
+     0.0,
+     16.6
+    ],
+    [
+     16.6,
+     167.4
+    ]
+   ],
+   "alignment_exact_01s": true,
+   "forensics_bounds_01": [
+    [
+     0.0,
+     16.6
+    ],
+    [
+     16.6,
+     167.4
+    ]
+   ],
+   "shot_plan_bounds_01": [
+    [
+     0.0,
+     16.6
+    ],
+    [
+     16.6,
+     167.4
+    ]
+   ]
+  }
+ }
+}

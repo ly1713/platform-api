@@ -1,0 +1,269 @@
+{
+ "asset_id": 9583,
+ "status": "done",
+ "score": 88.0,
+ "verdict": "通过‘代码直出时间线’的视觉奇观制造反常识钩子，结合‘免费+高完成度’解决剪辑痛点，利用博主个人IP背书实现高转化。",
+ "sections": {
+  "hook": {
+   "first_line": "兄弟们AI代码是这种剪辑，再上个台阶",
+   "first_frame": "电脑屏幕录屏，展示AI生成的剪辑界面或效果（具体UI细节因画质限制不确定）",
+   "hook_type": "反常识",
+   "why": "传统认知中AI剪辑多为对话式或模板化，‘代码式’且能直接上台阶的说法制造了强烈的认知反差和好奇缺口。"
+  },
+  "structure": [
+   {
+    "segment": "0-32s",
+    "role": "钩子/展开",
+    "summary": "抛出‘AI代码剪辑’概念，展示豆包/Codex写代码到时间线的流程，对比传统可视化编辑，强调体验升级。"
+   },
+   {
+    "segment": "32-78s",
+    "role": "高潮/证明",
+    "summary": "具体演示Vlog和宣传片效果，展示情绪理解、精致字体、自动多语言翻译等核心功能，建立产品可信度。"
+   },
+   {
+    "segment": "78-92s",
+    "role": "转折/CTA",
+    "summary": "引出软件名称‘阿渡导演’，强调免费卖点，引导用户加群或等待后续教程，完成转化闭环。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "0-32s：长镜头口播+录屏混合，建立概念",
+    "32-78s：快速切换不同视频片段（Vlog/宣传片），展示多场景能力",
+    "78-92s：回归口播，情绪从兴奋转为迫切分享"
+   ],
+   "re_engagement_points": [
+    32,
+    52,
+    78
+   ],
+   "emotion_curve": "惊叹（开头反差）→ 深度认可（功能演示）→ 迫切分享（免费+社群稀缺感）"
+  },
+  "shot_plan": [
+   {
+    "shot_id": "s1",
+    "start": 0.0,
+    "end": 32.0,
+    "production": "录屏/口播混合",
+    "role": "钩子",
+    "note": "长镜头引入概念，展示代码到时间线的核心流程，建立‘代码式剪辑’的认知。"
+   },
+   {
+    "shot_id": "s2",
+    "start": 32.0,
+    "end": 32.8,
+    "production": "录屏",
+    "role": "过渡",
+    "note": "极短镜头，作为视觉切点，引导视线从概念转向具体演示。"
+   },
+   {
+    "shot_id": "s3",
+    "start": 32.8,
+    "end": 39.5,
+    "production": "录屏",
+    "role": "展开",
+    "note": "展示Vlog生成效果，强调情绪理解与节奏把控。"
+   },
+   {
+    "shot_id": "s4",
+    "start": 39.5,
+    "end": 45.0,
+    "production": "录屏",
+    "role": "展开",
+    "note": "演示字体精致度与完整包装感，提升产品质感。"
+   },
+   {
+    "shot_id": "s5",
+    "start": 45.0,
+    "end": 52.6,
+    "production": "录屏",
+    "role": "高潮",
+    "note": "展示英俄双语自动翻译功能，解决多语言剪辑痛点。"
+   },
+   {
+    "shot_id": "s6",
+    "start": 52.6,
+    "end": 78.7,
+    "production": "录屏",
+    "role": "高潮/证明",
+    "note": "长镜头展示宣传片效果及模板架构（代码层/素材层），强化技术壁垒感。"
+   },
+   {
+    "shot_id": "s7",
+    "start": 78.7,
+    "end": 85.2,
+    "production": "口播/录屏",
+    "role": "转折",
+    "note": "引出软件名称‘阿渡导演’，强调完全免费，打破价格顾虑。"
+   },
+   {
+    "shot_id": "s8",
+    "start": 85.2,
+    "end": 88.8,
+    "production": "口播",
+    "role": "CTA",
+    "note": "引导加群或等待教程，利用社群规模（两万多人）制造从众效应。"
+   },
+   {
+    "shot_id": "s9",
+    "start": 88.8,
+    "end": 92.0,
+    "production": "口播",
+    "role": "结尾",
+    "note": "自我介绍‘专注AI剪辑’，强化个人IP，告别。"
+   }
+  ],
+  "script": {
+   "reusable_phrases": [
+    "兄弟们，[新技术]是这种[旧技术]，再上个台阶",
+    "以前我剪都是非常麻烦的，现在全部会自动[功能点]",
+    "素材拍了一堆，片子却一直没剪出来，现在把它交给[产品名]"
+   ],
+   "money_lines": [
+    "可视化编辑简直秒杀对话式编辑",
+    "Vlog其实是最难的，但AI节奏都非常好",
+    "每一个视频都相当于是一个完整的包装"
+   ]
+  },
+  "psych_triggers": [
+   "好奇缺口（代码如何剪辑？）",
+   "损失厌恶（别人已经用上免费神器，你还在手动剪）",
+   "社会认同（两万多人已加入社群）",
+   "权威背书（博主自称研发/专注AI剪辑）"
+  ],
+  "cta": {
+   "type": "社群引流 + 关注等待教程",
+   "placement": "视频结尾（78-92s）"
+  },
+  "blueprint": [
+   "1. 开头用‘反常识’概念（如代码式剪辑）制造3秒钩子，直接展示核心差异。",
+   "2. 中段通过录屏演示具体功能（Vlog/宣传片/多语言），用‘以前vs现在’的对比强化价值。",
+   "3. 强调‘免费’或‘低成本’作为核心卖点，降低用户决策门槛。",
+   "4. 结尾利用社群规模（如‘两万多人’）制造从众效应，引导加群或关注后续教程。"
+  ],
+  "replication_tips": [
+   "录屏时确保关键UI文字清晰，避免画质模糊导致用户质疑真实性。",
+   "针对评论区关于‘可视化是否必要’的争议，可在下一条视频中专门回应技术逻辑，增强信任。",
+   "展示‘免费’卖点时，明确说明是否有隐藏成本（如算力、会员），避免后期口碑反噬。"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "hook",
+    "evidence": "“兄弟们AI代码是这种剪辑，再上个台阶”——直接抛出‘代码式’这一非主流概念，制造好奇。",
+    "segment": "0-3s"
+   },
+   {
+    "criterion": "opinion_bomb",
+    "evidence": "“已经完全秒杀了这种Cloud Code这种对话式编辑”——强烈对比，挑战用户对AI剪辑的认知。",
+    "segment": "12-15s"
+   },
+   {
+    "criterion": "practical",
+    "evidence": "展示自动翻译、精致字体、Vlog节奏控制等具体功能，提供可感知的实用价值。",
+    "segment": "52-78s"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "“一款完全免费的AI剪辑软件”——揭示产品免费属性，打破用户对高级工具收费的预期。",
+    "segment": "78-85s"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "对AI剪辑速度的惊讶（‘新的都来了’）",
+   "对技术实现原理的质疑（‘为什么做可视化？’‘UI对AI最低效’）",
+   "对实际使用体验的关注（‘卡到爆’‘烧钱吗’）"
+  ],
+  "controversies": [
+   "部分用户认为可视化操作是多余的，不如直接对话或代码",
+   "有用户质疑效果真实性（‘一看就知道是假的’）",
+   "对本地化部署和算力成本的担忧"
+  ],
+  "questions": [
+   "AI怎么知道我想要哪种风格？",
+   "能不能提供API？",
+   "生成完可以精细修改吗？",
+   "完全本地化部署不需要买算力吗？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 22929,
+  "comment": 4351,
+  "favorite": 16651,
+  "share": 8245,
+  "median_play": 0.0,
+  "median_like": 1886.0,
+  "play_vs_median": 0.0,
+  "like_vs_median": 12.15747613997879,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "qwen3.8-27b-uncensored",
+ "prompt_version": "v3",
+ "usage": {
+  "completion_tokens": 2135,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 4319,
+  "prompt_tokens": 4319,
+  "total_tokens": 6454
+ },
+ "created_at": "2026-12-23T00:54:51.241891",
+ "produced_by": "internal",
+ "contract_version": "ext-v2",
+ "pipeline": {
+  "run_id": 5509,
+  "asset_id": 9583,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T01:33:29.694999",
+  "finished_at": "2026-12-23T01:36:44.572037",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:33:29.700389"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:33:29.699389"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8226,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T01:34:40.472075",
+    "finished_at": "2026-12-23T01:36:44.560536"
+   }
+  ]
+ }
+}

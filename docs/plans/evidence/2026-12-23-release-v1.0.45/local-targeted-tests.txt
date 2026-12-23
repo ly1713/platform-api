@@ -1,0 +1,3 @@
+cmd: .venv/bin/python -m pytest tests/test_video_forensics.py tests/test_video_craft_measure.py tests/test_video_craft_service.py tests/test_breakdown.py tests/test_breakdown_contract.py tests/test_breakdown_doc_export.py tests/test_breakdown_normalize.py tests/test_breakdown_packet.py tests/test_breakdown_service.py tests/test_understand_service.py -q
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+218 passed, 657 warnings in 9.60s

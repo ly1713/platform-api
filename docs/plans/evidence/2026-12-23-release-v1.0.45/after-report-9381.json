@@ -1,0 +1,234 @@
+{
+ "asset_id": 9381,
+ "status": "done",
+ "score": 88.0,
+ "verdict": "通过‘400万播放’的数据背书与‘全AI剪辑’的反常识设定制造好奇缺口，结合‘真实素材+代码渲染+审美手册’的具体方法论解决用户对AI视频廉价感的痛点，实现了高价值干货输出。",
+ "sections": {
+  "hook": {
+   "first_line": "这条400万播放的超爆款财经视频，全是AI剪的",
+   "first_frame": "展示包含地图、图表、新闻画面的高质量财经视频成品效果（录屏或混剪）",
+   "hook_type": "反常识/好奇缺口",
+   "why": "‘400万播放’建立权威与成功预期，‘全是AI剪的’打破大众对AI视频廉价感的刻板印象，‘没有一帧是我剪的’进一步通过极端化表述激发观众验证心理。"
+  },
+  "structure": [
+   {
+    "segment": "0-16s",
+    "role": "钩子",
+    "summary": "抛出400万播放全AI剪辑的结果，展示成品效果，引出本期拆解主题：真实画面、数据、组件与审美。"
+   },
+   {
+    "segment": "16-30s",
+    "role": "展开/痛点",
+    "summary": "指出AI视频廉价感的两个核心原因：画面假、动画套模板，并预告解决方案。"
+   },
+   {
+    "segment": "30-90s",
+    "role": "展开/方法论1&2",
+    "summary": "详解画面处理（真实新闻素材去重）和图表生成（代码渲染保真、数据溯源、动态背景）。"
+   },
+   {
+    "segment": "90-150s",
+    "role": "展开/方法论3&4",
+    "summary": "介绍组件化动画系统（乐高积木式组合，避免重复）和审美手册（黑金红配色、节奏控制、自动质检）。"
+   },
+   {
+    "segment": "150-167s",
+    "role": "高潮/升华",
+    "summary": "阐述人机分工（人定题改稿，AI执行）及迭代流程，提出‘剪辑两极分化’的行业趋势判断。"
+   },
+   {
+    "segment": "167-168s",
+    "role": "CTA",
+    "summary": "引导对做法感兴趣的观众在评论区留言‘Fred’以获取资源或联系。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "每4-6秒画面必须变化一次（视频内自述规则）",
+    "从成品展示快速切入痛点分析",
+    "通过列举具体组件类型（人物关系、资金流向等）保持信息新鲜感"
+   ],
+   "re_engagement_points": [
+    0,
+    16,
+    60,
+    90,
+    150
+   ],
+   "emotion_curve": "从开头的惊讶与好奇（400万播放全AI），到中间的理性信服（方法论拆解），再到结尾的笃定与期待（行业趋势+资源获取）。"
+  },
+  "shot_plan": [
+   {
+    "shot_id": "s1",
+    "start": 0.0,
+    "end": 16.6,
+    "production": "录屏/其他",
+    "role": "钩子",
+    "note": "展示400万播放视频的成品效果，配合口播抛出核心悬念。"
+   },
+   {
+    "shot_id": "s2",
+    "start": 16.6,
+    "end": 167.4,
+    "production": "录屏/其他",
+    "role": "展开/高潮/CTA",
+    "note": "长镜头持续讲解，画面内容随口播切换展示真实素材、代码图表、组件动画及审美对比。注：虽然系统测得仅2个镜头，但根据文案‘画面每4-6秒必须变一次’，此处应为内部画面元素的高频切换而非硬切镜头。"
+   }
+  ],
+  "script": {
+   "reusable_phrases": [
+    "这条XX万播放的爆款视频，全是AI做的",
+    "没有一帧是我剪的",
+    "很多人说...我觉得原因就两个",
+    "我这套东西就专门治这两个毛病",
+    "组件就像乐高积木，AI只负责挑积木填内容",
+    "上限靠的是另一样东西，就是审美"
+   ],
+   "money_lines": [
+    "AI直接写代码出画面，才是最短的那条路",
+    "无人出镜的财经号，以后拼的不是剪辑，是选题和判断",
+    "查不到就写未取得",
+    "把全片每一秒截一张图看完才交给我"
+   ]
+  },
+  "psych_triggers": [
+   "好奇缺口（400万播放怎么来的）",
+   "损失厌恶（避免AI视频廉价感）",
+   "掌控感（拆解出可复用的SOP）",
+   "权威背书（头部博主对标、数据真实）"
+  ],
+  "cta": {
+   "type": "评论区暗号/资源领取",
+   "placement": "视频结尾最后3秒"
+  },
+  "blueprint": [
+   "1. 确定选题并搜集真实素材：使用AI搜索新闻/发布会视频，确保同一镜头全片只用一次。",
+   "2. 代码生成图表：用Python等代码渲染数据图表，标注来源日期，背景垫实拍视频以增加动态感。",
+   "3. 搭建组件库：建立包含人物关系、资金流向、地理缩放等100+个动画组件的‘乐高积木’库。",
+   "4. 编写审美手册（Skill）：定义配色（黑金红）、禁用特效（闪白）、节奏（4-6秒变画面）及质检标准（无黑屏/重叠）。",
+   "5. AI执行与人工迭代：AI根据手册生成初稿，人工仅负责定题、改稿和口头反馈，反复修改直至满意。"
+  ],
+  "replication_tips": [
+   "不要依赖视频生成模型画图表，用代码渲染保证数字清晰准确。",
+   "建立自己的‘审美说明书’，让AI有明确的约束条件，避免风格漂移。",
+   "强调数据的真实性与溯源（如‘未取得’标签），提升专业信任度。",
+   "利用组件化思维降低重复劳动，通过组合变化保持每期视频的新鲜感。"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "hook",
+    "evidence": "这条400万播放的超爆款财经视频，全是AI剪的",
+    "segment": "0-3s"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "没有一帧是我剪的",
+    "segment": "9-11s"
+   },
+   {
+    "criterion": "practical",
+    "evidence": "你看到的一半以上都是真实的新闻... AI会自己去搜去下载再拆成一个个镜头，同一个镜头全片只用一次",
+    "segment": "32-42s"
+   },
+   {
+    "criterion": "opinion_bomb",
+    "evidence": "无人出镜的财经号，以后拼的不是剪辑，是选题和判断",
+    "segment": "167-168s"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "投入产出比（ROI）是多少",
+   "具体怎么操作（求Skill/教程）",
+   "选题与判断的重要性认同"
+  ],
+  "controversies": [
+   "‘说了半天也没教怎么做’（部分观众觉得是概念而非实操）",
+   "自动检查能否拦截数据错误（如同比环比写反）"
+  ],
+  "questions": [
+   "配音是怎么生成的？",
+   "精修部分的参考标准是什么？",
+   "出片前的自动检查具体包含哪些维度？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 13001,
+  "comment": 2388,
+  "favorite": 12763,
+  "share": 5199,
+  "median_play": 0.0,
+  "median_like": 374.0,
+  "play_vs_median": 0.0,
+  "like_vs_median": 34.7620320855615,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "qwen3.8-27b-uncensored",
+ "prompt_version": "v3",
+ "usage": {
+  "completion_tokens": 1877,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 5045,
+  "prompt_tokens": 5045,
+  "total_tokens": 6922
+ },
+ "created_at": "2026-12-23T00:54:50.934503",
+ "produced_by": "internal",
+ "contract_version": "ext-v2",
+ "pipeline": {
+  "run_id": 5521,
+  "asset_id": 9381,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T01:57:24.110445",
+  "finished_at": "2026-12-23T01:58:18.785212",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:57:24.120604"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:57:24.117675"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8242,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T01:57:25.543972",
+    "finished_at": "2026-12-23T01:58:18.773986"
+   }
+  ]
+ }
+}

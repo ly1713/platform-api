@@ -1,0 +1,62 @@
+== time(UTC)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+2026-12-23T01:59:50Z
+== containers
+mcp-oauth-gateway|mcp-oauth-gateway:local|Up 2 weeks (healthy)
+platform-api-db-1|postgres:17-alpine|Up 6 days (healthy)
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 49 minutes (healthy)
+platform-api-platform-api-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 51 minutes (healthy)
+platform-api-platform-updater-1|ghcr.io/ly1713/platform-api-updater:v1.0.45|Up 50 minutes (healthy)
+platform-api-platform-worker-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 50 minutes
+== version (loopback 9100)
+{"app_version":"v1.0.45","git_commit":"9e6112914788161f40b795683548f0f2c9972d50","build_time":"2026-12-23T00:42:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== version (mcp loopback 9101)
+{"app_version":"v1.0.45","git_commit":"9e6112914788161f40b795683548f0f2c9972d50","build_time":"2026-12-23T00:42:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== mcp unauth /mcp
+401
+== log scan since 90m (api)
+0
+== log scan since 90m (worker)
+2
+== worker error lines sample (first 12, since 90m)
+2026-12-23 01:39:29,752 ERROR platform.sync 评论入队失败，已忽略（不影响本次同步）
+Traceback (most recent call last):
+== log scan since 90m (updater)
+0
+== log scan since 90m (mcp)
+0
+== db: alembic / idle-in-tx
+0051
+1
+== db: acceptance assets runs
+5489|9063|done|2026-12-23 01:14:16.205126
+5490|9014|done|2026-12-23 01:16:50.890639
+5491|9381|error|2026-12-23 01:20:49.159768
+5492|9657|done|2026-12-23 01:25:00.217323
+5493|9583|done|2026-12-23 01:28:02.62592
+5494|10444|done|2026-12-23 01:31:42.16878
+5505|9381|done|2026-12-23 01:57:09.38975
+5506|9063|done|2026-12-23 01:34:40.3302
+5507|9014|done|2026-12-23 01:35:49.367825
+5508|9657|done|2026-12-23 01:38:50.643378
+5509|9583|done|2026-12-23 01:36:44.572276
+5517|10444|done|2026-12-23 01:39:58.680854
+5521|9381|done|2026-12-23 01:58:18.785543
+== db: test jobs
+8197|breakdown|done|120|1
+8203|understand_video|error|120|1
+8222|understand_video|done|119|1
+8223|breakdown|done|120|1
+8224|breakdown|done|120|1
+8225|breakdown|done|120|1
+8226|breakdown|done|120|1
+8242|breakdown|done|120|1
+== db: queue summary
+transcribe|queued|1
+understand_video|queued|15
+understand_video|running|1
+== db: settings
+understand_executor|internal|2026-12-05 03:41:12.023076
+== db: assignment
+video_understanding|||t

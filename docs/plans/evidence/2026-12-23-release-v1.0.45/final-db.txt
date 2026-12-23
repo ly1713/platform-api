@@ -1,0 +1,53 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+== time(UTC)
+2026-12-23T02:00:17Z
+== alembic
+0051
+== settings (%executor%)
+understand_executor|internal|2026-12-05 03:41:12.023076
+== assignment video_understanding
+video_understanding|||t|2026-12-23 01:58:59.308196
+== acceptance runs
+5489|9063|done|2026-12-23 01:14:16.205126
+5490|9014|done|2026-12-23 01:16:50.890639
+5491|9381|error|2026-12-23 01:20:49.159768
+5492|9657|done|2026-12-23 01:25:00.217323
+5493|9583|done|2026-12-23 01:28:02.62592
+5494|10444|done|2026-12-23 01:31:42.16878
+5505|9381|done|2026-12-23 01:57:09.38975
+5506|9063|done|2026-12-23 01:34:40.3302
+5507|9014|done|2026-12-23 01:35:49.367825
+5508|9657|done|2026-12-23 01:38:50.643378
+5509|9583|done|2026-12-23 01:36:44.572276
+5517|10444|done|2026-12-23 01:39:58.680854
+5521|9381|done|2026-12-23 01:58:18.785543
+== acceptance jobs
+8197|breakdown|done|120|1
+8203|understand_video|error|120|1
+8222|understand_video|done|119|1
+8223|breakdown|done|120|1
+8224|breakdown|done|120|1
+8225|breakdown|done|120|1
+8226|breakdown|done|120|1
+8242|breakdown|done|120|1
+== acceptance breakdown rows
+ERROR:  relation "breakdown_report" does not exist
+LINE 1: ...t_version,model,produced_by,score,updated_at from breakdown_...
+                                                             ^
+== queue summary (queued/running)
+transcribe|queued|1
+understand_video|queued|15
+understand_video|running|1
+== any queued/running job of acceptance assets
+== idle in transaction (sample 1)
+1
+== idle in transaction (sample 2 after 20s)
+1|00:03:21.391094
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+9014|done|ext-v2|v3|qwen3.8-27b-uncensored|internal|85|2026-10-13 03:52:07.582955
+9063|done|ext-v2|v3|qwen3.8-27b-uncensored|internal|85|2026-10-13 03:52:14.085753
+9381|done|ext-v2|v3|qwen3.8-27b-uncensored|internal|88|2026-12-23 00:54:50.934503
+9583|done|ext-v2|v3|qwen3.8-27b-uncensored|internal|88|2026-12-23 00:54:51.241891
+9657|done|ext-v2|v3|deepseek-v4.1-flash-free|internal|82|2026-12-23 00:54:51.074911
+10444|done|ext-v2||nas-acceptance-agent|external:nas-acceptance|80|2026-12-23 01:39:58.1273

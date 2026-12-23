@@ -1,0 +1,4 @@
+before logout GET /api/assets: 200
+POST /api/auth/logout: 200 {"ok": true}
+after logout GET /api/assets: 401 {"detail": "未登录或会话已过期"}
+after logout GET /api/system/version: 200

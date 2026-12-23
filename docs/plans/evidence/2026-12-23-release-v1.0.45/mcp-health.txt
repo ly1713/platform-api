@@ -1,0 +1,14 @@
+captured_at=2026-12-23T01:46:38Z
+--- mcp container ---
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.45|Up 36 minutes (healthy)
+--- mcp .env pin ---
+PLATFORM_VERSION=v1.0.45
+--- /api/system/version (host loopback 9101) ---
+{"app_version":"v1.0.45","git_commit":"9e6112914788161f40b795683548f0f2c9972d50","build_time":"2026-12-23T00:42:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+http=200
+--- /mcp unauth ---
+http=401
+--- mcp logs error scan ---
+0
+--- pg idle in transaction ---
+1

@@ -1,0 +1,117 @@
+{
+ "9063": {
+  "http_status": 200,
+  "status": "done",
+  "contract_version": "ext-v1",
+  "prompt_version": "v2",
+  "model": "qwen3.8-27b-uncensored",
+  "sections_keys": [
+   "blueprint",
+   "cta",
+   "hook",
+   "hook_matches",
+   "pacing",
+   "psych_triggers",
+   "replication_tips",
+   "script",
+   "shot_plan",
+   "structure"
+  ],
+  "has_shot_plan": true,
+  "score": 88.0
+ },
+ "9014": {
+  "http_status": 200,
+  "status": "done",
+  "contract_version": "ext-v1",
+  "prompt_version": "v2",
+  "model": "qwen3.8-27b-uncensored",
+  "sections_keys": [
+   "blueprint",
+   "cta",
+   "hook",
+   "hook_matches",
+   "pacing",
+   "psych_triggers",
+   "replication_tips",
+   "script",
+   "shot_plan",
+   "structure"
+  ],
+  "has_shot_plan": true,
+  "score": 85.0
+ },
+ "9381": {
+  "http_status": 200,
+  "status": "done",
+  "contract_version": "ext-v1",
+  "prompt_version": "v2",
+  "model": "qwen3.8-27b-uncensored",
+  "sections_keys": [
+   "blueprint",
+   "cta",
+   "hook",
+   "hook_matches",
+   "pacing",
+   "psych_triggers",
+   "replication_tips",
+   "script",
+   "shot_plan",
+   "structure"
+  ],
+  "has_shot_plan": true,
+  "score": 92.0
+ },
+ "9657": {
+  "http_status": 200,
+  "status": "done",
+  "contract_version": "ext-v1",
+  "prompt_version": "v2",
+  "model": "qwen3.8-27b-uncensored",
+  "sections_keys": [
+   "blueprint",
+   "cta",
+   "hook",
+   "hook_matches",
+   "pacing",
+   "psych_triggers",
+   "replication_tips",
+   "script",
+   "shot_plan",
+   "structure"
+  ],
+  "has_shot_plan": true,
+  "score": 85.0
+ },
+ "9583": {
+  "http_status": 200,
+  "status": "done",
+  "contract_version": "ext-v1",
+  "prompt_version": "v2",
+  "model": "qwen3.8-27b-uncensored",
+  "sections_keys": [
+   "blueprint",
+   "cta",
+   "hook",
+   "hook_matches",
+   "pacing",
+   "psych_triggers",
+   "replication_tips",
+   "script",
+   "shot_plan",
+   "structure"
+  ],
+  "has_shot_plan": true,
+  "score": 85.0
+ },
+ "10444": {
+  "http_status": 200,
+  "status": "pending",
+  "contract_version": null,
+  "prompt_version": null,
+  "model": null,
+  "sections_keys": [],
+  "has_shot_plan": false,
+  "score": null
+ }
+}

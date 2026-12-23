@@ -1,0 +1,201 @@
+{
+ "asset_id": 9583,
+ "status": "done",
+ "score": 85.0,
+ "verdict": "通过展示AI代码生成剪辑的‘降维打击’效果（秒杀传统可视化编辑），结合‘完全免费’的低门槛承诺和社群规模背书，精准击中创作者对效率与成本的痛点。",
+ "sections": {
+  "hook": {
+   "first_line": "兄弟们AI代码是这种剪辑再上个台阶",
+   "first_frame": "电脑屏幕录屏，展示AI代码编写界面及时间线",
+   "hook_type": "反常识",
+   "why": "传统认知中代码编辑枯燥且低效，博主却称其‘秒杀’可视化编辑，制造强烈的认知反差和好奇缺口。"
+  },
+  "structure": [
+   {
+    "segment": "0-15s",
+    "role": "钩子/展开",
+    "summary": "开场直击痛点，展示豆包/Codex写代码直接上时间线的流程，对比传统对话式编辑的劣势。"
+   },
+   {
+    "segment": "15-45s",
+    "role": "高潮/证明",
+    "summary": "高能演示区：展示Vlog和宣传片的成品效果，强调节奏、字体包装的精致度，解释AB层架构（代码层+素材层）。"
+   },
+   {
+    "segment": "45-75s",
+    "role": "转折/深化",
+    "summary": "解决多语言痛点：演示英语俄语自动翻译，强调‘以前麻烦现在自动’，进一步巩固AI剪辑的实用价值。"
+   },
+   {
+    "segment": "75-92s",
+    "role": "CTA/收尾",
+    "summary": "引出产品名‘阿渡导演’，强调‘完全免费’，提及两万人社群规模，引导关注后续教程视频。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "从代码界面快速切换到Vlog成品画面",
+    "插入多语言字幕自动生成的动态演示",
+    "口播情绪从兴奋展示转为理性讲解架构，再转为号召行动"
+   ],
+   "re_engagement_points": [
+    15,
+    30,
+    60,
+    75
+   ],
+   "emotion_curve": "惊艳（看到效果）-> 信任（理解原理/免费）-> 焦虑/行动（群满了要抓紧）"
+  },
+  "script": {
+   "reusable_phrases": [
+    "AI代码式剪辑，再上个台阶",
+    "这种体验已经完全秒杀了...对话式编辑",
+    "以前我剪都是非常麻烦的，现在全部会自动...",
+    "一款完全免费的AI剪辑软件"
+   ],
+   "money_lines": [
+    "可视化编辑简直秒杀对话式编辑",
+    "Vlog其实是最难的，但AI剪的节奏都非常好",
+    "告别手说（手动操作）"
+   ]
+  },
+  "psych_triggers": [
+   "好奇缺口：代码如何直接变成视频？",
+   "损失厌恶：群已经两万人了，没位置就看视频",
+   "认知反差：枯燥的代码比直观的可视化更强大",
+   "低门槛诱惑：完全免费"
+  ],
+  "cta": {
+   "type": "关注+等待后续教程（软性引导）",
+   "placement": "视频结尾最后15秒"
+  },
+  "blueprint": [
+   "1. 开头3秒抛出反常识结论：‘代码式剪辑秒杀可视化编辑’，并直接展示录屏界面建立真实感。",
+   "2. 中段高能演示：快速切换代码生成、时间线操作、最终成品（Vlog/宣传片）三个画面，用视觉冲击证明效果。",
+   "3. 痛点具体化：列举一个传统剪辑最头疼的细节（如多语言字幕），展示AI如何解决，增强实用价值。",
+   "4. 结尾降低门槛：强调‘免费’或‘低成本’，并用社群人数制造稀缺感，引导关注后续教程。"
+  ],
+  "replication_tips": [
+   "录屏时务必保持界面整洁，字体清晰，因为观众会盯着屏幕看细节，模糊的UI会削弱说服力。",
+   "口播节奏要快，在展示‘秒杀’对比时语气要坚定，避免犹豫。",
+   "评论区关于‘AI操作UI低效’的质疑是下一条视频的选题机会，可以专门做一期‘为什么代码比UI更高效’的深度解析。"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "hook",
+    "evidence": "“兄弟们AI代码是这种剪辑再上个台阶”",
+    "segment": "0-3s"
+   },
+   {
+    "criterion": "opinion_bomb",
+    "evidence": "“已经完全秒杀了这种Cloud Code这种对话式编辑”",
+    "segment": "12-15s"
+   },
+   {
+    "criterion": "practical",
+    "evidence": "“以前我剪都是非常麻烦的现在全部会自动翻译好”",
+    "segment": "58-64s"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "“一款完全免费的AI剪辑软件”",
+    "segment": "75-77s"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "AI剪辑进化速度太快，跟不上节奏",
+   "对‘可视化’与‘代码’关系的质疑",
+   "担心AI操作UI的低效性"
+  ],
+  "controversies": [
+   "有人认为动画效果没必要展示过程",
+   "有人质疑这是不是就是搭建网站的小工具",
+   "关于本地化部署和算力成本的担忧"
+  ],
+  "questions": [
+   "AI怎么知道我想要哪种风格？",
+   "能不能提供Muse的API？",
+   "生成完可以自己精细修改吗？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 22929,
+  "comment": 4351,
+  "favorite": 16651,
+  "share": 8245,
+  "median_play": 0.0,
+  "median_like": 1886.0,
+  "play_vs_median": 0.0,
+  "like_vs_median": 12.15747613997879,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "qwen3.8-27b-uncensored",
+ "prompt_version": "v2",
+ "usage": {
+  "completion_tokens": 1370,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 3610,
+  "prompt_tokens": 3610,
+  "total_tokens": 4980
+ },
+ "created_at": "2026-12-23T00:54:51.241891",
+ "produced_by": "internal",
+ "contract_version": "ext-v1",
+ "pipeline": {
+  "run_id": 5486,
+  "asset_id": 9583,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T00:54:51.114782",
+  "finished_at": "2026-12-23T00:58:07.396629",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T00:54:51.120712"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T00:54:51.119841"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8199,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T00:56:51.623201",
+    "finished_at": "2026-12-23T00:58:07.384709"
+   }
+  ]
+ }
+}

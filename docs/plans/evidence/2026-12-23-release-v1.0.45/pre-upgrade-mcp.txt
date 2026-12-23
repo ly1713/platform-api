@@ -1,0 +1,4 @@
+== mcp env
+PLATFORM_VERSION=v1.0.44
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.44|Up 31 hours (healthy)
+mcp-oauth-gateway|mcp-oauth-gateway:local|Up 2 weeks (healthy)

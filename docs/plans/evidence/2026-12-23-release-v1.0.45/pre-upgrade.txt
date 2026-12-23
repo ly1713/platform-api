@@ -1,0 +1,26 @@
+== version
+{"app_version":"v1.0.44","git_commit":"de0fbf7cde22f1258d315166953414a452d314cd","build_time":"2026-12-21T17:51:05Z","version_source":"release_image","db_revision":"0049","db_head":"0049","db_in_sync":true}
+== containers
+platform-api-mcp-platform-api-mcp-1|ghcr.io/ly1713/platform-api:v1.0.44|Up 31 hours (healthy)
+platform-api-platform-updater-1|ghcr.io/ly1713/platform-api-updater:v1.0.44|Up 31 hours (healthy)
+platform-api-platform-worker-1|ghcr.io/ly1713/platform-api:v1.0.44|Up 31 hours
+platform-api-platform-api-1|ghcr.io/ly1713/platform-api:v1.0.44|Up 31 hours (healthy)
+platform-api-db-1|postgres:17-alpine|Up 6 days (healthy)
+mcp-oauth-gateway|mcp-oauth-gateway:local|Up 2 weeks (healthy)
+fnmusic-sources|fnmusic-sources:latest|Up 3 weeks (healthy)
+bili-sync-rs|amtoaer/bili-sync-rs:latest|Up 3 weeks
+mediacrawler|mediacrawler-mediacrawler|Up 3 weeks
+xingsuanai|xingsuanai-xingsuanai|Up 3 weeks (healthy)
+zentools|ghcr.io/panda-995/zentools:latest|Up 3 weeks (healthy)
+lunatv-enhanced-core-fnos|ghcr.nju.edu.cn/szemeng76/lunatv:latest|Up 3 weeks
+lunatv-enhanced-kvrocks-fnos|apache/kvrocks|Up 3 weeks (healthy)
+wechat-article-exporter|ee047d558a87|Up 2 weeks
+== env pins
+PLATFORM_VERSION=v1.0.44
+PLATFORM_UPDATER_VERSION=v1.0.44
+== backups
+-rw-r--r-- 1 root root       105 Dec 21 17:58 backup-v1.0.43-20261221T175432Z.tar.gz.sha256
+-rw-rw-rw- 1 root root 352618298 Oct 13 09:50 backup-v1.0.5-20261013T095014Z.tar.gz
+-rw-rw-rw- 1 root root 353309646 Oct 14 16:52 backup-v1.0.6-20261014T164847Z.tar.gz
+-rw-rw-rw- 1 root root 357102298 Oct 20 20:06 backup-v1.0.8-20261020T200307Z.tar.gz
+-rw-rw-rw- 1 root root 357068998 Oct 20 20:45 backup-v1.0.9-20261020T204258Z.tar.gz

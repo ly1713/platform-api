@@ -1,0 +1,14 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+version None elapsed_s 58.79
+keys ['beat', 'duration_sec', 'errors', 'forensics', 'fps', 'has_audio', 'height', 'loudness', 'motion', 'shot_source', 'shot_stats', 'shots', 'speech', 'width']
+duration_sec 121.033 fps 30.0 shot_source scenedetect shots 15
+errors []
+forensics {'available': True, 'version': 'forensics-v1', 'errors': []}
+forensics keys ['audio', 'available', 'errors', 'jump_cut_count', 'motion_grade', 'packaging', 'production_share', 'provenance', 'rhythm', 'transition_distribution', 'version', 'video_context']
+beat {"available": true, "bpm": 93.75, "beat_count": 185, "beat_times": [0.16, 0.768, 1.376, 2.016, 2.624, 3.232, 3.904, 4.48, 5.056, 5.664, 6.24, 6.912, 7.584, 8.224, 8.832, 9.472, 10.08, 10.688, 11.296, 11.904, 12.576, 13.216, 13.856, 14.496, 15.232, 15.968, 16.704, 17.408, 18.08, 18.752, 19.424, 20.12
+loudness {'available': True, 'peak_count': 12, 'median': -11.72, 'max': -7.56}
+motion {'available': True, 'peak_count': 3, 'max': 0.453}
+shot0 {"shot_id": "s1", "start": 0.0, "end": 6.167, "duration": 6.167, "production": "实拍", "production_group": "live", "production_confidence": 0.93, "static_ratio": 0.0, "motion_score": 9.42, "motion_level": "高", "transition_in": "首镜"}
+productions ['不确定', '实拍']
+motions ['中', '低', '高']
+transitions ['淡入淡出', '硬切', '首镜']

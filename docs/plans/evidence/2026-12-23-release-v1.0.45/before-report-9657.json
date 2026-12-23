@@ -1,0 +1,200 @@
+{
+ "asset_id": 9657,
+ "status": "done",
+ "score": 85.0,
+ "verdict": "通过极度简化的类比（Skill=提示词，连接器=高德API）和清晰的线性结构，降低了AI Agent架构的认知门槛，满足了大众对新技术的‘祛魅’需求。",
+ "sections": {
+  "hook": {
+   "first_line": "差件和sql什么区别啊",
+   "first_frame": null,
+   "hook_type": "痛点直呼",
+   "why": "直接抛出用户在实际使用AI工具时最困惑的三个概念，制造‘我也想知道’的即时需求。"
+  },
+  "structure": [
+   {
+    "segment": "0-2s",
+    "role": "钩子",
+    "summary": "提出核心问题：插件、Skill、连接器区别是什么？"
+   },
+   {
+    "segment": "2-60s",
+    "role": "展开",
+    "summary": "定义Skill为提示词，通过PPT生成案例解释‘按需加载’的优势，解决重复写提示词的痛点。"
+   },
+   {
+    "segment": "60-120s",
+    "role": "展开",
+    "summary": "定义连接器为连接第三方应用（MCP/CLI），通过北京旅游规划调用高德API的案例具象化其功能。"
+   },
+   {
+    "segment": "120-170s",
+    "role": "高潮/总结",
+    "summary": "定义插件为Skill+连接器的集合，面向特定领域；最后用排比句总结三者关系，强化记忆。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "每引入一个新概念前，先用‘说完XX咱再说XX’进行过渡",
+    "每个概念都遵循‘定义+痛点/好处+具体例子’的固定节奏",
+    "在解释专业名词（MCP/CLI）时插入‘不用懵’等口语化安抚"
+   ],
+   "re_engagement_points": [
+    20,
+    60,
+    90,
+    120,
+    150
+   ],
+   "emotion_curve": "平稳上升。从困惑（开头）到豁然开朗（Skill解释），再到具象理解（连接器案例），最后达到认知闭环的满足感（总结）。"
+  },
+  "script": {
+   "reusable_phrases": [
+    "本质就是...",
+    "一听到这些专业的名词...不用懵，你就记住...",
+    "好处是什么呢？好处是...",
+    "区别是什么呢？区别是..."
+   ],
+   "money_lines": [
+    "Skill就是提示词",
+    "连接器就是连第三方应用的",
+    "插件就是为了完成某一类任务，把一些相关的skill和连接器放到一起的一个集合"
+   ]
+  },
+  "psych_triggers": [
+   "认知减负（将复杂技术简化为日常概念）",
+   "实用主义（强调‘不用反复写’、‘实时获取数据’）",
+   "掌控感（建立清晰的技术框架）"
+  ],
+  "cta": {
+   "type": "隐性引导（通过高信息密度引发收藏和转发）",
+   "placement": "全片贯穿，结尾总结处达到峰值"
+  },
+  "blueprint": [
+   "选取3个容易混淆的技术概念，确定一个核心类比（如：A是X，B是Y，C是Z的组合）",
+   "设计一个贯穿全片的‘生活化场景’（如做PPT、旅游规划），将抽象概念嵌入具体操作步骤中",
+   "采用线性结构：定义A -> 痛点/优势 -> 案例；定义B -> 简化术语 -> 案例；定义C -> 组合关系 -> 总结",
+   "在结尾使用排比句或公式化语言（如 C = A + B）进行快速复盘，方便观众截图收藏"
+  ],
+  "replication_tips": [
+   "避免过度堆砌专业术语，每出现一个英文缩写（如MCP），必须紧跟一句‘人话’解释",
+   "评论区争议点（Skill=流程 vs Skill=提示词）可作为下一条视频的选题，进行深度澄清或进阶讲解",
+   "画面建议配合简单的流程图动画，当讲到‘集合’关系时，使用维恩图或层级图增强视觉记忆"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "practical",
+    "evidence": "通过PPT生成案例，具体展示了Skill如何避免‘反复写提示词’的麻烦，提供了可感知的实用价值。",
+    "segment": "0-60s"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "揭示连接器本质是MCP/CLI，但通过‘高德地图’案例将其揭秘为‘获取实时数据的通道’，改变了观众对技术壁垒的认知。",
+    "segment": "60-120s"
+   },
+   {
+    "criterion": "quotable",
+    "evidence": "结尾总结：'skill就是提示词...连接器是接地三方应用的...插件就是集合了多个skill和多个连接器...'，金句密度高，适合截图传播。",
+    "segment": "150-180s"
+   },
+   {
+    "criterion": "hook",
+    "evidence": "开头直接抛出‘差件和sql什么区别’，利用用户对新名词的陌生感制造好奇缺口。",
+    "segment": "0-3s"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "Skill不仅仅是提示词，更是流程/工作流",
+   "MCP/CLI概念依然让人困惑",
+   "对‘按需加载’机制的具体实现原理存疑"
+  ],
+  "controversies": [
+   "Skill是否等同于Prompt（部分观众认为Skill包含代码和脚本，比Prompt更复杂）",
+   "随着大模型迭代，是否需要专门研究这些概念"
+  ],
+  "questions": [
+   "Skill是怎么做到按需取用的？",
+   "MCP到底怎么理解？",
+   "本地安装Python对Agent提升作用有吗？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 18269,
+  "comment": 438,
+  "favorite": 10664,
+  "share": 1917,
+  "median_play": 0.0,
+  "median_like": 2310.5,
+  "play_vs_median": 0.0,
+  "like_vs_median": 7.906946548366155,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "qwen3.8-27b-uncensored",
+ "prompt_version": "v2",
+ "usage": {
+  "completion_tokens": 1416,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 5171,
+  "prompt_tokens": 5171,
+  "total_tokens": 6587
+ },
+ "created_at": "2026-12-23T00:54:51.074911",
+ "produced_by": "internal",
+ "contract_version": "ext-v1",
+ "pipeline": {
+  "run_id": 5485,
+  "asset_id": 9657,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T00:54:51.013068",
+  "finished_at": "2026-12-23T00:57:31.139955",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T00:54:51.019888"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T00:54:51.018832"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8198,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T00:56:03.196320",
+    "finished_at": "2026-12-23T00:57:31.131577"
+   }
+  ]
+ }
+}

@@ -1,0 +1,276 @@
+{
+ "asset_id": 9657,
+ "status": "done",
+ "score": 82.0,
+ "verdict": "用「一句话定义+生活化举例」把Skill、连接器、插件三个易混AI概念讲透，开头直抛区别疑问制造认知缺口，评论区对「Skill是否只是提示词」的争议进一步推高互动。",
+ "sections": {
+  "hook": {
+   "first_line": "差件和sql什么区别啊（转录原文，实指插件和Skill）",
+   "first_frame": "戴眼镜男子在室内沙发与书架背景前出镜口播",
+   "hook_type": "好奇缺口",
+   "why": "开头直接抛出两个高频但易混概念的区别疑问，观众立刻想知道答案；随后用「sql就是提示词」的简化判断制造认知冲突。"
+  },
+  "structure": [
+   {
+    "segment": "0-15s",
+    "role": "钩子",
+    "summary": "抛出插件与Skill区别的疑问，并用让AI做PPT的例子引出「提示词」概念。"
+   },
+   {
+    "segment": "15-56s",
+    "role": "展开",
+    "summary": "以重复写提示词做PPT的痛点，说明Skill就是提示词，好处是按需加载、节省上下文。"
+   },
+   {
+    "segment": "56-93s",
+    "role": "展开",
+    "summary": "讲连接器本质是MCP或CLI，用北京旅游规划调用高德获取路线天气数据为例，说明其作用是连接第三方应用。"
+   },
+   {
+    "segment": "93-136s",
+    "role": "展开",
+    "summary": "讲插件是多个Skill和多个连接器放在一起、面向特定领域任务的功能集合体。"
+   },
+   {
+    "segment": "136-184s",
+    "role": "高潮",
+    "summary": "真人出镜系统复盘，用一句话总结三者区别：Skill告诉AI干活，连接器接第三方应用，插件是功能集合体。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "概念切换时插入提问（「好处是什么呢」「区别是什么呢」「那连接器本质是什么呢」）",
+    "每讲一个概念插入一个生活化例子（做PPT、北京旅游调高德）",
+    "56s起穿插软件界面演示，打破纯口播画面"
+   ],
+   "re_engagement_points": [
+    0,
+    30,
+    60,
+    90,
+    120,
+    150
+   ],
+   "emotion_curve": "整体平稳理性，开头用疑问拉起好奇，中段用「不用懵，你就记住」降低焦虑，结尾用排比总结收束，情绪无剧烈起伏但认知闭合感强。"
+  },
+  "shot_plan": [
+   {
+    "shot_id": "s1",
+    "start": 0.0,
+    "end": 0.1,
+    "production": "不确定",
+    "role": "其他",
+    "note": "极短转场帧，内容无法确认。"
+   },
+   {
+    "shot_id": "s2",
+    "start": 0.1,
+    "end": 56.2,
+    "production": "实拍",
+    "role": "钩子",
+    "note": "真人出镜口播为主，抛出区别疑问并讲清Skill即提示词、按需加载；视频理解称此段可能穿插界面演示，但镜头取证未细分切点。"
+   },
+   {
+    "shot_id": "s3",
+    "start": 56.2,
+    "end": 87.7,
+    "production": "不确定",
+    "role": "展开",
+    "note": "视频理解称此处切入软件界面截图讲连接器/MCP/CLI及旅游案例，但制作方式无直接取证，标注不确定。"
+   },
+   {
+    "shot_id": "s4",
+    "start": 87.7,
+    "end": 92.7,
+    "production": "实拍",
+    "role": "转折",
+    "note": "切回真人出镜做概念过渡。"
+   },
+   {
+    "shot_id": "s5",
+    "start": 92.7,
+    "end": 136.0,
+    "production": "不确定",
+    "role": "展开",
+    "note": "视频理解称切至插件界面讲解插件是Skill与连接器的集合体，制作方式无直接取证，标注不确定。"
+   },
+   {
+    "shot_id": "s6",
+    "start": 136.0,
+    "end": 184.2,
+    "production": "实拍",
+    "role": "高潮",
+    "note": "真人出镜系统复盘三者区别，用排比句收束全片。"
+   }
+  ],
+  "script": {
+   "reusable_phrases": [
+    "X是什么呢？X就是……",
+    "比如说你现在让AI干一个活……",
+    "好处是什么呢？好处是……",
+    "区别是什么呢？区别是……",
+    "大家记住第一点……第二点……",
+    "不用懵，你就记住……就完事了",
+    "总体来说……就是……"
+   ],
+   "money_lines": [
+    "Skill就是提示词，按需加载。",
+    "连接器本质就是MCP或者是CLI，不用懵，你就记住就是为了连接第三方应用。",
+    "插件就是多个Skill和多个连接器放在一起的功能集合体。",
+    "Skill就是提示词，告诉AI干活的；连接器是接第三方应用的；插件就是集合了多个Skill和多个连接器，让AI可以干完一个领域的活的一个功能集合体。"
+   ]
+  },
+  "psych_triggers": [
+   "好奇（开头直抛概念区别疑问）",
+   "认知闭合（把复杂专业名词简化成一句话定义）",
+   "实用价值（给出可立即套用的概念框架）",
+   "认同（做PPT、旅游规划等生活化举例引发共鸣）"
+  ],
+  "cta": {
+   "type": "无硬性CTA，以一句话总结收束强化记忆",
+   "placement": "136-184s结尾总结段"
+  },
+  "blueprint": [
+   "选一组高频易混概念（如Skill/连接器/插件），开头3秒直接抛出「X和Y什么区别」制造认知缺口。",
+   "每个概念按「一句话定义→为什么需要→生活化例子」三段式展开，例子要具体到做PPT、旅游规划这种日常场景。",
+   "每讲完一个概念用「大家记住第一点/第二点」做口头锚点，强化记忆。",
+   "穿插软件界面演示增加可信度，但切点不必过密，保持口播主导。",
+   "结尾用排比句一句话复盘三者关系，方便观众截图传播。"
+  ],
+  "replication_tips": [
+   "开头不要铺垫，第一句就抛概念区别疑问，把「好奇缺口」拉满。",
+   "主动预判评论区争议：如果采用「Skill就是提示词」这类简化说法，可在片中或评论区补充「更准确说还包含流程/脚本」，避免被高赞反驳带偏。",
+   "多用「不用懵，你就记住……」降低专业名词的认知门槛，这是知识科普类留人的关键句式。",
+   "每个概念配一个生活化例子，例子越具体（做PPT、调高德规划路线）越容易被记住和转发。",
+   "结尾做一句话总结卡点，方便收藏和截图；评论区高频问题（按需取用、MCP怎么理解）可直接做成下一条选题。"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "hook",
+    "evidence": "开头直接问「差件和sql什么区别啊」（转录原文，实指插件和Skill），制造认知缺口。",
+    "segment": "0-3s"
+   },
+   {
+    "criterion": "opinion_bomb",
+    "evidence": "「sql就是提示词」（转录误识别，视频理解确认实为Skill），这个简化判断引发评论区高赞反驳「Skill可不仅仅是提示词」。",
+    "segment": "0-15s"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "「连接器本质就是mcp或者是cli……不用懵，你就记住就是为了连接第三方应用」，把专业名词揭秘为一句大白话。",
+    "segment": "56-93s"
+   },
+   {
+    "criterion": "quotable",
+    "evidence": "「Skill就是提示词，告诉AI干活的；连接器是接第三方应用的；插件就是集合了多个Skill和多个连接器……」，排比总结可单独摘出当引语卡。",
+    "segment": "136-184s"
+   },
+   {
+    "criterion": "practical",
+    "evidence": "用做PPT、北京旅游调高德两个例子讲清三个概念的定义与关系，观众可立刻套用这套框架理解AI工具。",
+    "segment": "全片"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "Skill是否等同于提示词，还是包含流程/脚本/工作流",
+   "Skill如何做到按需取用",
+   "MCP到底怎么理解",
+   "别人写好的Skill怎么使用、自己写Skill用什么软件"
+  ],
+  "controversies": [
+   "高赞评论认为Skill不仅仅是提示词，而是可重复使用的稳定工作流/流程/脚本",
+   "有评论认为Skill和Prompt是两个概念，不能画等号"
+  ],
+  "questions": [
+   "Skill是怎么做到按需取用的？如果每个变量都要调取一次，和单独输提示词有什么区别？",
+   "MCP到底怎么理解？",
+   "我现在有一个别人写好的Skill，要怎么才能使用？想写自己的Skill要用什么软件？",
+   "本地安装Python后对于Agent的提升作用有吗？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 18269,
+  "comment": 438,
+  "favorite": 10664,
+  "share": 1917,
+  "median_play": 0.0,
+  "median_like": 2310.5,
+  "play_vs_median": 0.0,
+  "like_vs_median": 7.906946548366155,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "deepseek-v4.1-flash-free",
+ "prompt_version": "v3",
+ "usage": {
+  "completion_tokens": 5003,
+  "prompt_tokens": 5234,
+  "total_tokens": 10237,
+  "completion_tokens_details": {
+   "reasoning_tokens": 2848
+  },
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "created_cache_tokens": 5184
+  }
+ },
+ "created_at": "2026-12-23T00:54:51.074911",
+ "produced_by": "internal",
+ "contract_version": "ext-v2",
+ "pipeline": {
+  "run_id": 5508,
+  "asset_id": 9657,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T01:33:29.615253",
+  "finished_at": "2026-12-23T01:38:50.643140",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:33:29.623494"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:33:29.622043"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8225,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T01:33:30.859556",
+    "finished_at": "2026-12-23T01:38:50.635327"
+   }
+  ]
+ }
+}

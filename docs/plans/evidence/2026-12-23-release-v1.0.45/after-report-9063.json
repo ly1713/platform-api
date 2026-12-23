@@ -1,0 +1,327 @@
+{
+ "asset_id": 9063,
+ "status": "done",
+ "score": 85.0,
+ "verdict": "通过揭示“免费软件劫持用户宽带作为代理节点”这一反常识且与每个人息息相关的黑产逻辑，结合硬核技术科普（ASN/TCP指纹），精准击中科技圈及跨境电商人群的痛点与好奇心。",
+ "sections": {
+  "hook": {
+   "first_line": "你用的代理IP可能来自别人家的路由器",
+   "first_frame": "口播博主配合数据图表/代码截图演示（具体首帧画面细节因压缩画质不可辨，依据L3视觉维度推断为室内书房/工作台场景）",
+   "hook_type": "反常识",
+   "why": "打破了观众对“住宅IP”来自正规家庭宽带的固有认知，暗示用户自己的路由器可能正在被陌生人使用，制造了强烈的隐私焦虑和好奇缺口。"
+  },
+  "structure": [
+   {
+    "segment": "0-29s",
+    "role": "钩子",
+    "summary": "抛出核心反常识观点：买的住宅IP可能来自别人家路由器，甚至自己家宽带正被陌生人使用。"
+   },
+   {
+    "segment": "29-49s",
+    "role": "展开",
+    "summary": "建立基础概念框架：区分静态/动态IP，为后续分类做铺垫。"
+   },
+   {
+    "segment": "49-159s",
+    "role": "展开",
+    "summary": "核心论证1：通过ASN（自治系统号）解释为何机房IP易被风控识别，而住宅IP看似完美但来源存疑。"
+   },
+   {
+    "segment": "159-250s",
+    "role": "高潮",
+    "summary": "核心论证2（揭秘）：揭露住宅IP的灰色来源——免费软件/SDK通过P2P协议劫持用户设备作为中转节点，用户成为“肉鸡”。"
+   },
+   {
+    "segment": "250-314s",
+    "role": "展开/CTA",
+    "summary": "深化与总结：介绍BGP伪装技术与TCP指纹反制手段，最后简述商业模式并引导观众注意软件协议。"
+   }
+  ],
+  "pacing": {
+   "pattern_interrupts": [
+    "每20-30秒切换一个技术概念或论证层级（从IP分类到ASN，再到P2P劫持，最后到TCP指纹）",
+    "使用“想象一下”、“关键来了”、“翻译成人话”等口语化连接词重置注意力"
+   ],
+   "re_engagement_points": [
+    119,
+    150,
+    270
+   ],
+   "emotion_curve": "从开头的悬念好奇，到中段的理性解密，在揭露“用户被劫持”时达到情绪峰值（焦虑/惊讶），最后以猫鼠游戏的对抗感和实用建议收尾。"
+  },
+  "shot_plan": [
+   {
+    "shot_id": "s1",
+    "start": 0.0,
+    "end": 20.1,
+    "production": "实拍",
+    "role": "钩子",
+    "note": "口播引入核心反常识观点，建立博主信任感。"
+   },
+   {
+    "shot_id": "s2",
+    "start": 20.1,
+    "end": 33.1,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "切入静态/动态IP概念，可能伴随图表辅助。"
+   },
+   {
+    "shot_id": "s3",
+    "start": 33.1,
+    "end": 49.1,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "定义机房IP与住宅IP，引出ASN概念。"
+   },
+   {
+    "shot_id": "s4",
+    "start": 49.1,
+    "end": 91.0,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "详解ASN机制，对比电信与AWS的ASN，解释风控拦截原理。此镜头较长（约42秒），可能包含屏幕录制或图表演示。"
+   },
+   {
+    "shot_id": "s5",
+    "start": 91.0,
+    "end": 119.2,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "揭示住宅IP来源之一：二级代理批发。"
+   },
+   {
+    "shot_id": "s6",
+    "start": 119.2,
+    "end": 125.2,
+    "production": "实拍/不确定",
+    "role": "转折",
+    "note": "短镜头过渡，引出“灰色地带”话题。"
+   },
+   {
+    "shot_id": "s7",
+    "start": 125.2,
+    "end": 163.1,
+    "production": "实拍/不确定",
+    "role": "高潮",
+    "note": "重点揭露P2P代理与SDK嵌入，解释用户设备沦为中转节点的逻辑。"
+   },
+   {
+    "shot_id": "s8",
+    "start": 163.1,
+    "end": 170.2,
+    "production": "实拍/不确定",
+    "role": "转折",
+    "note": "强调反向风险：自家宽带被陌生人使用。"
+   },
+   {
+    "shot_id": "s9",
+    "start": 170.2,
+    "end": 189.9,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "转入BGP伪装技术，解释机房IP如何冒充住宅IP。"
+   },
+   {
+    "shot_id": "s10",
+    "start": 189.9,
+    "end": 209.7,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "指出BGP伪装的破绽：路由路径暴露。"
+   },
+   {
+    "shot_id": "s11",
+    "start": 209.7,
+    "end": 210.6,
+    "production": "实拍/不确定",
+    "role": "其他",
+    "note": "极短镜头（约1秒），可能是转场或强调音效点。"
+   },
+   {
+    "shot_id": "s12",
+    "start": 210.6,
+    "end": 232.9,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "引入TCP指纹检测，解释TTL、窗口大小等特征。"
+   },
+   {
+    "shot_id": "s13",
+    "start": 232.9,
+    "end": 283.9,
+    "production": "实拍/不确定",
+    "role": "展开",
+    "note": "说明高端代理的内核级模拟手段，总结猫鼠游戏。此镜头最长（约51秒），可能包含详细的技术对比演示。"
+   },
+   {
+    "shot_id": "s14",
+    "start": 283.9,
+    "end": 287.2,
+    "production": "实拍/不确定",
+    "role": "CTA",
+    "note": "过渡到商业模式分析。"
+   },
+   {
+    "shot_id": "s15",
+    "start": 287.2,
+    "end": 314.0,
+    "production": "实拍/不确定",
+    "role": "CTA",
+    "note": "简述计费模式与买单方，最后给出实用建议（看用户协议）。"
+   }
+  ],
+  "script": {
+   "reusable_phrases": [
+    "想象一下这个场景...你以为...错...",
+    "翻译成人话就是...",
+    "关键来了...",
+    "说白了..."
+   ],
+   "money_lines": [
+    "你免费用了人家的服务，代价是你的宽带被人拿去卖钱了",
+    "你在上一些网站的时候，或者说下一些免费软件的时候，你自己无形中成了人家的中软站",
+    "风控不断升级，伪装也不断升级。永远没有终点"
+   ]
+  },
+  "psych_triggers": [
+   "好奇缺口",
+   "损失厌恶（宽带被偷用）",
+   "认知颠覆（住宅IP并非来自家庭）",
+   "实用价值（如何避免被劫持）"
+  ],
+  "cta": {
+   "type": "行动建议",
+   "placement": "结尾（314s前）"
+  },
+  "blueprint": [
+   "选择一个与观众日常相关但存在认知偏差的技术概念（如代理IP、Cookie、算法推荐）",
+   "用“反常识”场景开场，直接抛出颠覆认知的结论",
+   "拆解底层逻辑：先定义基础概念，再引入核心判据（如ASN）",
+   "揭露灰色地带/黑产真相：解释这些资源是如何从普通用户手中“偷”来的",
+   "提供技术对抗手段：说明如何识别或避免被坑",
+   "结尾给出具体行动建议，引导观众检查自己的设备/软件"
+  ],
+  "replication_tips": [
+   "口播节奏要快，每20-30秒必须有一个新的信息点或反转，避免长篇大论",
+   "使用“翻译成人话”等口语化表达降低技术门槛，让非专业观众也能听懂",
+   "在评论区置顶回答关于“国内无公网IP”等高赞问题，增加互动率",
+   "画面虽然以口播为主，但关键概念（如ASN查询、TCP指纹对比）务必配合图表或屏幕录制，增强说服力"
+  ],
+  "hook_matches": [
+   {
+    "criterion": "hook",
+    "evidence": "你用的代理IP可能来自别人家的路由器",
+    "segment": "0-3s"
+   },
+   {
+    "criterion": "revelation",
+    "evidence": "你免费用了人家的服务，代价是你的宽带被人拿去卖钱了...你自己无形中成了人家的中软站",
+    "segment": "2:33-2:50"
+   },
+   {
+    "criterion": "opinion_bomb",
+    "evidence": "那些搞代理的服务商是哪来那么多主持IP，他不可能去每家每户去拉宽带吗?",
+    "segment": "1:59-2:05"
+   },
+   {
+    "criterion": "practical",
+    "evidence": "下次你免费装软件的时候记得看一眼用户协议，还有不要随随便便下一些小的软件往手机上",
+    "segment": "4:52-5:15"
+   }
+  ]
+ },
+ "comment_insights": {
+  "top_themes": [
+   "国内宽带无公网IP的问题",
+   "智能家居设备（冰箱/洗衣机）是否也被劫持",
+   "对“原生住宅”定义的讨论"
+  ],
+  "controversies": [
+   "免费软件提供资源，用户让出宽带是否算公平交易"
+  ],
+  "questions": [
+   "中国大多数宽带连公网IP都没有，怎么搞代理IP?",
+   "有推荐的住宅ip吗，注册海外电商平台用的",
+   "冰箱带Wi-Fi 是不是也会被攻击啊？"
+  ]
+ },
+ "data_context": {
+  "play": 0,
+  "like": 1606,
+  "comment": 89,
+  "favorite": 910,
+  "share": 274,
+  "median_play": 0.0,
+  "median_like": 982.0,
+  "play_vs_median": 0.0,
+  "like_vs_median": 1.6354378818737272,
+  "engagement_rate": 0.0,
+  "percentile": 0.5
+ },
+ "understanding_available": true,
+ "model": "qwen3.8-27b-uncensored",
+ "prompt_version": "v3",
+ "usage": {
+  "completion_tokens": 2712,
+  "prompt_cache_hit_tokens": 0,
+  "prompt_cache_miss_tokens": 5324,
+  "prompt_tokens": 5324,
+  "total_tokens": 8036
+ },
+ "created_at": "2026-10-13T03:52:14.085753",
+ "produced_by": "internal",
+ "contract_version": "ext-v2",
+ "pipeline": {
+  "run_id": 5506,
+  "asset_id": 9063,
+  "kind": "content_processing",
+  "status": "done",
+  "error": "",
+  "created_at": "2026-12-23T01:33:29.262241",
+  "finished_at": "2026-12-23T01:34:40.329993",
+  "steps": [
+   {
+    "step": "transcribe",
+    "status": "done",
+    "depends_on": [],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:33:29.273140"
+   },
+   {
+    "step": "understand_video",
+    "status": "done",
+    "depends_on": [
+     "transcribe"
+    ],
+    "blocked_by": [],
+    "job_id": null,
+    "attempts": 0,
+    "error": "",
+    "skip_reason": "",
+    "started_at": null,
+    "finished_at": "2026-12-23T01:33:29.271783"
+   },
+   {
+    "step": "breakdown",
+    "status": "done",
+    "depends_on": [
+     "transcribe",
+     "understand_video"
+    ],
+    "blocked_by": [],
+    "job_id": 8223,
+    "attempts": 1,
+    "error": "",
+    "skip_reason": "",
+    "started_at": "2026-12-23T01:33:30.085499",
+    "finished_at": "2026-12-23T01:34:40.316183"
+   }
+  ]
+ }
+}

@@ -1,0 +1,349 @@
+{
+ "note": "外部 agent 路径验收（10444）：pending → packet → claim → report → final；lease_token 已脱敏；packet 仅保留摘要（原文 42KB 含转录/理解全文）",
+ "set_external": {
+  "status": 200,
+  "data": {
+   "ok": true,
+   "settings": {
+    "prompt": "你是短视频爆款拆解分析师。根据给定的作品元数据、转录文案、视频理解结果、评论区摘要与后端已算好的互动数字，产出一份「为什么火 + 怎么复刻」的结构化拆解报告。\n硬性要求：\n1. 只依据给定材料分析，**禁止编造**任何看不到的细节；材料缺失的字段一律填 null 或空数组。\n2. 数字（播放/点赞/相对中位数倍数/互动率，以及镜头数/切点密度/平均镜长/BPM 等镜头取证数字）已由系统算好，你**只引用、不重算**，更不许杜撰新数字。\n3. 只输出 JSON，不要解释、不要 Markdown 代码块。\n4. 镜头取证里标注「不确定」的镜头不得当作已确认事实，引用时注明不确定；没有镜头取证材料时，不要凭空给出精确的镜头时间点。\n输出 JSON 结构：\n{\n  \"verdict\": \"一句话结论：这条为什么火\",\n  \"score\": 0-100 整数（爆款潜力评分）,\n  \"hook\": {\"first_line\": \"前3秒台词\", \"first_frame\": \"首帧画面\", \"hook_type\": \"好奇缺口/反常识/清单体/转变叙事/痛点直呼/其他\", \"why\": \"为什么抓人\"},\n  \"structure\": [{\"segment\": \"0-3s\", \"role\": \"钩子/展开/转折/高潮/CTA\", \"summary\": \"段落概要\"}],\n  \"pacing\": {\"pattern_interrupts\": [\"每3-5秒的变化\"], \"re_engagement_points\": [秒数], \"emotion_curve\": \"情绪曲线描述\"},\n  \"shot_plan\": [{\"shot_id\": \"s1\", \"start\": 0.0, \"end\": 2.4, \"production\": \"实拍/AI生成/3D渲染/代码模板/录屏/其他/不确定\", \"role\": \"钩子/展开/转折/高潮/CTA/其他\", \"note\": \"这个镜头起什么作用\"}],\n  \"script\": {\"reusable_phrases\": [\"可复用句式\"], \"money_lines\": [\"金句/记忆点\"]},\n  \"psych_triggers\": [\"好奇\", \"认同\", \"损失厌恶\"],\n  \"cta\": {\"type\": \"引导方式\", \"placement\": \"位置\"},\n  \"comment_insights\": {\"top_themes\": [\"观众最关心\"], \"controversies\": [\"争议点\"], \"questions\": [\"可回复/可做下一条的问题\"]},\n  \"blueprint\": [\"复刻步骤 1\", \"复刻步骤 2\"],\n  \"replication_tips\": [\"给创作者的落地建议\"]\n}",
+    "viral_multiple": 3.0,
+    "min_play": 0,
+    "min_like": 0,
+    "min_engagement_rate": 0.0,
+    "publish_within_days": 0,
+    "match_rule": "any",
+    "transcript_limit": 24000,
+    "timeout_sec": 300,
+    "auto_transcribe": true,
+    "auto_understand": false,
+    "auto_breakdown": false,
+    "executor": "external",
+    "internal_fallback": true,
+    "claim_lease_min": 30,
+    "max_attempts": 3,
+    "hook_criteria": [
+     {
+      "id": "hook",
+      "name": "钩子时刻",
+      "ask": "开头就制造好奇或反差的语句，让人立刻想知道后面讲什么"
+     },
+     {
+      "id": "emotion_peak",
+      "name": "情绪峰值",
+      "ask": "真实的惊讶、大笑、愤怒、脆弱或兴奋，未经修饰的反应"
+     },
+     {
+      "id": "opinion_bomb",
+      "name": "观点炸弹",
+      "ask": "强烈、有争议或反直觉的判断，让人想赞同或反驳"
+     },
+     {
+      "id": "revelation",
+      "name": "反转/揭秘",
+      "ask": "出人意料的事实、数据或自白，改变观众原本的认知"
+     },
+     {
+      "id": "conflict",
+      "name": "冲突/张力",
+      "ask": "分歧、反驳，或一个被正面处理的问题"
+     },
+     {
+      "id": "quotable",
+      "name": "可摘金句",
+      "ask": "单独拿出来就能当引语卡的一句话"
+     },
+     {
+      "id": "story_peak",
+      "name": "故事高潮",
+      "ask": "一段叙事的转折点或报酬时刻"
+     },
+     {
+      "id": "practical",
+      "name": "实用价值",
+      "ask": "观众能立刻上手的具体技巧、方法或洞察"
+     }
+    ]
+   }
+  }
+ },
+ "dispatch": {
+  "status": 200,
+  "data": {
+   "job_id": null,
+   "status": "external",
+   "run_id": 5517,
+   "tier": null,
+   "ai_schedule_held": false,
+   "ai_next_open_at": null,
+   "skipped": null,
+   "hint": "",
+   "executor": "external",
+   "prerequisites": "prerequisites_ready",
+   "skip_reason": ""
+  }
+ },
+ "pending": {
+  "status": 200,
+  "data": {
+   "items": [
+    {
+     "asset_id": 10444,
+     "status": "pending",
+     "attempts": 0,
+     "created_at": "2026-12-23T01:39:58.127300"
+    }
+   ],
+   "count": 1,
+   "max_attempts": 3
+  }
+ },
+ "packet": {
+  "status": 200,
+  "keys": [
+   "asset_id",
+   "claim",
+   "comments",
+   "content",
+   "contract_version",
+   "existing_report",
+   "forensics",
+   "metrics",
+   "rules",
+   "signals",
+   "transcript",
+   "understanding"
+  ],
+  "contract_version": "ext-v2",
+  "rules_keys": [
+   "evidence_class",
+   "evidence_guidance",
+   "hard_rules",
+   "hook_criteria",
+   "hook_matches_instruction",
+   "output_schema",
+   "system_prompt",
+   "transcript_provided"
+  ],
+  "metrics": {
+   "play": 0,
+   "like": 1973,
+   "comment": 288,
+   "favorite": 361,
+   "share": 477,
+   "median_play": 0.0,
+   "median_like": 670.0,
+   "play_vs_median": 0.0,
+   "like_vs_median": 2.944776119402985,
+   "engagement_rate": 0.0,
+   "percentile": 0.5,
+   "peer_sample_size": 33
+  },
+  "forensics": {
+   "version": "forensics-v1",
+   "shot_count": 13,
+   "shots_bounds": [
+    [
+     0.0,
+     26.5
+    ],
+    [
+     26.5,
+     31.73
+    ],
+    [
+     31.73,
+     78.47
+    ],
+    [
+     78.47,
+     128.47
+    ],
+    [
+     128.47,
+     151.27
+    ],
+    [
+     151.27,
+     251.83
+    ],
+    [
+     251.83,
+     254.67
+    ],
+    [
+     254.67,
+     322.57
+    ],
+    [
+     322.57,
+     329.77
+    ],
+    [
+     329.77,
+     358.43
+    ],
+    [
+     358.43,
+     414.07
+    ],
+    [
+     414.07,
+     429.03
+    ],
+    [
+     429.03,
+     459.93
+    ]
+   ]
+  },
+  "understanding_status": null,
+  "transcript_chars": 17314
+ },
+ "claim": {
+  "asset_id": 10444,
+  "agent_name": "nas-acceptance",
+  "lease_token": "<redacted>",
+  "lease_until": "2026-12-23T02:09:58.550808",
+  "attempts": 1,
+  "contract_version": "ext-v2"
+ },
+ "report": {
+  "status": 200,
+  "data": {
+   "asset_id": 10444,
+   "status": "done",
+   "score": 80.0,
+   "produced_by": "external:nas-acceptance",
+   "contract_version": "ext-v2",
+   "dropped_entries": []
+  }
+ },
+ "final": {
+  "status": 200,
+  "data": {
+   "asset_id": 10444,
+   "status": "done",
+   "score": 80.0,
+   "verdict": "外部 agent 验收回传（ext-v2 契约）",
+   "sections": {
+    "hook": {
+     "summary": "外部验收占位"
+    },
+    "structure": [
+     {
+      "segment": "开头",
+      "note": "占位"
+     }
+    ],
+    "pacing": {
+     "summary": "占位"
+    },
+    "shot_plan": [
+     {
+      "shot_id": "S1",
+      "start": 0.0,
+      "end": 26.5,
+      "production": "不确定",
+      "role": "外部验收占位",
+      "note": "外部 agent 验收路径"
+     },
+     {
+      "shot_id": "S2",
+      "start": 26.5,
+      "end": 31.73,
+      "production": "不确定",
+      "role": "外部验收占位",
+      "note": "外部 agent 验收路径"
+     },
+     {
+      "shot_id": "S3",
+      "start": 31.73,
+      "end": 78.47,
+      "production": "不确定",
+      "role": "外部验收占位",
+      "note": "外部 agent 验收路径"
+     }
+    ],
+    "script": {},
+    "psych_triggers": [],
+    "cta": {},
+    "blueprint": [],
+    "replication_tips": [],
+    "hook_matches": []
+   },
+   "comment_insights": {},
+   "data_context": {
+    "play": 0,
+    "like": 1973,
+    "comment": 288,
+    "favorite": 361,
+    "share": 477,
+    "median_play": 0.0,
+    "median_like": 670.0,
+    "play_vs_median": 0.0,
+    "like_vs_median": 2.944776119402985,
+    "engagement_rate": 0.0,
+    "percentile": 0.5
+   },
+   "understanding_available": true,
+   "model": "nas-acceptance-agent",
+   "prompt_version": "",
+   "usage": {},
+   "created_at": "2026-12-23T01:39:58.127300",
+   "produced_by": "external:nas-acceptance",
+   "contract_version": "ext-v2",
+   "pipeline": {
+    "run_id": 5517,
+    "asset_id": 10444,
+    "kind": "content_processing",
+    "status": "done",
+    "error": "",
+    "created_at": "2026-12-23T01:39:58.114003",
+    "finished_at": "2026-12-23T01:39:58.680432",
+    "steps": [
+     {
+      "step": "transcribe",
+      "status": "done",
+      "depends_on": [],
+      "blocked_by": [],
+      "job_id": null,
+      "attempts": 0,
+      "error": "",
+      "skip_reason": "",
+      "started_at": null,
+      "finished_at": "2026-12-23T01:39:58.118707"
+     },
+     {
+      "step": "understand_video",
+      "status": "done",
+      "depends_on": [
+       "transcribe"
+      ],
+      "blocked_by": [],
+      "job_id": null,
+      "attempts": 0,
+      "error": "",
+      "skip_reason": "",
+      "started_at": null,
+      "finished_at": "2026-12-23T01:39:58.118042"
+     },
+     {
+      "step": "breakdown",
+      "status": "done",
+      "depends_on": [
+       "transcribe",
+       "understand_video"
+      ],
+      "blocked_by": [],
+      "job_id": null,
+      "attempts": 0,
+      "error": "",
+      "skip_reason": "",
+      "started_at": null,
+      "finished_at": "2026-12-23T01:39:58.673997"
+     }
+    ]
+   }
+  }
+ }
+}

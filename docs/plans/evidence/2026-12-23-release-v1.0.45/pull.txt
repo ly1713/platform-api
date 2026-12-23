@@ -1,0 +1,17 @@
+first_pull_started_at=2026-12-23T01:05:21Z
+first_pull_rc=0
+first_pull_finished_at=2026-12-23T01:08:03Z
+(首次 pull 输出为 layer 进度流，已省略；结果显示 db Pulled / platform-api Pulled / platform-updater Pulled)
+verify_pull_started_at=2026-12-23T01:08:12Z
+ platform-worker Skipped - Image is already being pulled by platform-api 
+ platform-updater Pulling 
+ db Pulling 
+ platform-api Pulling 
+ platform-updater Pulled 
+ platform-api Pulled 
+ db Pulled 
+pull_rc=0
+verify_pull_finished_at=2026-12-23T01:08:16Z
+--image digests--
+ghcr.io/ly1713/platform-api@sha256:e867c02edcddb918780fd254afe666c7e5b01a92c7a4d80f8aff77cab3172315
+ghcr.io/ly1713/platform-api-updater@sha256:86b44ff30e990e19e9a43e078afa67f8b229ff51721fa20d1a83d3c44ecc55dd
