@@ -54,7 +54,7 @@ SCENEDETECT_DETECTOR = "detect-adaptive"
 SCENEDETECT_THRESHOLD: float | None = None
 #: 测量字典口径版本（进 shot_config / source_hash）：测量字段或取证合并口径变化时递增，
 #: 旧缓存随之失效重算。
-MEASUREMENTS_VERSION = "measure-v2"
+MEASUREMENTS_VERSION = "measure-v3"
 #: 取证转场英文 → 人读中文（与契约层 summarize_shot_forensics 的键一致）。
 _TRANSITION_ZH = {"cut": "硬切", "jump_cut": "跳切", "fade": "淡入淡出"}
 #: 单镜运动量分档（低/中/高）：取证 ``measured.motion`` 是相邻采样帧灰度的
@@ -300,7 +300,9 @@ def parse_beat_result(
     bpm_val = _to_float(bpm)
     out = {
         "available": True,
-        "bpm": round(bpm_val, 2) if bpm_val is not None else None,
+        # 未检测到稳定节拍时 bpm 只是 tempo 估计值，不作为实测 BPM 输出
+        "bpm": round(bpm_val, 2) if (bpm_val is not None and rhythm_detected) else None,
+        "tempo_estimate": round(bpm_val, 2) if bpm_val is not None else None,
         "beat_count": len(beats),
         "beat_times": [round(t, 3) for t in beats[:200]],
         "cut_on_beat_ratio": ratio,
@@ -740,11 +742,15 @@ async def collect_measurements(
             if isinstance(beat, dict):
                 if beat.get("available"):
                     rhythm["bpm"] = beat.get("bpm")
+                    rhythm["tempo_estimate"] = beat.get("tempo_estimate", beat.get("bpm"))
                     rhythm["cut_on_beat_ratio"] = beat.get("cut_on_beat_ratio")
                     rhythm["audio_available"] = True
+                    rhythm["rhythm_detected"] = beat.get("rhythm_detected")
                     rhythm["reason"] = beat.get("reason") or ""
-                elif not rhythm.get("reason"):
-                    rhythm["reason"] = beat.get("reason") or ""
+                else:
+                    # 取证是 include_audio=False 跑的，占位 reason「未启用音频分析」会掩盖
+                    # 真实失败原因（无音轨/超时/librosa 缺失），这里以节拍分析结果为准。
+                    rhythm["reason"] = beat.get("reason") or rhythm.get("reason") or ""
             forensics_block = {
                 "available": True,
                 "version": forensics.get("version") or video_forensics.FORENSICS_VERSION,

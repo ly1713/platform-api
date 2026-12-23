@@ -50,9 +50,12 @@ def select_targets(
         m = _latest_metric(db, c.id)
         if m is None:
             continue
-        if m.comment < settings["min_comments"] or m.like < settings["min_likes"]:
+        # like/comment 列可空：平台没给到互动数时按 0 处理（生产里 None 直接比较会 TypeError）
+        comments = m.comment or 0
+        likes = m.like or 0
+        if comments < settings["min_comments"] or likes < settings["min_likes"]:
             continue  # 下限：绝对够格
-        score = float(m.like) + float(m.comment) * float(settings["weight"])
+        score = float(likes) + float(comments) * float(settings["weight"])
         scored.append((score, c))
 
     scored.sort(key=lambda t: t[0], reverse=True)

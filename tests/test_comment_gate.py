@@ -226,3 +226,22 @@ def test_comment_settings_api_valid_write_readback(client):
     assert got["budget"] == 4
     assert got["top_pct"] == 0.3
     assert got["interval"] == 2.0
+
+
+def test_gate_handles_null_metrics_as_zero(_engine):
+    """互动数字段可空：平台没给 like/comment 时按 0 处理，不能 TypeError。"""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.services.comment_gate import select_targets
+
+    db = sessionmaker(bind=_engine)()
+    # 只给一项为 None，另一项够格 —— 两种排列都要走完整条筛选
+    null_comment = _mk(db, "nc", like=5000, comment=None)
+    null_like = _mk(db, "nl", like=None, comment=300)
+    both_null = _mk(db, "bn", like=None, comment=None)
+    ok = _mk(db, "ok", like=5000, comment=300)
+    picks = select_targets(db, [null_comment, null_like, both_null, ok], platform="douyin",
+                           settings={"top_pct": 1.0, "budget": 10, "min_comments": 20,
+                                     "min_likes": 100, "weight": 20})
+    assert [p.external_id for p in picks] == ["ok"]
+    db.close()

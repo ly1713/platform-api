@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +32,14 @@ from app.core.evidence import (
     normalize_enum,
     soft,
 )
+
+_WS_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def _one_line(value: Any, *, limit: int = 120) -> str:
+    """把容器元数据等自由文本压成单行并截断，防止换行/控制字符混进提示词行结构。"""
+    text = _WS_CTRL_RE.sub(" ", str(value if value is not None else ""))
+    return " ".join(text.split())[:limit]
 
 # craft-v2：测量块加入确定性镜头取证（逐镜制作方式/运动分级/入镜转场、制作方式占比、
 # 转场分布、容器线索、包装层可用性），渲染格式随之变化，缓存按版本号失效重算。
@@ -446,14 +455,22 @@ def measurements_prompt_block(
         ratio = beat.get("cut_on_beat_ratio")
         if isinstance(ratio, (int, float)):
             lines.append(f"- 节拍：BPM {beat.get('bpm') or 0}；切点落拍比例 {ratio:.2f}")
+        elif beat.get("rhythm_detected") is False:
+            # 没有稳定节拍：bpm 只是 tempo 估计值，不能当实测 BPM 引用
+            why = _one_line(as_str(beat.get("reason")), limit=120) or "未检测到稳定节拍"
+            lines.append(f"- 节拍：{why}；不要引用 BPM 或落拍比例")
         else:
-            why = as_str(beat.get("reason"))
+            why = _one_line(as_str(beat.get("reason")), limit=120)
+            bpm = beat.get("bpm")
+            bpm_part = f"BPM {bpm}；" if isinstance(bpm, (int, float)) else ""
             lines.append(
-                f"- 节拍：BPM {beat.get('bpm') or 0}；切点落拍比例 不可用"
+                f"- 节拍：{bpm_part}切点落拍比例 不可用"
                 f"{f'（{why}）' if why else ''}"
             )
     else:
-        lines.append(f"- 节拍：不可用（{as_str(beat.get('reason')) or '未计算'}）")
+        lines.append(
+            f"- 节拍：不可用（{_one_line(as_str(beat.get('reason')), limit=120) or '未计算'}）"
+        )
     forensic = as_dict(view.get("forensics"))
     if forensic:
         if forensic.get("available") is False:
@@ -469,10 +486,10 @@ def measurements_prompt_block(
                 values = as_str_list(prov.get(key), limit=4)
                 if values:
                     clues.append(f"{label} {'/'.join(values)}")
-            encoder = as_str(prov.get("encoder"))
+            encoder = _one_line(as_str(prov.get("encoder")), limit=120)
             if encoder:
                 clues.append(f"编码器 {encoder}")
-            aigc = as_str(prov.get("aigc_label"))
+            aigc = _one_line(as_str(prov.get("aigc_label")), limit=120)
             if aigc:
                 clues.append(f"容器 AIGC 标识 {aigc}")
             if clues:

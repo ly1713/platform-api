@@ -234,3 +234,52 @@ def test_normalize_report_uses_default_criteria_when_configured():
     out = contract.normalize_report(raw, DEFAULT_HOOK_CRITERIA)
     assert len(DEFAULT_HOOK_CRITERIA) == 8
     assert out["sections"]["hook_matches"] == [{"criterion": "hook", "evidence": "x"}]
+
+
+def test_normalize_shot_plan_rejects_bad_times_and_caps_extras():
+    rejected = []
+    out = contract.normalize_shot_plan(
+        [
+            {"shot_id": "neg", "start": -1, "end": 2, "note": "n"},
+            {"shot_id": "rev", "start": 3, "end": 2, "production": "实拍"},
+            {"shot_id": "ok", "start": 0, "end": 1},
+            {"shot_id": "extra", "nested": {"a": 1}, "list": [1], "big": "x" * 500,
+             **{f"k{i}": i for i in range(12)}},
+        ],
+        rejected=rejected,
+    )
+    assert out[0] == {"shot_id": "neg", "end": 2.0, "note": "n"}
+    assert out[1] == {"shot_id": "rev", "production": "实拍"}
+    assert out[2] == {"shot_id": "ok", "start": 0.0, "end": 1.0}
+    extra = out[3]
+    assert "nested" not in extra and "list" not in extra
+    assert len(extra["big"]) == 300
+    # 未知字段上限 8 个（不含已知字段）
+    unknown = [k for k in extra if k not in {"shot_id", "start", "end", "production", "role", "note"}]
+    assert len(unknown) <= contract.MAX_SHOT_PLAN_EXTRA_FIELDS
+    text = "\n".join(rejected)
+    assert "shot_plan[0]: start=-1.0 为负数" in text
+    assert "shot_plan[1]: start=3.0 >= end=2.0" in text
+
+    rejected_many = []
+    many = [{"shot_id": f"s{i}"} for i in range(contract.MAX_SHOT_PLAN + 3)]
+    trimmed = contract.normalize_shot_plan(many, rejected=rejected_many)
+    assert len(trimmed) == contract.MAX_SHOT_PLAN
+    assert any("超过上限" in r for r in rejected_many)
+
+
+def test_normalize_sections_and_report_propagate_rejected():
+    rejected = []
+    sections = contract.normalize_sections(
+        {"shot_plan": [{"shot_id": "s1", "start": 2, "end": 1}]}, rejected=rejected
+    )
+    assert sections["shot_plan"][0] == {"shot_id": "s1"}
+    assert any("start=2.0 >= end=1.0" in r for r in rejected)
+
+    rejected2 = []
+    report = contract.normalize_report(
+        {"shot_plan": [{"shot_id": "s1", "start": 2, "end": 1}]},
+        rejected=rejected2,
+    )
+    assert report["sections"]["shot_plan"][0] == {"shot_id": "s1"}
+    assert any("start=2.0 >= end=1.0" in r for r in rejected2)

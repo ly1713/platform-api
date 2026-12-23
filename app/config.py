@@ -182,6 +182,13 @@ class Settings(BaseSettings):
     whisper_model: str = "medium"
     whisper_device: str = "auto"  # auto / cpu / cuda
     whisper_compute_type: str = "int8"
+    # whisper 模型缓存目录；空 = data_dir/whisper-models。容器里 data_dir=/data 是
+    # 持久卷，升级重建 worker 容器不会再丢模型、也不会每次重新下载
+    # （2026-12-23 NAS 事故：HF 缓存随容器重建丢失，首次下载走 xet 无限挂起）。
+    whisper_model_dir: str = ""
+    # 模型加载（含首次下载）超时（秒）。超时后任务快速失败，不再让一条转录
+    # 把 heavy 车道（默认 1 槽）无限占死。
+    whisper_load_timeout_seconds: int = 600
     # 旧版 LLM 环境变量仅用于一次性认领（见 legacy_llm_migration）。新部署请在
     # 「模型接入」里配置 AiProvider；业务运行期不再读取这些值。
     llm_base_url: str = ""

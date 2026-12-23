@@ -81,6 +81,12 @@ def _raw_text(value: Any) -> str:
     return str(value)
 
 
+def _md_cell(value: Any) -> str:
+    """Markdown 表格单元格转义：竖线转义、换行折成空格（模型输出里的 | 或换行会撕坏表格）。"""
+    text = " ".join(str(value if value is not None else "").splitlines())
+    return text.replace("|", "\\|")
+
+
 def render_breakdown_markdown(
     *,
     title: str,
@@ -208,16 +214,17 @@ def render_breakdown_markdown(
         lines += ["## 内容结构", "", "| 段落 | 角色 | 概要 |", "| --- | --- | --- |"]
         for seg in _as_list(structure_raw):
             if not isinstance(seg, dict):
-                lines.append(f"| — | — | {_raw_text(seg)} |")
+                lines.append(f"| — | — | {_md_cell(_raw_text(seg))} |")
                 continue
             if seg.get("segment") or seg.get("role") or seg.get("summary"):
                 lines.append(
-                    f"| {seg.get('segment') or '—'} | {seg.get('role') or '—'} | {seg.get('summary') or '—'} |"
+                    f"| {_md_cell(seg.get('segment') or '—')} | {_md_cell(seg.get('role') or '—')} | "
+                    f"{_md_cell(seg.get('summary') or '—')} |"
                 )
             elif "raw" in seg:
-                lines.append(f"| — | — | {_raw_text(seg)} |")
+                lines.append(f"| — | — | {_md_cell(_raw_text(seg))} |")
             else:
-                lines.append(f"| — | — | {seg} |")
+                lines.append(f"| — | — | {_md_cell(seg)} |")
         lines.append("")
 
     # ---- 节奏 ----
@@ -252,7 +259,7 @@ def render_breakdown_markdown(
             ]
             for item in shot_items:
                 if not isinstance(item, dict):
-                    lines.append(f"| — | — | — | — | {_raw_text(item)} |")
+                    lines.append(f"| — | — | — | — | {_md_cell(_raw_text(item))} |")
                     continue
                 start, end = item.get("start"), item.get("end")
                 if isinstance(start, (int, float)) and isinstance(end, (int, float)):
@@ -262,11 +269,12 @@ def render_breakdown_markdown(
                 if "raw" in item and not any(
                     item.get(k) for k in ("shot_id", "production", "role", "note")
                 ):
-                    lines.append(f"| — | — | — | — | {_raw_text(item['raw'])} |")
+                    lines.append(f"| — | — | — | — | {_md_cell(_raw_text(item['raw']))} |")
                     continue
                 lines.append(
-                    f"| {item.get('shot_id') or '—'} | {span} | {item.get('production') or '—'} | "
-                    f"{item.get('role') or '—'} | {item.get('note') or '—'} |"
+                    f"| {_md_cell(item.get('shot_id') or '—')} | {span} | "
+                    f"{_md_cell(item.get('production') or '—')} | "
+                    f"{_md_cell(item.get('role') or '—')} | {_md_cell(item.get('note') or '—')} |"
                 )
             lines.append("")
 

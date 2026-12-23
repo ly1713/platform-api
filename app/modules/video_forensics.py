@@ -28,7 +28,9 @@ import importlib.util
 import json
 import logging
 import math
+import re
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
@@ -38,16 +40,19 @@ from app.modules import video_signals
 
 logger = logging.getLogger("platform.video_forensics")
 
-FORENSICS_VERSION = "forensics-v1"
+#: v2（v1.0.46）：无帧镜头 transition_in 不再硬写 cut；缺帧镜头不再借用邻镜帧；
+#: BPM/落拍比只在检测到稳定节拍时输出；节奏摘要带 rhythm_detected/analysis_seconds；
+#: 容器自由文本提取后做换行/控制字符清洗；音频只分析前 N 秒且落拍比只在分析段内算。
+FORENSICS_VERSION = "forensics-v2"
 
-#: 单条视频取证总时限（秒）。超时降级，不阻塞理解/拆解主链路。
+#: 单条视频取证总时限（秒，所有外部步骤合计）。超时降级并写 ``errors[]``，不阻塞
+#: 理解/拆解主链路。注意这是总预算：合并解码/降级 scdet/降级抽帧/抽 wav 共享它。
 COLLECT_TIMEOUT_SECONDS = 600
 #: 采样帧宽度（像素）：只判断「渲染感 / 静止 / 运动量」，不需要清晰度。
 SAMPLE_WIDTH = 160
 #: 单条视频最多采样多少帧（内存与耗时上限）。
 MAX_SAMPLE_FRAMES = 300
 DEFAULT_SAMPLE_FPS = 2.0
-MIN_SAMPLE_FPS = 0.05
 #: 最多保留多少个镜头（超长视频防止把 signals JSON 撑爆）。
 MAX_SHOTS = 300
 #: 音频节拍/调性分析的最短时长（秒）：太短估不准，直接省略。
@@ -200,6 +205,21 @@ def _to_float(value: Any) -> float | None:
     return num
 
 
+_WS_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
+
+
+def sanitize_tag_text(value: Any, limit: int = 120) -> str:
+    """清理容器元数据里的自由文本：折叠换行/控制字符/多空白并截断。
+
+    这些字段来自视频文件本身（encoder/software/comment 等），会被拼进理解/拆解
+    提示词。原样保留换行等于允许文件作者在提示词里伪造新行（提示词注入），
+    所以落库与拼提示词前都先过这一层。
+    """
+    text = _WS_CTRL_RE.sub(" ", str(value if value is not None else ""))
+    text = " ".join(text.split())
+    return text[:limit]
+
+
 def _parse_rate(value: Any) -> float | None:
     if not isinstance(value, str) or not value.strip():
         return None
@@ -271,8 +291,8 @@ def parse_probe_json(text: str) -> dict:
             if not out["codec"]:
                 out["codec"] = str(stream.get("codec_name") or "")
     out["stream_tags"] = stream_tags
-    if out["duration"] is None and out["fps"] is None:
-        # 少数容器只有流时长
+    if out["duration"] is None:
+        # 少数容器只有流时长（有 fps 不代表有 format 时长，不能一起当代价条件）
         for stream in streams:
             if isinstance(stream, dict):
                 dur = _to_float(stream.get("duration"))
@@ -320,7 +340,7 @@ def parse_provenance(probe: dict) -> dict:
             for key, value in tag_pairs:
                 blob = f"{key} {value}".lower()
                 if marker in blob:
-                    aigc_label = (value or key).strip()[:120]
+                    aigc_label = sanitize_tag_text(value or key, limit=120)
                     break
             break
 
@@ -334,8 +354,8 @@ def parse_provenance(probe: dict) -> dict:
         "editor": _match_signs(haystack, EDITOR_SIGNS),
         "camera": _match_signs(haystack, CAMERA_SIGNS),
         "aigc_label": aigc_label,
-        "encoder": encoder[:120],
-        "software": software[:120],
+        "encoder": sanitize_tag_text(encoder, limit=120),
+        "software": sanitize_tag_text(software, limit=120),
         "platform_hints": platform_hints,
         "transcoded": bool(transcoded),
         "has_tags": bool(tag_pairs),
@@ -744,15 +764,19 @@ def aggregate_shot_features(feature_list: list[dict], pair_diffs: list[float]) -
     if pair_diffs:
         out["motion"] = sum(pair_diffs) / len(pair_diffs)
         static_ratio = sum(1 for d in pair_diffs if d < STATIC_DIFF_CUT) / len(pair_diffs)
-    else:
-        out["motion"] = 0.0
+    # 单帧或无帧时不给 motion：写 0.0 会被下游当成「画面完全静止」的实测值。
     return out, static_ratio
 
 
 def assign_frames_to_shots(
     frame_times: list[float], shots: list[dict]
 ) -> list[list[int]]:
-    """按时间把采样帧分给镜头；没分到帧的镜头用最近帧兜底（短镜头也能有测量）。"""
+    """按时间把采样帧分给镜头；没分到帧的镜头留空（不借邻居的帧）。
+
+    旧实现给空镜头塞最近帧——若最近帧已属于相邻镜头，两镜边界会拿到同一帧，
+    灰度差为 0 → 被误判成「跳切」；单帧镜头 pair_diffs 为空还会得出 motion=0
+    的假结论。测量缺失就标不确定，比编一个数诚实。
+    """
     buckets: list[list[int]] = [[] for _ in shots]
     if not frame_times or not shots:
         return buckets
@@ -761,31 +785,36 @@ def assign_frames_to_shots(
             if shot["start"] <= t < shot["end"]:
                 buckets[si].append(fi)
                 break
-    for si, bucket in enumerate(buckets):
-        if bucket:
-            continue
-        mid = (float(shots[si]["start"]) + float(shots[si]["end"])) / 2.0
-        nearest = min(range(len(frame_times)), key=lambda i: abs(frame_times[i] - mid))
-        buckets[si] = [nearest]
     return buckets
 
 
-def classify_transitions(
-    shots: list[dict], frames: list[Any], buckets: list[list[int]]
-) -> None:
-    """给每个镜头填 ``transition_in``：cut / jump_cut / fade（就地修改）。
-
-    只用采样帧做粗分类：边界两帧灰度差很小 → 跳切（画面几乎一样）；一侧接近
-    全黑 → 淡入淡出/闪黑；否则按硬切。没有帧时保持 None（未知）。
-    """
-    import numpy as np
-
+def _gray_list(frames: list[Any]) -> list[Any]:
     grays: list[Any] = []
     for frame in frames:
         try:
             grays.append(gray_of(frame))
         except Exception:  # noqa: BLE001 单帧失败不影响整体
             grays.append(None)
+    return grays
+
+
+def classify_transitions(
+    shots: list[dict],
+    frames: list[Any],
+    buckets: list[list[int]],
+    *,
+    grays: list[Any] | None = None,
+) -> None:
+    """给每个镜头填 ``transition_in``：cut / jump_cut / fade（就地修改）。
+
+    只用采样帧做粗分类：边界两帧灰度差很小 → 跳切（画面几乎一样）；一侧接近
+    全黑 → 淡入淡出/闪黑；否则按硬切。没有帧时保持 None（未知）——「未知」不能
+    硬写成 cut。``grays`` 可由调用方预先算好避免重复转灰度。
+    """
+    import numpy as np
+
+    if grays is None:
+        grays = _gray_list(frames)
 
     for si in range(len(shots)):
         if si == 0:
@@ -794,12 +823,13 @@ def classify_transitions(
         prev_bucket = buckets[si - 1] if si - 1 < len(buckets) else []
         cur_bucket = buckets[si] if si < len(buckets) else []
         if not prev_bucket or not cur_bucket:
-            shots[si]["transition_in"] = "cut"
+            shots[si]["transition_in"] = None
             continue
-        a = grays[prev_bucket[-1]]
-        b = grays[cur_bucket[0]]
+        ai, bi = prev_bucket[-1], cur_bucket[0]
+        a = grays[ai] if 0 <= ai < len(grays) else None
+        b = grays[bi] if 0 <= bi < len(grays) else None
         if a is None or b is None:
-            shots[si]["transition_in"] = "cut"
+            shots[si]["transition_in"] = None
             continue
         diff = _mean_diff(a, b)
         luma_a = float(np.asarray(a, dtype=np.float32).mean())
@@ -824,9 +854,12 @@ def build_rhythm(shots: list[dict], duration: float, audio: dict | None = None) 
         "avg_shot_s": avg,
         "cut_density": density,
         "bpm": audio.get("bpm"),
+        "tempo_estimate": audio.get("tempo_estimate"),
         "cut_on_beat_ratio": audio.get("cut_on_beat_ratio"),
         "key": audio.get("key"),
         "audio_available": bool(audio.get("available")),
+        "rhythm_detected": audio.get("rhythm_detected"),
+        "analysis_seconds": audio.get("analysis_seconds"),
         "reason": audio.get("reason", ""),
     }
 
@@ -921,28 +954,39 @@ def forensics_prompt_block(
         f"切点密度 {rhythm.get('cut_density') if rhythm.get('cut_density') is not None else '未知'} 次/秒"
     )
     audio_bits = []
-    if rhythm.get("bpm") is not None:
-        audio_bits.append(f"BPM {rhythm.get('bpm')}")
-    if rhythm.get("cut_on_beat_ratio") is not None:
-        audio_bits.append(f"切点落拍比 {rhythm.get('cut_on_beat_ratio')}")
+    rhythm_detected = rhythm.get("rhythm_detected")
+    # rhythm_detected 明确为 False 时，bpm 只是 tempo 估计值（置信度不够），不喂给模型
+    if rhythm_detected is not False:
+        if rhythm.get("bpm") is not None:
+            audio_bits.append(f"BPM {rhythm.get('bpm')}")
+        if rhythm.get("cut_on_beat_ratio") is not None:
+            audio_bits.append(f"切点落拍比 {rhythm.get('cut_on_beat_ratio')}")
     if rhythm.get("key"):
         audio_bits.append(f"调性 {rhythm.get('key')}")
-    if audio_bits:
+    analysis_seconds = rhythm.get("analysis_seconds")
+    if audio_bits and isinstance(analysis_seconds, (int, float)) and analysis_seconds > 0:
+        audio_bits.append(f"仅分析前 {analysis_seconds:.0f} 秒音频（其余部分未纳入）")
+    if rhythm_detected is False:
+        # 旧数据没有 rhythm_detected 键（为 None）时走下方老逻辑，不误报
+        reason = sanitize_tag_text(rhythm.get("reason") or "", limit=160) or "节奏强度不足"
+        line = f"- 音频节奏：未检测到稳定节拍（{reason}），不要引用 BPM 或落拍比"
+        lines.append(line)
+    elif audio_bits:
         lines.append("- 音频节奏：" + "；".join(audio_bits))
     elif rhythm.get("reason"):
-        lines.append(f"- 音频节奏：不可用（{rhythm.get('reason')}）")
+        lines.append(f"- 音频节奏：不可用（{sanitize_tag_text(rhythm.get('reason'), limit=160)}）")
 
     prov_bits = []
     if provenance.get("generator"):
-        prov_bits.append("生成器：" + "/".join(provenance["generator"]))
+        prov_bits.append("生成器：" + "/".join(str(x) for x in provenance["generator"]))
     if provenance.get("editor"):
-        prov_bits.append("剪辑软件：" + "/".join(provenance["editor"]))
+        prov_bits.append("剪辑软件：" + "/".join(str(x) for x in provenance["editor"]))
     if provenance.get("camera"):
-        prov_bits.append("拍摄设备：" + "/".join(provenance["camera"]))
+        prov_bits.append("拍摄设备：" + "/".join(str(x) for x in provenance["camera"]))
     if provenance.get("encoder"):
-        prov_bits.append("编码器：" + str(provenance["encoder"]))
+        prov_bits.append("编码器：" + sanitize_tag_text(provenance["encoder"], limit=120))
     if provenance.get("aigc_label"):
-        prov_bits.append("容器 AIGC 标识：" + str(provenance["aigc_label"]))
+        prov_bits.append("容器 AIGC 标识：" + sanitize_tag_text(provenance["aigc_label"], limit=120))
     if context.get("transcoded"):
         prov_bits.append("容器显示经过二次转码")
     if prov_bits:
@@ -1015,8 +1059,17 @@ async def _run_ffprobe(video_path: str) -> dict:
     return parse_probe_json(res.stdout)
 
 
-async def _detect_shots_by_scdet(video_path: str, work_dir: Path) -> list[float]:
+def _add_warning(errors: list[str] | None, message: str) -> None:
+    if errors is not None:
+        errors.append(message[:200])
+
+
+async def _detect_shots_by_scdet(
+    video_path: str, work_dir: Path, *, timeout: float = COLLECT_TIMEOUT_SECONDS,
+    errors: list[str] | None = None,
+) -> list[float]:
     out_path = work_dir / "forensics-scdet.txt"
+    timeout = max(1.0, float(timeout))
     res = await proc.run_tool(
         [
             "ffmpeg",
@@ -1033,7 +1086,7 @@ async def _detect_shots_by_scdet(video_path: str, work_dir: Path) -> list[float]
             "null",
             "-",
         ],
-        timeout=COLLECT_TIMEOUT_SECONDS,
+        timeout=timeout,
         stdout_path=out_path,
     )
     text = ""
@@ -1042,27 +1095,59 @@ async def _detect_shots_by_scdet(video_path: str, work_dir: Path) -> list[float]
     except OSError:
         text = ""
     if res.timed_out:
-        raise RuntimeError(f"scdet 超时（{COLLECT_TIMEOUT_SECONDS} 秒）")
+        raise RuntimeError(f"scdet 超时（剩余预算 {timeout:.0f} 秒）")
     if res.returncode != 0 and not text.strip():
         raise RuntimeError(f"scdet 失败（exit={res.returncode}）：{res.tail(200)}")
+    if res.returncode != 0:
+        # 有部分输出但进程非 0 退出：结果只能算截断的，记一笔警告让下游知道
+        _add_warning(
+            errors,
+            f"scdet 非正常退出（exit={res.returncode}），切点仅覆盖部分视频：{res.tail(120)}",
+        )
     return video_signals.parse_scdet(text)
 
 
 def sample_fps_for(duration: float) -> float:
-    """按片长自适应采样率：总帧数不超过 ``MAX_SAMPLE_FRAMES``。"""
+    """按片长自适应采样率：总帧数不超过 ``MAX_SAMPLE_FRAMES``。
+
+    长视频不设最低采样率下限：旧下限（0.05fps）会让 2 小时视频也按 0.05fps 抽
+    出 360 帧并继续无上限增长，单次取证内存/耗时失控。帧数上限由调用方在
+    读帧时（``_load_raw_frames``）再截断一次兜底。
+    """
     if duration <= 0:
         return DEFAULT_SAMPLE_FPS
     fps = min(DEFAULT_SAMPLE_FPS, MAX_SAMPLE_FRAMES / float(duration))
-    return max(MIN_SAMPLE_FPS, round(fps, 3))
+    return round(max(0.0001, fps), 4)
+
+
+def _load_raw_frames(path: Path, *, width: int, height: int) -> list[Any]:
+    """在工作线程里把 rawvideo 文件读成帧列表（最多 ``MAX_SAMPLE_FRAMES`` 帧）。"""
+    import numpy as np
+
+    frame_bytes = width * height * 3
+    size = path.stat().st_size if path.exists() else 0
+    count = size // frame_bytes
+    if count <= 0:
+        return []
+    count = min(count, MAX_SAMPLE_FRAMES)
+    data = np.fromfile(path, dtype=np.uint8, count=count * frame_bytes)
+    frames = data.reshape(count, height, width, 3)
+    return [frames[i] for i in range(count)]
 
 
 async def _extract_frames(
-    video_path: str, work_dir: Path, *, width: int, height: int, fps: float
+    video_path: str,
+    work_dir: Path,
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    timeout: float = COLLECT_TIMEOUT_SECONDS,
+    errors: list[str] | None = None,
 ) -> tuple[list[Any], float]:
     """一次 ffmpeg 解码抽低分辨率 RGB 采样帧，返回 ``(帧列表, 实际采样率)``。"""
-    import numpy as np
-
     raw_path = work_dir / "forensics-frames.rgb"
+    timeout = max(1.0, float(timeout))
     res = await proc.run_tool(
         [
             "ffmpeg",
@@ -1082,24 +1167,32 @@ async def _extract_frames(
             "rgb24",
             str(raw_path),
         ],
-        timeout=COLLECT_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     if res.timed_out:
-        raise RuntimeError(f"抽帧超时（{COLLECT_TIMEOUT_SECONDS} 秒）")
+        raise RuntimeError(f"抽帧超时（剩余预算 {timeout:.0f} 秒）")
     if res.returncode != 0 and (not raw_path.exists() or raw_path.stat().st_size == 0):
         raise RuntimeError(f"抽帧失败（exit={res.returncode}）：{res.tail(200)}")
-    frame_bytes = width * height * 3
-    size = raw_path.stat().st_size if raw_path.exists() else 0
-    count = size // frame_bytes
-    if count <= 0:
+    frames = await asyncio.to_thread(_load_raw_frames, raw_path, width=width, height=height)
+    if not frames:
         raise RuntimeError("未抽取到视频采样帧")
-    data = np.fromfile(raw_path, dtype=np.uint8, count=count * frame_bytes)
-    frames = data.reshape(count, height, width, 3)
-    return [frames[i] for i in range(count)], fps
+    if res.returncode != 0:
+        _add_warning(
+            errors,
+            f"抽帧非正常退出（exit={res.returncode}），帧序列可能被截断：{res.tail(120)}",
+        )
+    return frames, fps
 
 
 async def _extract_cuts_and_frames(
-    video_path: str, work_dir: Path, *, width: int, height: int, fps: float
+    video_path: str,
+    work_dir: Path,
+    *,
+    width: int,
+    height: int,
+    fps: float,
+    timeout: float = COLLECT_TIMEOUT_SECONDS,
+    errors: list[str] | None = None,
 ) -> tuple[list[float], list[Any], float]:
     """单次 ffmpeg 解码同时做 scdet 切点检测 + 抽低分辨率采样帧。
 
@@ -1107,10 +1200,9 @@ async def _extract_cuts_and_frames(
     约 6 秒（实测 311s 视频 15.6s → 9.2s）；任何一路失败都抛异常，由调用方
     降级为 ``_detect_shots_by_scdet`` + ``_extract_frames`` 分开执行。
     """
-    import numpy as np
-
     raw_path = work_dir / "forensics-frames.rgb"
     scdet_path = work_dir / "forensics-scdet.txt"
+    timeout = max(1.0, float(timeout))
     filt = (
         "[0:v]split=2[a][b];"
         f"[a]scale=320:-2,scdet=threshold=0,metadata=print:file={scdet_path}[s1];"
@@ -1143,30 +1235,38 @@ async def _extract_cuts_and_frames(
             "null",
             "-",
         ],
-        timeout=COLLECT_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     if res.timed_out:
-        raise RuntimeError(f"切点+抽帧超时（{COLLECT_TIMEOUT_SECONDS} 秒）")
-    frame_bytes = width * height * 3
-    size = raw_path.stat().st_size if raw_path.exists() else 0
-    count = size // frame_bytes
-    if res.returncode != 0 and count <= 0:
+        raise RuntimeError(f"切点+抽帧超时（剩余预算 {timeout:.0f} 秒）")
+    frames = await asyncio.to_thread(_load_raw_frames, raw_path, width=width, height=height)
+    if res.returncode != 0 and not frames:
         raise RuntimeError(f"切点+抽帧失败（exit={res.returncode}）：{res.tail(200)}")
-    if count <= 0:
+    if not frames:
         raise RuntimeError("未抽取到视频采样帧")
-    data = np.fromfile(raw_path, dtype=np.uint8, count=count * frame_bytes)
-    frames = data.reshape(count, height, width, 3)
+    if res.returncode != 0:
+        _add_warning(
+            errors,
+            f"切点+抽帧非正常退出（exit={res.returncode}），结果可能被截断：{res.tail(120)}",
+        )
     text = ""
     try:
         text = scdet_path.read_text("utf-8", errors="replace") if scdet_path.exists() else ""
     except OSError:
         text = ""
     cuts = video_signals.parse_scdet(text)
-    return cuts, [frames[i] for i in range(count)], fps
+    return cuts, frames, fps
 
 
-async def _extract_wav(video_path: str, work_dir: Path) -> Path:
+async def _extract_wav(
+    video_path: str,
+    work_dir: Path,
+    *,
+    timeout: float = COLLECT_TIMEOUT_SECONDS,
+    errors: list[str] | None = None,
+) -> Path:
     wav_path = work_dir / "forensics-audio.wav"
+    timeout = max(1.0, float(timeout))
     res = await proc.run_tool(
         [
             "ffmpeg",
@@ -1186,10 +1286,10 @@ async def _extract_wav(video_path: str, work_dir: Path) -> Path:
             str(BEAT_SAMPLE_RATE),
             str(wav_path),
         ],
-        timeout=COLLECT_TIMEOUT_SECONDS,
+        timeout=timeout,
     )
     if res.timed_out:
-        raise RuntimeError(f"抽音频超时（{COLLECT_TIMEOUT_SECONDS} 秒）")
+        raise RuntimeError(f"抽音频超时（剩余预算 {timeout:.0f} 秒）")
     if res.returncode != 0 or not wav_path.exists() or wav_path.stat().st_size <= 44:
         raise RuntimeError("抽音频失败或音频为空")
     return wav_path
@@ -1217,6 +1317,19 @@ def _tempo_strength(onset_env: Any, *, sr: int, bpm: float | None, hop_length: i
     if corr != corr:  # NaN
         return 0.0
     return corr
+
+
+def _cut_times_in_audio(cut_times: list[float], analyzed_seconds: float) -> list[float]:
+    """只保留落在已分析音频段内的切点（抽 wav 只取了前 MAX_AUDIO_ANALYSIS_SECONDS 秒）。
+
+    不这样过滤的话，后半段视频的切点永远「没落拍」，会把 ``cut_on_beat_ratio``
+    按片子总长稀释（2 分钟之后 0 个节拍点 → 比例趋近 0）。
+    """
+    return [
+        float(t)
+        for t in cut_times
+        if isinstance(t, (int, float)) and 0 < float(t) <= analyzed_seconds + 0.01
+    ]
 
 
 def _cut_on_beat(
@@ -1287,12 +1400,21 @@ def _librosa_rhythm_analysis(wav_path: str, cut_times: list[float], duration: fl
         return {"available": False, "reason": f"节拍分析失败: {exc}"[:120]}
     strength = _tempo_strength(onset_env, sr=sr, bpm=bpm, hop_length=hop)
     rhythm_detected = bool(beat_times) and strength >= BEAT_MIN_TEMPO_STRENGTH
+    # 只分析到 MAX_AUDIO_ANALYSIS_SECONDS（抽 wav 时截断）：落拍比的分母也只能
+    # 用这段内的切点，否则后半段切点永远「没落拍」把比例稀释掉。
+    analyzed_seconds = round(len(y) / float(sr), 3)
+    cut_times_in_audio = _cut_times_in_audio(cut_times, analyzed_seconds)
     out: dict[str, Any] = {
         "available": True,
-        "bpm": round(bpm, 2) if bpm and bpm > 0 else None,
+        # 未检测到稳定节拍时 bpm 只是 tempo 估计值，不作为实测 BPM 输出
+        "bpm": round(bpm, 2) if (rhythm_detected and bpm and bpm > 0) else None,
+        "tempo_estimate": round(bpm, 2) if bpm and bpm > 0 else None,
         "tempo_strength": round(strength, 3),
         "rhythm_detected": rhythm_detected,
-        "cut_on_beat_ratio": _cut_on_beat(beat_times, cut_times) if rhythm_detected else None,
+        "analysis_seconds": analyzed_seconds,
+        "cut_on_beat_ratio": (
+            _cut_on_beat(beat_times, cut_times_in_audio) if rhythm_detected else None
+        ),
         "key": None,
     }
     if not rhythm_detected:
@@ -1304,6 +1426,42 @@ def _librosa_rhythm_analysis(wav_path: str, cut_times: list[float], duration: fl
         except Exception:  # noqa: BLE001 调性估不出不影响节拍
             out["key"] = None
     return out
+
+
+def _fill_shot_forensics(
+    shots: list[dict],
+    frames: list[Any],
+    grays: list[Any],
+    buckets: list[list[int]],
+    *,
+    transcoded: bool,
+) -> None:
+    """逐镜聚合采样帧特征并给出制作方式初判（就地写 ``shot["base"]``）。
+
+    CPU 密集（numpy 逐帧特征），调用方放进 ``asyncio.to_thread`` 执行。
+    """
+    for si, shot in enumerate(shots):
+        bucket = buckets[si] if si < len(buckets) else []
+        feature_list: list[dict] = []
+        for fi in bucket:
+            if fi < len(frames):
+                try:
+                    feat = frame_features(frames[fi])
+                except Exception:  # noqa: BLE001
+                    feat = {}
+                if feat:
+                    feature_list.append(feat)
+        pair_diffs: list[float] = []
+        for a, b in zip(bucket, bucket[1:]):
+            if a < len(grays) and b < len(grays) and grays[a] is not None and grays[b] is not None:
+                pair_diffs.append(_mean_diff(grays[a], grays[b]))
+        agg, static_ratio = aggregate_shot_features(feature_list, pair_diffs)
+        shot["base"] = classify_shot(
+            agg,
+            transcoded=transcoded,
+            static_ratio=static_ratio,
+            has_frames=bool(feature_list),
+        )
 
 
 # ============================================================
@@ -1349,6 +1507,13 @@ async def collect_forensics(
         tmp_dir = Path(work_dir)
         tmp_dir.mkdir(parents=True, exist_ok=True)
 
+    # COLLECT_TIMEOUT_SECONDS 是总预算：合并解码/降级 scdet/降级抽帧/抽 wav/逐镜特征/
+    # 音频节奏分析共享它，避免「每一步都不超时、加起来超时」。
+    deadline = time.monotonic() + float(COLLECT_TIMEOUT_SECONDS)
+
+    def _left() -> float:
+        return max(1.0, deadline - time.monotonic())
+
     try:
         has_ffmpeg = bool(shutil.which("ffmpeg"))
 
@@ -1379,7 +1544,13 @@ async def collect_forensics(
             if can_frames:
                 try:
                     cuts, frames, fps = await _extract_cuts_and_frames(
-                        video_path, tmp_dir, width=SAMPLE_WIDTH, height=target_h, fps=fps
+                        video_path,
+                        tmp_dir,
+                        width=SAMPLE_WIDTH,
+                        height=target_h,
+                        fps=fps,
+                        timeout=_left(),
+                        errors=errors,
                     )
                     shots = shots_from_cuts(cuts, dur)
                     combined_done = True
@@ -1388,7 +1559,9 @@ async def collect_forensics(
                     frames = []
             if shots is None:
                 try:
-                    cuts = await _detect_shots_by_scdet(video_path, tmp_dir)
+                    cuts = await _detect_shots_by_scdet(
+                        video_path, tmp_dir, timeout=_left(), errors=errors
+                    )
                     shots = shots_from_cuts(cuts, dur)
                 except Exception as exc:  # noqa: BLE001
                     errors.append(f"切点检测失败，降级为单镜头: {exc}"[:200])
@@ -1406,7 +1579,13 @@ async def collect_forensics(
             elif not combined_done:
                 try:
                     frames, fps = await _extract_frames(
-                        video_path, tmp_dir, width=SAMPLE_WIDTH, height=target_h, fps=fps
+                        video_path,
+                        tmp_dir,
+                        width=SAMPLE_WIDTH,
+                        height=target_h,
+                        fps=fps,
+                        timeout=_left(),
+                        errors=errors,
                     )
                 except Exception as exc:  # noqa: BLE001
                     errors.append(f"抽帧失败，逐镜特征缺失: {exc}"[:200])
@@ -1416,36 +1595,36 @@ async def collect_forensics(
                 buckets = assign_frames_to_shots(frame_times, normalized)
 
         grays: list[Any] = []
-        for frame in frames:
+        if frames:
             try:
-                grays.append(gray_of(frame))
-            except Exception:  # noqa: BLE001
-                grays.append(None)
-        classify_transitions(normalized, frames, buckets)
+                # 灰度转换是 CPU 密集的 numpy 工作，丢线程池，别堵事件循环
+                grays = await asyncio.wait_for(asyncio.to_thread(_gray_list, frames), timeout=_left())
+            except (TimeoutError, asyncio.TimeoutError):
+                errors.append("帧灰度转换超时，转场判定与逐镜特征缺失")
+                grays = []
+                frames = []
+        classify_transitions(normalized, frames, buckets, grays=grays)
 
         transcoded = bool(provenance.get("transcoded"))
-        for si, shot in enumerate(normalized):
-            bucket = buckets[si] if si < len(buckets) else []
-            feature_list: list[dict] = []
-            for fi in bucket:
-                if fi < len(frames):
-                    try:
-                        feat = frame_features(frames[fi])
-                    except Exception:  # noqa: BLE001
-                        feat = {}
-                    if feat:
-                        feature_list.append(feat)
-            pair_diffs: list[float] = []
-            for a, b in zip(bucket, bucket[1:]):
-                if a < len(grays) and b < len(grays) and grays[a] is not None and grays[b] is not None:
-                    pair_diffs.append(_mean_diff(grays[a], grays[b]))
-            agg, static_ratio = aggregate_shot_features(feature_list, pair_diffs)
-            shot["base"] = classify_shot(
-                agg,
-                transcoded=transcoded,
-                static_ratio=static_ratio,
-                has_frames=bool(feature_list),
-            )
+        if frames:
+            try:
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        _fill_shot_forensics,
+                        normalized,
+                        frames,
+                        grays,
+                        buckets,
+                        transcoded=transcoded,
+                    ),
+                    timeout=_left(),
+                )
+            except (TimeoutError, asyncio.TimeoutError):
+                errors.append("逐镜特征计算超时，制作方式判定降级为不确定")
+                frames = []
+        missing = [shot for shot in normalized if "base" not in shot]
+        if missing:
+            _fill_shot_forensics(missing, [], [], [], transcoded=transcoded)
 
         # 4) 音频节奏（可选 librosa）
         audio_rhythm: dict = {"available": False, "reason": "未启用音频分析"}
@@ -1458,13 +1637,21 @@ async def collect_forensics(
                 audio_rhythm = {"available": False, "reason": "librosa 未安装（可选 extra: audio）"}
             else:
                 try:
-                    wav_path = await _extract_wav(video_path, tmp_dir)
+                    wav_path = await _extract_wav(
+                        video_path, tmp_dir, timeout=_left(), errors=errors
+                    )
                     cut_times = [float(s["start"]) for s in normalized[1:]]
-                    audio_rhythm = await asyncio.to_thread(
-                        _librosa_rhythm_analysis, str(wav_path), cut_times, dur
+                    audio_rhythm = await asyncio.wait_for(
+                        asyncio.to_thread(_librosa_rhythm_analysis, str(wav_path), cut_times, dur),
+                        timeout=_left(),
                     )
                 except asyncio.CancelledError:
                     raise
+                except (TimeoutError, asyncio.TimeoutError):
+                    audio_rhythm = {
+                        "available": False,
+                        "reason": f"音频节奏分析超时（{COLLECT_TIMEOUT_SECONDS} 秒总预算）",
+                    }
                 except Exception as exc:  # noqa: BLE001
                     audio_rhythm = {"available": False, "reason": f"音频节奏分析失败: {exc}"[:160]}
 

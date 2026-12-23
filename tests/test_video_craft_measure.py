@@ -107,11 +107,15 @@ def test_parse_beat_result_guards_missing_rhythm():
     assert low["cut_on_beat_ratio"] is None
     assert low["rhythm_detected"] is False
     assert "未检测到稳定节拍" in low["reason"]
+    # 未检测到稳定节拍时不给实测 BPM，只保留 tempo 估计值
+    assert low["bpm"] is None
+    assert low["tempo_estimate"] == 100.0
     # 没有节拍点 → 同样不输出比例
     empty = m.parse_beat_result(bpm=0, beat_times=[], cut_times=[1.2], tempo_strength=0.0)
     assert empty["cut_on_beat_ratio"] is None
     assert empty["rhythm_detected"] is False
     assert empty["reason"] == "未检测到节拍"
+    assert empty["bpm"] is None
     # 节奏强度达标 → 正常给比例
     strong = m.parse_beat_result(
         bpm=120, beat_times=[0.5, 1.0, 1.5], cut_times=[1.0, 2.0], tempo_strength=0.5
@@ -119,6 +123,7 @@ def test_parse_beat_result_guards_missing_rhythm():
     assert strong["cut_on_beat_ratio"] == 0.5
     assert strong["rhythm_detected"] is True
     assert strong["tempo_strength"] == 0.5
+    assert strong["bpm"] == 120.0
     assert "reason" not in strong
 
 
@@ -396,6 +401,49 @@ def test_measurements_prompt_block_renders_forensics():
     assert "镜头取证：不可用（镜头取证失败: boom）" in text2
 
 
+def test_measurements_prompt_block_no_rhythm_and_tag_sanitizing():
+    from app.core import video_craft_contract as c
+
+    measurements = {
+        "duration_sec": 12.0,
+        "shots": [],
+        "shot_stats": {},
+        "loudness": {},
+        "motion": {},
+        "beat": {
+            "available": True,
+            "bpm": None,
+            "tempo_estimate": 95.0,
+            "cut_on_beat_ratio": None,
+            "rhythm_detected": False,
+            "reason": "未检测到稳定节拍（节奏强度 0.05 < 0.2）",
+        },
+        "forensics": {
+            "available": True,
+            "version": "forensics-v2",
+            "provenance": {
+                "generator": [],
+                "editor": [],
+                "camera": [],
+                "encoder": "Lavf\n换行注入",
+                "aigc_label": "AIGC\n生成",
+            },
+            "packaging": {"available": False, "reason": "未接入"},
+            "rhythm": {"cut_density": 0.167, "avg_shot_s": 4.0, "bpm": None},
+        },
+        "errors": [],
+    }
+    text = c.measurements_prompt_block(measurements)
+    # 没检测到稳定节拍：不输出「BPM 0」，明确写未检测到并禁止引用 BPM/落拍比
+    assert "节拍：未检测到稳定节拍（节奏强度 0.05 < 0.2）；不要引用 BPM 或落拍比例" in text
+    assert "BPM 0" not in text
+    # 容器元数据里的换行被压成单行
+    assert "编码器 Lavf 换行注入" in text
+    assert "容器 AIGC 标识 AIGC 生成" in text
+    assert "\n换行注入" not in text
+
+
+
 @pytest.mark.asyncio
 async def test_collect_measurements_merges_forensics_and_craft_beat(monkeypatch, tmp_path):
     from app.modules import video_forensics, video_signals
@@ -504,3 +552,76 @@ async def test_collect_measurements_forensics_failure_degrades(monkeypatch, tmp_
     assert out["shots"][0]["shot_id"] == "s1"
     assert "production" not in out["shots"][0]
     assert any("镜头取证失败" in e for e in out["errors"])
+
+
+@pytest.mark.asyncio
+async def test_collect_measurements_beat_reason_and_rhythm_detected_merge(monkeypatch, tmp_path):
+    """节拍结果并进 rhythm：真实失败原因不被取证占位 reason 掩盖；未检测到节拍不带 BPM。"""
+    from app.modules import video_forensics, video_signals
+
+    async def fake_ffprobe(video_path):
+        return {"duration_sec": 8.0, "fps": 30.0, "width": 720, "height": 1280, "has_audio": True}
+
+    async def fake_scenedetect(video_path, work_dir):
+        return [{"start": 0.0, "end": 4.0, "duration": 4.0}, {"start": 4.0, "end": 8.0, "duration": 4.0}]
+
+    class _Signals:
+        duration = 8.0
+        cut_times = [4.0]
+        loudness_curve = []
+        motion_curve = []
+        loud_peaks = []
+        motion_peaks = []
+        errors = []
+
+    async def fake_collect_signals(video_path, duration=None):
+        return _Signals()
+
+    async def fake_forensics(video_path, **kwargs):
+        return {
+            "version": "forensics-v2",
+            "video_context": {},
+            "provenance": {},
+            "packaging": {"available": False, "reason": "未接入"},
+            "audio": {"available": False},
+            "rhythm": {
+                "cut_count": 1,
+                "avg_shot_s": 4.0,
+                "cut_density": 0.125,
+                "bpm": None,
+                "cut_on_beat_ratio": None,
+                "audio_available": False,
+                "reason": "未启用音频分析",
+            },
+            "errors": [],
+            "shots": [],
+        }
+
+    beat_box = {"value": {"available": False, "reason": "无音轨"}}
+
+    async def fake_beat(video_path, work_dir, cut_times):
+        return beat_box["value"]
+
+    monkeypatch.setattr(m, "_run_ffprobe", fake_ffprobe)
+    monkeypatch.setattr(m, "run_scenedetect", fake_scenedetect)
+    monkeypatch.setattr(m, "_detect_beat", fake_beat)
+    monkeypatch.setattr(video_signals, "collect_signals", fake_collect_signals)
+    monkeypatch.setattr(video_forensics, "collect_forensics", fake_forensics)
+
+    out = await m.collect_measurements("/fake/v.mp4", work_dir=tmp_path)
+    assert out["forensics"]["rhythm"]["reason"] == "无音轨"
+
+    beat_box["value"] = {
+        "available": True,
+        "bpm": None,
+        "tempo_estimate": 95.0,
+        "cut_on_beat_ratio": None,
+        "rhythm_detected": False,
+        "reason": "未检测到稳定节拍（节奏强度 0.05 < 0.2）",
+    }
+    out2 = await m.collect_measurements("/fake/v.mp4", work_dir=tmp_path)
+    rhythm = out2["forensics"]["rhythm"]
+    assert rhythm["rhythm_detected"] is False
+    assert rhythm["bpm"] is None
+    assert rhythm["tempo_estimate"] == 95.0
+    assert "未检测到稳定节拍" in rhythm["reason"]

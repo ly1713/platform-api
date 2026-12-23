@@ -9,11 +9,22 @@ workers/handlers.py 的 handle_transcribe 调用）。模型按需懒加载并�
 
 import asyncio
 import logging
+import os
 import threading
+import time
 from pathlib import Path
 
 from app.config import settings
 from app.domain.transcription import SKIP_REASON_NO_AUDIO, SKIP_REASON_NO_SPEECH
+
+# 2026-12-23 NAS 事故：v1.0.45 升级重建 worker 容器后 HF 缓存丢失，首次下载
+# faster-whisper-medium 时 huggingface_hub 的 xet 传输路径无限挂起（.incomplete
+# 停在 469MB，不报错也不超时），把默认 1 槽的 heavy 车道占死 16 小时。
+# 强制走普通 HTTP 下载并给下载/元数据请求设超时（setdefault：运维仍可用环境变量覆盖）。
+# 必须在 faster_whisper / huggingface_hub 首次导入前生效，所以放在模块顶部。
+os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "30")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "30")
 
 logger = logging.getLogger("platform.transcription")
 
@@ -52,6 +63,14 @@ _model_key: tuple | None = None
 # 内存因此翻倍，叠加长音频解码冲到 6GB 被内核 OOM 杀掉，worker 反复重启 35 次。
 # 用普通 Lock 而非 asyncio.Lock：调用方跑在 asyncio.to_thread 的线程里。
 _model_lock = threading.Lock()
+# 模型加载状态（防无限挂起）：真正的加载（含首次下载）放在后台 daemon 线程，
+# 调用方最多等 settings.whisper_load_timeout_seconds；超时抛错并记住失败原因，
+# 冷却期内后续任务快速失败，不再反复起新的下载线程。
+_model_state_lock = threading.Lock()
+_model_loader: threading.Thread | None = None
+_model_loader_started_at: float = 0.0
+_model_load_error: str = ""
+_model_load_error_at: float = 0.0
 
 _infer_lock = threading.Lock()
 _infer_sem: threading.Semaphore | None = None
@@ -86,23 +105,131 @@ def _resolve_device(device: str) -> tuple[str, str]:
     return "cpu", "int8"
 
 
+def _model_cache_root() -> Path:
+    """whisper 模型缓存根目录：配置优先，否则 ``data_dir/whisper-models``。
+
+    容器里 data_dir=/data 是持久卷；放在这里升级重建容器不会再丢模型。
+    """
+    raw = (settings.whisper_model_dir or "").strip()
+    if raw:
+        return Path(raw).expanduser()
+    return Path(settings.data_dir) / "whisper-models"
+
+
+def _resolve_local_model_path(model_name: str, cache_root: Path) -> str | None:
+    """在缓存目录里找已下载好的模型快照目录；没有返回 None（需要下载）。
+
+    - ``model_name`` 本身是本地目录（含 model.bin）→ 直接用；
+    - 否则按 HF 缓存布局 ``models--{owner}--{name}/snapshots/{rev}/model.bin`` 查找。
+      找到就把快照目录直接交给 WhisperModel（``os.path.isdir`` 分支），完全不碰网络。
+    """
+    direct = Path(model_name).expanduser()
+    if direct.is_dir() and (direct / "model.bin").is_file():
+        return str(direct)
+    repo_id: str | None = None
+    try:
+        from faster_whisper.utils import _MODELS
+
+        repo_id = _MODELS.get(model_name)
+    except Exception:  # noqa: BLE001 映射表拿不到就按原样试
+        repo_id = None
+    if not repo_id and "/" in model_name:
+        repo_id = model_name
+    if not repo_id:
+        return None
+    snapshots = cache_root / f"models--{repo_id.replace('/', '--')}" / "snapshots"
+    if not snapshots.is_dir():
+        return None
+    for snap in sorted(snapshots.iterdir()):
+        model_bin = snap / "model.bin"
+        try:
+            if model_bin.is_file() and model_bin.stat().st_size > 1_000_000:
+                return str(snap)
+        except OSError:
+            continue
+    return None
+
+
 def _load_model(model_name: str, device: str):
     global _model, _model_key
+    global _model_loader, _model_loader_started_at, _model_load_error, _model_load_error_at
     dev, compute = _resolve_device(device)
     key = (model_name, dev, compute)
     if _model is not None and _model_key == key:
         return _model
-    # 双检锁：无锁快路径命中缓存，未命中时才排队加载，第二个进入的线程
-    # 在拿到锁后会重新看到已加载好的同一份模型，不再重复加载。
-    with _model_lock:
+    timeout = max(1.0, float(settings.whisper_load_timeout_seconds or 600))
+    with _model_state_lock:
         if _model is not None and _model_key == key:
             return _model
-        from faster_whisper import WhisperModel
+        now = time.monotonic()
+        if _model_load_error and now - _model_load_error_at < timeout:
+            # 上一次加载还在超时冷却期内（后台线程可能仍挂住）：快速失败
+            raise RuntimeError(_model_load_error)
+        loader = _model_loader
+        if loader is None or not loader.is_alive():
+            _model_load_error = ""
+            _model_loader_started_at = now
 
-        logger.info("加载 whisper 模型 %s (device=%s compute=%s)", model_name, dev, compute)
-        _model = WhisperModel(model_name, device=dev, compute_type=compute)
-        _model_key = key
+            def _do_load() -> None:
+                global _model, _model_key, _model_load_error, _model_load_error_at
+                try:
+                    # 双检锁：无锁快路径已在外层做过，这里排队时再确认一次，
+                    # 并发进来的第二个线程不会重复加载同一份权重。
+                    with _model_lock:
+                        if _model is not None and _model_key == key:
+                            return
+                        from faster_whisper import WhisperModel
+
+                        cache_root = _model_cache_root()
+                        cache_root.mkdir(parents=True, exist_ok=True)
+                        local_path = _resolve_local_model_path(model_name, cache_root)
+                        if local_path:
+                            logger.info(
+                                "加载 whisper 模型 %s（本地缓存 %s, device=%s compute=%s）",
+                                model_name, local_path, dev, compute,
+                            )
+                            model = WhisperModel(local_path, device=dev, compute_type=compute)
+                        else:
+                            logger.info(
+                                "加载 whisper 模型 %s（缓存目录 %s 无本地模型，开始下载, device=%s compute=%s）",
+                                model_name, cache_root, dev, compute,
+                            )
+                            model = WhisperModel(
+                                model_name,
+                                device=dev,
+                                compute_type=compute,
+                                download_root=str(cache_root),
+                            )
+                        _model = model
+                        _model_key = key
+                except BaseException as exc:  # noqa: BLE001 失败原因留给下一次调用
+                    with _model_state_lock:
+                        _model_load_error = (
+                            f"whisper 模型 {model_name} 加载失败: {str(exc)[:240]}"
+                        )
+                        _model_load_error_at = time.monotonic()
+
+            loader = threading.Thread(target=_do_load, name="whisper-model-loader", daemon=True)
+            _model_loader = loader
+            loader.start()
+    # 等待加载（含首次下载）完成；超时快速失败，不把 heavy 车道无限占死。
+    remaining = timeout - (time.monotonic() - _model_loader_started_at)
+    loader.join(timeout=max(0.1, remaining))
+    if loader.is_alive():
+        message = (
+            f"whisper 模型 {model_name} 加载超时（{timeout:g} 秒）：首次使用需要把模型下载到 "
+            f"{_model_cache_root()}，当前网络不可达或下载卡住。请检查出站网络，"
+            f"或把模型目录（含 model.bin）预置到该缓存目录后重启 worker。"
+        )
+        with _model_state_lock:
+            _model_load_error = message
+            _model_load_error_at = time.monotonic()
+        raise RuntimeError(message)
+    if _model is not None and _model_key == key:
         return _model
+    with _model_state_lock:
+        reason = _model_load_error
+    raise RuntimeError(reason or f"whisper 模型 {model_name} 加载失败（未知原因）")
 
 
 #: 读取 s16le 原始音频的块大小（偶数，保证 s16 样本对齐）。

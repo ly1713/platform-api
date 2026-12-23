@@ -348,6 +348,9 @@ def truncate_transcript(text: object, limit: int) -> tuple[str, dict]:
 MAX_HOOK_MATCHES = 12
 # 镜头计划最多保留多少条。长视频镜头可能过百，报告只保留模型判过的主要镜头。
 MAX_SHOT_PLAN = 60
+# shot_plan 每项已知字段之外，最多保留几个未知字段（只留标量/短字符串）。
+MAX_SHOT_PLAN_EXTRA_FIELDS = 8
+_SHOT_PLAN_KNOWN_FIELDS = frozenset({"shot_id", "start", "end", "production", "role", "note"})
 
 
 def normalize_score(value: object) -> float:
@@ -400,12 +403,15 @@ def _normalize_string_list(value: object) -> list | None:
     return [value]
 
 
-def normalize_shot_plan(value: object) -> list | None:
+def normalize_shot_plan(value: object, *, rejected: list[str] | None = None) -> list | None:
     """镜头计划归一：只留对象项，规整已知字段、限长；模型给错类型时保留原文。
 
     每项字段（都可缺，缺了不补）：
     ``shot_id`` 字符串、``start``/``end`` 秒数（数字）、``production`` 制作方式、
-    ``role`` 段落作用、``note`` 说明。未知字段原样保留，避免丢模型输出。
+    ``role`` 段落作用、``note`` 说明。未知字段保留有限个标量/短字符串（避免把
+    报告 JSON 撑大），嵌套结构丢弃。时间做合法性校验：负数丢弃该字段；
+    ``start >= end`` 两条都丢弃（范围无效）；超过 ``MAX_SHOT_PLAN`` 条的尾部丢弃。
+    被丢弃的项/字段原因写进 ``rejected``（若传入）。
     """
     import math
 
@@ -414,7 +420,14 @@ def normalize_shot_plan(value: object) -> list | None:
     if not isinstance(value, list):
         return [{"raw": value}]
     out: list = []
-    for item in value:
+    for index, item in enumerate(value):
+        if len(out) >= MAX_SHOT_PLAN:
+            if rejected is not None:
+                rejected.append(
+                    f"shot_plan: 超过上限 {MAX_SHOT_PLAN} 条，第 {index + 1} 条起的 "
+                    f"{len(value) - index} 项已丢弃"
+                )
+            break
         if not isinstance(item, dict):
             if item is not None:
                 out.append({"raw": item})
@@ -446,13 +459,31 @@ def normalize_shot_plan(value: object) -> list | None:
                     entry.pop(key, None)
             elif raw is not None:
                 entry.pop(key, None)
+        for key in ("start", "end"):
+            if key in entry and entry[key] < 0:
+                bad = entry.pop(key)
+                if rejected is not None:
+                    rejected.append(f"shot_plan[{index}]: {key}={bad} 为负数，已丢弃该时间")
+        if "start" in entry and "end" in entry and entry["start"] >= entry["end"]:
+            start, end = entry.pop("start"), entry.pop("end")
+            if rejected is not None:
+                rejected.append(
+                    f"shot_plan[{index}]: start={start} >= end={end}，时间范围无效，已丢弃 start/end"
+                )
+        extra_keys = [k for k in entry if k not in _SHOT_PLAN_KNOWN_FIELDS]
+        for key in extra_keys[MAX_SHOT_PLAN_EXTRA_FIELDS:]:
+            entry.pop(key, None)
+        for key in extra_keys[:MAX_SHOT_PLAN_EXTRA_FIELDS]:
+            val = entry.get(key)
+            if isinstance(val, str):
+                entry[key] = val[:300]
+            elif isinstance(val, (dict, list, tuple, set)):
+                entry.pop(key, None)
         out.append(entry)
-        if len(out) >= MAX_SHOT_PLAN:
-            break
     return out
 
 
-def normalize_sections(parsed: dict) -> dict:
+def normalize_sections(parsed: dict, *, rejected: list[str] | None = None) -> dict:
     """定性板块：归一为已知形状，同时保留模型给错类型时的原文。
 
     报告页/导出都按「对象段是 dict、列表段是 list」消费；模型或历史数据给出
@@ -465,7 +496,7 @@ def normalize_sections(parsed: dict) -> dict:
         "hook": _normalize_object_section(source.get("hook")),
         "structure": _normalize_structure(source.get("structure")),
         "pacing": _normalize_object_section(source.get("pacing")),
-        "shot_plan": normalize_shot_plan(source.get("shot_plan")),
+        "shot_plan": normalize_shot_plan(source.get("shot_plan"), rejected=rejected),
         "script": _normalize_object_section(source.get("script")),
         "psych_triggers": _normalize_string_list(source.get("psych_triggers")),
         "cta": _normalize_object_section(source.get("cta")),
@@ -547,7 +578,7 @@ def normalize_report(
     """
     if not isinstance(parsed, dict):
         raise ValueError("拆解结果不是 JSON 对象")
-    sections = normalize_sections(parsed)
+    sections = normalize_sections(parsed, rejected=rejected)
     sections["hook_matches"] = normalize_hook_matches(parsed, criteria, rejected=rejected)
     comment_insights = parsed.get("comment_insights")
     return {

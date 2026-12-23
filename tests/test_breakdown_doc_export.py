@@ -326,3 +326,27 @@ def test_existing_formats_unchanged(client, session, fmt):
         assert "## 转录全文" in body["content"]
         # md 里**不该**出现拆解结论：它是作品档案，不是分析报告。
         assert "反常识开场 + 三段可抄话术" not in body["content"]
+
+
+def test_render_escapes_pipes_and_newlines_in_tables():
+    """表格单元格里的 | 和换行不能把 Markdown 表格撑破。"""
+    from app.services.breakdown_doc import render_breakdown_markdown
+
+    md = render_breakdown_markdown(
+        title="标题",
+        breakdown={
+            "verdict": "结论",
+            "sections": {
+                "shot_plan": [
+                    {"shot_id": "s1", "start": 0.0, "end": 2.0, "production": "实拍",
+                     "role": "钩子", "note": "含|竖线\n第二行"}
+                ],
+                "structure": {"raw": "a | b\nc"},
+            },
+        },
+    )
+    assert "含\\|竖线 第二行" in md
+    assert "a \\| b c" in md
+    for line in md.splitlines():
+        if line.startswith("| s1"):
+            assert line.replace("\\|", "").count("|") == 6  # 5 列 + 首尾
