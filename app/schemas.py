@@ -636,6 +636,51 @@ class UnderstandSettingsUpdateOut(BaseModel):
     settings: UnderstandSettingsOut
 
 
+class TranscribeSettingsOut(BaseModel):
+    """转录执行方式设置：平台 worker 自己跑，或交给外部 GPU Agent。"""
+
+    # ``internal``（worker 自己跑 faster-whisper）/ ``external``（外部 GPU Agent 认领）。
+    executor: str = "internal"
+    # 当前值来自哪里：``setting``（系统设置）或 ``env``（部署环境变量默认）。
+    source: str = "env"
+    # 部署环境变量给出的默认值，设置页用来提示「未保存时沿用哪个值」。
+    env_default: str = "internal"
+
+
+class TranscribeSettingsUpdateOut(BaseModel):
+    ok: bool = True
+    settings: TranscribeSettingsOut
+
+
+class TranscribeAgentStatusOut(BaseModel):
+    """转录队列水位与执行方式（系统设置页展示）。"""
+
+    executor: str
+    executor_source: str = "env"
+    env_default: str = "internal"
+    external_enabled: bool
+    queued_jobs: int
+    running_jobs: int
+    running_external: int
+    running_internal: int
+    pending_assets: int
+    pending_ready_assets: int = 0
+    transcribing_assets: int
+    lease_default_seconds: int = 300
+
+
+class TranscribeEnqueueIn(BaseModel):
+    limit: int = 500
+
+
+class TranscribeEnqueueOut(BaseModel):
+    scanned: int
+    enqueued: int
+    skipped: int
+    remaining: int
+    skipped_reasons: dict[str, int] = {}
+
+
 class SyncSettingsOut(BaseModel):
     interval_min_minutes: int
     interval_max_minutes: int

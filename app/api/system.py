@@ -454,6 +454,48 @@ def update_understand_settings_api(body: dict, db: Session = Depends(get_db)):
     )}
 
 
+# ---------- 转录执行方式（平台内置 / 外部 GPU Agent） ----------
+@router.get("/transcribe-settings", response_model=schemas.TranscribeSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
+def get_transcribe_settings_api(db: Session = Depends(get_db)):
+    from app.core.transcribe_settings import get_transcribe_settings
+
+    return get_transcribe_settings(db)
+
+
+@router.put("/transcribe-settings", response_model=schemas.TranscribeSettingsUpdateOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
+def update_transcribe_settings_api(body: dict, db: Session = Depends(get_db)):
+    """写入转录执行方式。与理解/拆解设置一样：先校验再落库，非法值 422。"""
+    from app.core.transcribe_settings import EXECUTORS, set_executor
+
+    if not isinstance(body, dict) or "executor" not in body:
+        raise HTTPException(status_code=422, detail="缺少 executor")
+    value = body.get("executor")
+    if value not in EXECUTORS:
+        raise HTTPException(status_code=422, detail="executor 只能是 internal 或 external")
+    saved = set_executor(db, str(value))
+    return {"ok": True, "settings": saved}
+
+
+@router.get("/transcribe-agent/status", response_model=schemas.TranscribeAgentStatusOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
+def get_transcribe_agent_status_api(db: Session = Depends(get_db)):
+    """转录队列水位（设置页展示用；与 /api/agent/transcribe/status 同一数据源）。"""
+    from app.services import external_transcribe
+
+    return external_transcribe.status_summary(db)
+
+
+@router.post("/transcribe-agent/enqueue-pending", response_model=schemas.TranscribeEnqueueOut, dependencies=[Depends(require(Action.SYSTEM_MANAGE))])
+def enqueue_pending_transcribe_api(
+    body: schemas.TranscribeEnqueueIn | None = None,
+    db: Session = Depends(get_db),
+):
+    """把待转录素材补进转录队列（设置页按钮；幂等，可重复点击）。"""
+    from app.services import external_transcribe
+
+    limit = body.limit if body is not None else 500
+    return external_transcribe.enqueue_pending(db, limit=limit)
+
+
 # ---------- 爆款拆解配置（提示词 + 爆款判定阈值） ----------
 @router.get("/breakdown-settings", response_model=schemas.BreakdownSettingsOut, dependencies=[Depends(require(Action.SYSTEM_READ))])
 def get_breakdown_settings_api(db: Session = Depends(get_db)):

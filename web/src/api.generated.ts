@@ -2138,6 +2138,49 @@ export interface TokenResponse {
   "token": string
 }
 
+/** TranscribeAgentStatusOut */
+export interface TranscribeAgentStatusOut {
+  "executor": string
+  "executor_source"?: string
+  "env_default"?: string
+  "external_enabled": boolean
+  "queued_jobs": number
+  "running_jobs": number
+  "running_external": number
+  "running_internal": number
+  "pending_assets": number
+  "pending_ready_assets"?: number
+  "transcribing_assets": number
+  "lease_default_seconds"?: number
+}
+
+/** TranscribeEnqueueIn */
+export interface TranscribeEnqueueIn {
+  "limit"?: number
+}
+
+/** TranscribeEnqueueOut */
+export interface TranscribeEnqueueOut {
+  "scanned": number
+  "enqueued": number
+  "skipped": number
+  "remaining": number
+  "skipped_reasons"?: Record<string, number>
+}
+
+/** TranscribeSettingsOut */
+export interface TranscribeSettingsOut {
+  "executor"?: string
+  "source"?: string
+  "env_default"?: string
+}
+
+/** TranscribeSettingsUpdateOut */
+export interface TranscribeSettingsUpdateOut {
+  "ok"?: boolean
+  "settings": TranscribeSettingsOut
+}
+
 /** UnderstandSettingsOut */
 export interface UnderstandSettingsOut {
   "executor"?: string
@@ -2941,6 +2984,16 @@ export interface ApiPaths {
     "GET": "get_sync_settings_api_api_system_sync_settings_get"
     "PUT": "update_sync_settings_api_api_system_sync_settings_put"
   }
+  "/api/system/transcribe-agent/enqueue-pending": {
+    "POST": "enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_post"
+  }
+  "/api/system/transcribe-agent/status": {
+    "GET": "get_transcribe_agent_status_api_api_system_transcribe_agent_status_get"
+  }
+  "/api/system/transcribe-settings": {
+    "GET": "get_transcribe_settings_api_api_system_transcribe_settings_get"
+    "PUT": "update_transcribe_settings_api_api_system_transcribe_settings_put"
+  }
   "/api/system/understand-settings": {
     "GET": "get_understand_settings_api_api_system_understand_settings_get"
     "PUT": "update_understand_settings_api_api_system_understand_settings_put"
@@ -3114,6 +3167,10 @@ export type storage_orphans_api_system_storage_roots_orphans_getResponse = Orpha
 export type delete_storage_root_api_system_storage_roots_root_id_deleteResponse = OkOut
 export type get_sync_settings_api_api_system_sync_settings_getResponse = SyncSettingsOut
 export type update_sync_settings_api_api_system_sync_settings_putResponse = SyncSettingsUpdateOut
+export type enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_postResponse = TranscribeEnqueueOut
+export type get_transcribe_agent_status_api_api_system_transcribe_agent_status_getResponse = TranscribeAgentStatusOut
+export type get_transcribe_settings_api_api_system_transcribe_settings_getResponse = TranscribeSettingsOut
+export type update_transcribe_settings_api_api_system_transcribe_settings_putResponse = TranscribeSettingsUpdateOut
 export type get_understand_settings_api_api_system_understand_settings_getResponse = UnderstandSettingsOut
 export type update_understand_settings_api_api_system_understand_settings_putResponse = UnderstandSettingsUpdateOut
 export type check_update_api_system_update_check_getResponse = UpdateCheckOut
@@ -3274,6 +3331,10 @@ export interface ApiResponses {
   "delete_storage_root_api_system_storage_roots__root_id__delete": delete_storage_root_api_system_storage_roots_root_id_deleteResponse
   "get_sync_settings_api_api_system_sync_settings_get": get_sync_settings_api_api_system_sync_settings_getResponse
   "update_sync_settings_api_api_system_sync_settings_put": update_sync_settings_api_api_system_sync_settings_putResponse
+  "enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_post": enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_postResponse
+  "get_transcribe_agent_status_api_api_system_transcribe_agent_status_get": get_transcribe_agent_status_api_api_system_transcribe_agent_status_getResponse
+  "get_transcribe_settings_api_api_system_transcribe_settings_get": get_transcribe_settings_api_api_system_transcribe_settings_getResponse
+  "update_transcribe_settings_api_api_system_transcribe_settings_put": update_transcribe_settings_api_api_system_transcribe_settings_putResponse
   "get_understand_settings_api_api_system_understand_settings_get": get_understand_settings_api_api_system_understand_settings_getResponse
   "update_understand_settings_api_api_system_understand_settings_put": update_understand_settings_api_api_system_understand_settings_putResponse
   "check_update_api_system_update_check_get": check_update_api_system_update_check_getResponse
@@ -3355,6 +3416,8 @@ export type update_process_settings_api_api_system_process_settings_putBody = Re
 export type update_settings_api_system_settings_putBody = Record<string, unknown>
 export type create_storage_root_api_system_storage_roots_postBody = StorageRootIn
 export type update_sync_settings_api_api_system_sync_settings_putBody = Record<string, unknown>
+export type enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_postBody = TranscribeEnqueueIn | null
+export type update_transcribe_settings_api_api_system_transcribe_settings_putBody = Record<string, unknown>
 export type update_understand_settings_api_api_system_understand_settings_putBody = Record<string, unknown>
 export type trigger_upgrade_api_system_upgrade_postBody = UpgradeIn
 
@@ -3430,6 +3493,8 @@ export interface ApiRequestBodies {
   "update_settings_api_system_settings_put": update_settings_api_system_settings_putBody
   "create_storage_root_api_system_storage_roots_post": create_storage_root_api_system_storage_roots_postBody
   "update_sync_settings_api_api_system_sync_settings_put": update_sync_settings_api_api_system_sync_settings_putBody
+  "enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_post": enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_postBody
+  "update_transcribe_settings_api_api_system_transcribe_settings_put": update_transcribe_settings_api_api_system_transcribe_settings_putBody
   "update_understand_settings_api_api_system_understand_settings_put": update_understand_settings_api_api_system_understand_settings_putBody
   "trigger_upgrade_api_system_upgrade_post": trigger_upgrade_api_system_upgrade_postBody
 }
@@ -3501,6 +3566,7 @@ export interface ApiRequiredBodyOperations {
   "update_settings_api_system_settings_put": true
   "create_storage_root_api_system_storage_roots_post": true
   "update_sync_settings_api_api_system_sync_settings_put": true
+  "update_transcribe_settings_api_api_system_transcribe_settings_put": true
   "update_understand_settings_api_api_system_understand_settings_put": true
   "trigger_upgrade_api_system_upgrade_post": true
 }
@@ -4329,6 +4395,10 @@ export const apiRoutes = {
   "delete_storage_root_api_system_storage_roots__root_id__delete": { method: "DELETE", path: "/api/system/storage-roots/{root_id}" },
   "get_sync_settings_api_api_system_sync_settings_get": { method: "GET", path: "/api/system/sync-settings" },
   "update_sync_settings_api_api_system_sync_settings_put": { method: "PUT", path: "/api/system/sync-settings" },
+  "enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_post": { method: "POST", path: "/api/system/transcribe-agent/enqueue-pending" },
+  "get_transcribe_agent_status_api_api_system_transcribe_agent_status_get": { method: "GET", path: "/api/system/transcribe-agent/status" },
+  "get_transcribe_settings_api_api_system_transcribe_settings_get": { method: "GET", path: "/api/system/transcribe-settings" },
+  "update_transcribe_settings_api_api_system_transcribe_settings_put": { method: "PUT", path: "/api/system/transcribe-settings" },
   "get_understand_settings_api_api_system_understand_settings_get": { method: "GET", path: "/api/system/understand-settings" },
   "update_understand_settings_api_api_system_understand_settings_put": { method: "PUT", path: "/api/system/understand-settings" },
   "check_update_api_system_update_check_get": { method: "GET", path: "/api/system/update/check" },

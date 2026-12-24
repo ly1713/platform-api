@@ -661,3 +661,99 @@ def test_http_enqueue_pending(client, external_mode, session_factory, tmp_path):
     body = r.json()
     assert body["enqueued"] == 2
     assert body["remaining"] == 0
+
+
+# --------------------------------------------------------------------------- 系统设置页接口
+
+
+def test_http_system_transcribe_settings_roundtrip(client, session, anon_client, monkeypatch):
+    from app.core import transcribe_settings
+
+    monkeypatch.setattr(settings, "transcribe_executor", "internal")
+    assert anon_client.get("/api/system/transcribe-settings").status_code == 401
+    assert anon_client.put("/api/system/transcribe-settings", json={"executor": "external"}).status_code == 401
+
+    first = client.get("/api/system/transcribe-settings")
+    assert first.status_code == 200
+    assert first.json() == {"executor": "internal", "source": "env", "env_default": "internal"}
+
+    assert client.put("/api/system/transcribe-settings", json={}).status_code == 422
+    assert client.put("/api/system/transcribe-settings", json={"executor": "bogus"}).status_code == 422
+
+    saved = client.put("/api/system/transcribe-settings", json={"executor": "external"})
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "ok": True,
+        "settings": {"executor": "external", "source": "setting", "env_default": "internal"},
+    }
+    # 设置页写入的值优先于部署环境变量。
+    monkeypatch.setattr(settings, "transcribe_executor", "internal")
+    assert client.get("/api/system/transcribe-settings").json()["executor"] == "external"
+    assert transcribe_settings.get_executor(session) == ("external", "setting")
+
+    status = client.get("/api/system/transcribe-agent/status")
+    assert status.status_code == 200
+    assert status.json()["executor"] == "external"
+    assert status.json()["executor_source"] == "setting"
+    assert status.json()["external_enabled"] is True
+
+    back = client.put("/api/system/transcribe-settings", json={"executor": "internal"})
+    assert back.status_code == 200
+    assert back.json()["settings"]["executor"] == "internal"
+    assert back.json()["settings"]["source"] == "setting"
+
+
+def test_http_system_transcribe_agent_status_and_enqueue(
+    client, session, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "transcribe_executor", "internal")
+    p1 = _make_asset(session, tmp_path, external_id="sp1")
+    p2 = _make_asset(session, tmp_path, external_id="sp2")
+    _make_asset(session, tmp_path, external_id="se1", download_status="error")
+    _make_asset(session, tmp_path, external_id="si1", content_type="image")
+    _make_asset(session, tmp_path, external_id="sd1", transcribe_status="done")
+
+    status = client.get("/api/system/transcribe-agent/status")
+    assert status.status_code == 200
+    body = status.json()
+    assert body["pending_assets"] == 4
+    assert body["pending_ready_assets"] == 2
+    assert body["queued_jobs"] == 0
+    assert body["external_enabled"] is False
+
+    first = client.post("/api/system/transcribe-agent/enqueue-pending", json={"limit": 1})
+    assert first.status_code == 200
+    assert first.json()["scanned"] == 1
+    assert first.json()["enqueued"] == 1
+    assert first.json()["remaining"] == 1
+    assert first.json()["skipped"] == 0
+
+    second = client.post("/api/system/transcribe-agent/enqueue-pending", json={"limit": 10})
+    assert second.status_code == 200
+    assert second.json()["enqueued"] == 1
+    assert second.json()["remaining"] == 0
+
+    third = client.post("/api/system/transcribe-agent/enqueue-pending", json={"limit": 10})
+    assert third.status_code == 200
+    assert third.json()["scanned"] == 0
+    assert third.json()["enqueued"] == 0
+    assert third.json()["remaining"] == 0
+
+    after = client.get("/api/system/transcribe-agent/status").json()
+    assert after["queued_jobs"] == 2
+    assert after["pending_ready_assets"] == 0
+    for asset in (p1, p2):
+        step = _step_of(session, asset.id)
+        assert step is not None and step.job_id
+
+
+def test_runner_lane_reads_runtime_setting_from_db(session, monkeypatch):
+    from app.core import transcribe_settings
+    from app.workers import runner
+
+    monkeypatch.setattr(settings, "transcribe_executor", "internal")
+    assert "transcribe" in runner._lane_job_types(LANE_HEAVY, session)
+    transcribe_settings.set_executor(session, "external")
+    assert "transcribe" not in runner._lane_job_types(LANE_HEAVY, session)
+    transcribe_settings.set_executor(session, "internal")
+    assert "transcribe" in runner._lane_job_types(LANE_HEAVY, session)

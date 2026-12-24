@@ -20,8 +20,11 @@
   stderr，协议通道不会被模型库/FFmpeg 的打印污染。
 - **桶**：租约靠心跳续期；心跳被拒（404/409）视为租约失效，放弃任务不再回传。
 
-环境变量（见 ~/.config/platform-transcribe-agent/env，权限 600）：
+环境变量（默认读 ~/.config/platform-transcribe-agent/env，Windows 即
+%USERPROFILE%/.config/platform-transcribe-agent/env；可用 ``XSAI_ENV_FILE`` 改路径，
+文件权限建议 600）：
 
+- ``XSAI_ENV_FILE``：配置文件路径（可选；不设时读默认路径，进程环境变量优先于文件）
 - ``XSAI_API_BASE``：平台地址（默认 http://127.0.0.1:9100）
 - ``XSAI_API_KEY``：具备 read+operate scope 的 API Key（必填）
 - ``XSAI_AGENT_NAME``：留痕名字（默认 local-gpu-agent）
@@ -36,6 +39,11 @@
 - ``PLATFORM_WHISPER_MODEL`` / ``PLATFORM_WHISPER_DEVICE`` / ``PLATFORM_WHISPER_COMPUTE_TYPE``
   / ``PLATFORM_WHISPER_MODEL_DIR`` / ``PLATFORM_WHISPER_LOAD_TIMEOUT_SECONDS``：子进程模型配置，
   脚本给本机默认值（medium / cuda / float16 / 加载超时 120s）。
+
+运行平台：Linux 与 Windows 均可（需要 NVIDIA 驱动与 PATH 里的 nvidia-smi；
+Windows 用任务计划程序常驻，Linux 推荐 systemd 用户服务/定时器）。macOS 没有
+NVIDIA/CUDA，不支持作为 GPU Agent 运行（平台内置转录仍可用）。完整配置说明见
+仓库 ``docs/gpu-transcribe-agent.md``。
 """
 
 from __future__ import annotations
@@ -43,11 +51,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import select
+import queue as queue_mod
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,6 +101,44 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+DEFAULT_ENV_FILE = Path.home() / ".config" / "platform-transcribe-agent" / "env"
+
+
+def load_env_file(path: Path | None = None) -> Path | None:
+    """读取 KEY=VALUE 配置文件并补进进程环境（已存在的环境变量优先）。
+
+    systemd 的 EnvironmentFile 会提前注入环境；Windows/macOS 没有 systemd，靠这个
+    加载器让所有平台用同一份配置文件。支持 # 注释、export 前缀和成对引号。
+    """
+    if path is None:
+        requested = _env("XSAI_ENV_FILE")
+        candidate = Path(requested).expanduser() if requested else DEFAULT_ENV_FILE
+    else:
+        candidate = Path(path).expanduser()
+    if not candidate.is_file():
+        return None
+    try:
+        lines = candidate.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for raw in lines:
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):].strip()
+        if "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+    return candidate
+
+
 def _apply_whisper_env_defaults() -> None:
     """子进程继承本进程环境；这里给本机 GPU 转录的默认模型配置。"""
     os.environ.setdefault("PLATFORM_WHISPER_MODEL", "medium")
@@ -121,8 +168,13 @@ def map_local_path(remote: str, path_map: list[tuple[str, str]]) -> str | None:
     if not remote:
         return None
     for src, dst in path_map:
-        if remote == src or remote.startswith(src + "/"):
-            return dst + remote[len(src):]
+        prefix = src.rstrip("/")
+        if remote == src or (prefix and remote.startswith(prefix + "/")) or src == "/":
+            tail = remote[len(prefix):].lstrip("/")
+            if not tail:
+                return dst
+            # 统一按本机分隔符拼：Windows 的映射目标可能是 D:\media。
+            return os.path.join(dst, *tail.split("/"))
     return None
 
 
@@ -211,8 +263,14 @@ def query_compute_apps() -> dict[str, list[tuple[int, str]]]:
 
 
 def descendant_pids(root_pid: int) -> set[int]:
-    """root_pid 及其所有子孙进程（Linux /proc）。用于区分「自己的子进程」与外来 GPU 进程。"""
+    """root_pid 及其所有子孙进程（Linux /proc）。用于区分「自己的子进程」与外来 GPU 进程。
+
+    Windows 没有 /proc：返回仅含自身 pid 的集合；调用方会把直接子进程 pid 一并加入
+    allowed_pids，而本脚本的 GPU 子进程不会再派生孙进程，足够区分外来占用。
+    """
     pids = {root_pid}
+    if os.name != "posix" or not os.path.isdir("/proc"):
+        return pids
     changed = True
     while changed:
         changed = False
@@ -574,6 +632,13 @@ def spawn_worker(gpu_index: int) -> subprocess.Popen:
     env["CUDA_VISIBLE_DEVICES"] = str(gpu_index)
     env.setdefault("HF_HUB_OFFLINE", "1")
     project_root = str(Path(__file__).resolve().parents[1])
+    popen_kwargs: dict = {}
+    if os.name == "nt":
+        popen_kwargs["creationflags"] = getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+        )
+    else:
+        popen_kwargs["start_new_session"] = True
     return subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), "--worker"],
         stdin=subprocess.PIPE,
@@ -582,15 +647,34 @@ def spawn_worker(gpu_index: int) -> subprocess.Popen:
         text=True,
         encoding="utf-8",
         bufsize=1,
-        start_new_session=True,
         env=env,
         cwd=project_root,
+        **popen_kwargs,
     )
 
 
 def terminate_worker(child: subprocess.Popen | None, *, grace: float = 1.5) -> None:
-    """立刻终止子进程树（让位/停服时用）：SIGTERM → 等 grace → SIGKILL。"""
+    """立刻终止子进程（让位/停服时用）：SIGTERM → 等 grace → SIGKILL。"""
     if child is None or child.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            child.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            child.wait(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            child.kill()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            child.wait(timeout=2.0)
+        except Exception:  # noqa: BLE001
+            pass
         return
     try:
         os.killpg(os.getpgid(child.pid), signal.SIGTERM)
@@ -636,6 +720,33 @@ def close_worker_idle(child: subprocess.Popen | None, *, grace: float = 3.0) -> 
     terminate_worker(child, grace=1.0)
 
 
+def _child_line_queue(child: subprocess.Popen) -> "queue_mod.Queue[str | None]":
+    """为每个子进程起一个 stdout 读取线程。
+
+    不用 select：Windows 的 select 只支持 socket，不支持管道；线程 + Queue 在
+    Linux/Windows 都能用，而且同一个子进程只起一个线程，空闲保持时不会重复读。
+    """
+    existing = getattr(child, "_xsai_line_queue", None)
+    if existing is not None:
+        return existing
+    lines: "queue_mod.Queue[str | None]" = queue_mod.Queue()
+    setattr(child, "_xsai_line_queue", lines)
+    stdout = child.stdout
+
+    def _pump() -> None:
+        try:
+            if stdout is not None:
+                for raw_line in stdout:
+                    lines.put(raw_line)
+        except Exception:  # noqa: BLE001
+            pass
+        finally:
+            lines.put(None)
+
+    threading.Thread(target=_pump, name="gpu-agent-stdout", daemon=True).start()
+    return lines
+
+
 def run_job_with_child(
     api: ApiClient,
     child: subprocess.Popen,
@@ -671,7 +782,7 @@ def run_job_with_child(
     except (BrokenPipeError, OSError) as exc:
         return "child_error", {"error_type": "WorkerBroken", "error": f"写入子进程失败: {exc}"}
 
-    stdout_fd = child.stdout.fileno()
+    lines = _child_line_queue(child)
     now = time.monotonic()
     next_heartbeat = now + max(5.0, heartbeat_interval)
     next_foreign = now + min(foreign_interval, 2.0)
@@ -679,11 +790,21 @@ def run_job_with_child(
         if should_stop():
             return "stop", None
         timeout = max(0.05, min(1.0, next_heartbeat - now, next_foreign - now))
-        ready, _, _ = select.select([stdout_fd], [], [], timeout)
-        if ready:
-            line = child.stdout.readline()
-            if line == "":
+        try:
+            line = lines.get(timeout=timeout)
+        except queue_mod.Empty:
+            got_line = False
+            line = None
+        else:
+            got_line = True
+        if got_line:
+            if line is None:
                 rc = child.poll()
+                if rc is None:
+                    try:
+                        rc = child.wait(timeout=0.5)
+                    except Exception:  # noqa: BLE001
+                        rc = child.poll()
                 return "child_error", {
                     "error_type": "WorkerExited",
                     "error": f"转录子进程提前退出（exit={rc}）",
@@ -738,15 +859,21 @@ def run_job_with_child(
 
 
 def run_parent() -> int:
+    env_file = load_env_file()
     _apply_whisper_env_defaults()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
+    if env_file is not None:
+        LOG.info("已加载配置文件：%s", env_file)
     api_base = _env("XSAI_API_BASE", DEFAULT_API_BASE)
     api_key = _env("XSAI_API_KEY")
     if not api_key:
-        LOG.error("缺少 XSAI_API_KEY（见 ~/.config/platform-transcribe-agent/env）")
+        LOG.error(
+            "缺少 XSAI_API_KEY（请写入 %s，或用 XSAI_ENV_FILE 指定配置文件）",
+            DEFAULT_ENV_FILE,
+        )
         return 2
     agent_name = _env("XSAI_AGENT_NAME", "local-gpu-agent")
     gpu_index_env = _env("XSAI_GPU_INDEX", "auto")
@@ -769,8 +896,14 @@ def run_parent() -> int:
         stop_state["stop"] = True
         stop_state["signum"] = signum
 
-    signal.signal(signal.SIGTERM, _handle_signal)
-    signal.signal(signal.SIGINT, _handle_signal)
+    for sig_name in ("SIGTERM", "SIGINT", "SIGBREAK"):
+        sig = getattr(signal, sig_name, None)
+        if sig is None:
+            continue
+        try:
+            signal.signal(sig, _handle_signal)
+        except (ValueError, OSError):
+            continue
 
     def should_stop() -> bool:
         return bool(stop_state["stop"])

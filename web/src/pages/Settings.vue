@@ -2,7 +2,7 @@
   <div class="ui-page">
     <div class="ui-head">
       <h1>系统设置</h1>
-      <span class="sub">存储目录 · AI 时段 · 加工分档 · 类型提示词 · 依赖诊断</span>
+      <span class="sub">存储目录 · AI 时段 · GPU 转录 · 加工分档 · 类型提示词 · 依赖诊断</span>
     </div>
 
     <!-- 页签头用 V3 样式；el-tabs 只保留内容切换能力（导航条由 CSS 隐藏） -->
@@ -395,6 +395,163 @@
             <el-button type="primary" :loading="savingProcess" :disabled="savingProcess" @click="saveProcessSettings">保存</el-button>
           </el-form-item>
         </el-form>
+      </el-tab-pane>
+
+      <!-- GPU 转录 -->
+      <el-tab-pane label="GPU 转录" name="transcribe">
+        <p class="tip">
+          转录默认由平台自己跑；也可以交给装有 NVIDIA 显卡的本机或工作站，由 GPU Agent 在显卡空闲时认领任务，
+          其他服务要用 GPU 时自动让出。改这里即时生效，不用重启服务。
+        </p>
+
+        <div class="proc-group executor-group">
+          <div class="proc-group-head">
+            <span class="proc-group-title">谁来做转录</span>
+            <span class="proc-group-note">只影响 whisper 转录，不影响视频理解与爆款拆解。</span>
+          </div>
+          <el-form label-width="210px" style="max-width: 680px">
+            <el-form-item label="执行方式">
+              <el-radio-group v-model="transDraft.executor">
+                <el-radio-button value="internal">平台自己跑</el-radio-button>
+                <el-radio-button value="external">本机 GPU Agent</el-radio-button>
+              </el-radio-group>
+              <span class="detail" style="display:block;margin-top:6px">
+                {{ transDraft.executor === 'internal'
+                  ? '平台 worker 自己加载 whisper 转录，适合没有独立 GPU 的部署。'
+                  : '平台 worker 不再领取转录任务，等配置了 API Key 的 GPU Agent 来认领。' }}
+              </span>
+            </el-form-item>
+            <p v-if="transDraft.executor === 'external'" class="tip executor-warn">
+              切到外部后，平台 worker 不会再处理新的转录；如果还没有 Agent 在线，任务会留在队列里，
+              直到 Agent 启动。需要回退时切回「平台自己跑」，已排队的任务会被 worker 接走。
+            </p>
+            <p v-if="transDirty && trans.source === 'setting'" class="tip">
+              当前已保存为「{{ executorLabel(trans.executor) }}」，点击保存后生效。
+            </p>
+            <el-form-item>
+              <el-button
+                type="primary"
+                :loading="savingTrans"
+                :disabled="savingTrans || !transDirty"
+                @click="saveTranscribeSettings"
+              >
+                保存执行方式
+              </el-button>
+              <span v-if="trans.source === 'env'" class="detail">
+                当前来自部署环境变量 PLATFORM_TRANSCRIBE_EXECUTOR（默认{{ executorLabel(trans.env_default) }}）；
+                保存后以设置页为准。
+              </span>
+              <span v-else class="detail">
+                当前来自设置页（环境变量默认：{{ executorLabel(trans.env_default) }}）。
+              </span>
+            </el-form-item>
+          </el-form>
+        </div>
+
+        <section class="ui-panel trans-panel">
+          <div class="ui-panel-head">
+            <h2>执行器状态</h2>
+            <span v-if="transStatus" class="ui-badge" :class="transStatus.external_enabled ? 'ok' : 'warn'">
+              {{ transStatus.external_enabled ? '外部 Agent 可认领' : '平台内部转录' }}
+            </span>
+            <span class="hint">每 5 秒刷新</span>
+            <span class="grow" />
+            <button class="ui-btn" :disabled="loadingTransStatus" @click="loadTranscribeStatus">
+              {{ loadingTransStatus ? '刷新中…' : '刷新' }}
+            </button>
+          </div>
+          <div class="ui-panel-body">
+            <div v-if="transStatus" class="trans-metrics">
+              <div class="trans-metric">
+                <span class="trans-metric-label">队列中</span>
+                <strong>{{ transStatus.queued_jobs }}</strong>
+              </div>
+              <div class="trans-metric">
+                <span class="trans-metric-label">运行中</span>
+                <strong>{{ transStatus.running_jobs }}</strong>
+                <span class="trans-metric-sub">外部 {{ transStatus.running_external }} · 平台 {{ transStatus.running_internal }}</span>
+              </div>
+              <div class="trans-metric">
+                <span class="trans-metric-label">待转录素材</span>
+                <strong>{{ transStatus.pending_assets }}</strong>
+                <span class="trans-metric-sub">可补录入队 {{ transStatus.pending_ready_assets }}</span>
+              </div>
+              <div class="trans-metric">
+                <span class="trans-metric-label">转录中素材</span>
+                <strong>{{ transStatus.transcribing_assets }}</strong>
+              </div>
+            </div>
+            <p v-else-if="loadingTransStatus" class="tip">正在读取状态…</p>
+            <p v-else class="tip">还没有读到状态，点「刷新」重试。</p>
+
+            <div class="trans-enqueue">
+              <div class="trans-enqueue-text">
+                <strong>存量素材补录入队</strong>
+                <span class="detail" style="margin-left:0">
+                  把「待转录且已下载完成」但还没排上转录步骤的素材补进队列，可重复点，已入队的不会重复。
+                </span>
+              </div>
+              <div class="trans-enqueue-controls">
+                <span class="detail">本次最多</span>
+                <el-input-number v-model="transEnqueueLimit" :min="1" :max="2000" :precision="0" class="trans-limit" />
+                <span class="detail">条</span>
+                <button class="ui-btn primary" :disabled="enqueuingTrans" @click="enqueuePendingTranscribe">
+                  {{ enqueuingTrans ? '正在入队…' : '补录入队' }}
+                </button>
+              </div>
+              <p v-if="transEnqueueResult" class="trans-enqueue-result">
+                扫描 {{ transEnqueueResult.scanned }} 条，入队 {{ transEnqueueResult.enqueued }} 条，
+                跳过 {{ transEnqueueResult.skipped }} 条，剩余 {{ transEnqueueResult.remaining }} 条待补录。
+                <span v-if="formatTransSkipReasons(transEnqueueResult.skipped_reasons)">
+                  （{{ formatTransSkipReasons(transEnqueueResult.skipped_reasons) }}）
+                </span>
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section class="ui-panel trans-setup">
+          <div class="ui-panel-head">
+            <h2>接入本机 GPU Agent</h2>
+            <span class="hint">Linux / Windows 通用</span>
+          </div>
+          <div class="ui-panel-body">
+            <ol class="trans-steps">
+              <li>
+                到 <router-link class="proc-elsewhere" to="/ai">AI 接入</router-link>
+                创建一个 API Key，勾选 <code>read</code> 与 <code>operate</code> 权限。明文只在创建时显示一次。
+              </li>
+              <li>
+                在装有 NVIDIA 显卡的机器上准备 Python 3.11+、ffmpeg 与仓库代码，安装转录依赖
+                <code>pip install -e ".[transcribe]"</code>。
+              </li>
+              <li>
+                把 API Key、平台地址和本机路径映射写进配置文件。Linux 默认
+                <code>~/.config/platform-transcribe-agent/env</code>，Windows 为
+                <code>%USERPROFILE%/.config/platform-transcribe-agent/env</code>，可用环境变量
+                <code>XSAI_ENV_FILE</code> 指定其他路径，文件权限建议 600：
+<pre class="trans-code">XSAI_API_BASE=http://192.168.2.4:9100
+XSAI_API_KEY=创建后复制到这里
+XSAI_AGENT_NAME=local-gpu-agent
+XSAI_GPU_INDEX=auto
+XSAI_GPU_MIN_FREE_MB=4000
+XSAI_PATH_MAP=/mnt/douyin-archive=D:\素材库\抖音案例库</pre>
+                路径映射左边填平台容器里的媒体目录，右边填本机实际挂载路径，多条用 <code>;</code> 分隔。
+              </li>
+              <li>
+                先手动运行 <code>python scripts/gpu_transcribe_agent.py</code> 确认能连上并认领任务。
+                常驻方式：Linux 用 systemd 用户服务加定时器（每 60 秒瞄一眼 GPU，忙就退出），
+                Windows 用任务计划程序。完整环境变量表、让出机制与排障见仓库
+                <code>docs/gpu-transcribe-agent.md</code> 和 <code>scripts/gpu-transcribe-agent.env.example</code>。
+              </li>
+            </ol>
+            <p class="tip">
+              Agent 只在目标 GPU 没有其他计算进程且空闲显存达到阈值时才认领；转录过程中一旦出现新的 GPU 占用，
+              会立刻终止子进程并释放任务，回到队列等其他时间再跑。macOS 没有 NVIDIA/CUDA，不能作为 GPU Agent，
+              请继续使用平台自己跑。
+            </p>
+          </div>
+        </section>
       </el-tab-pane>
 
       <!-- 爆款拆解 -->
@@ -826,7 +983,7 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus/es/components/message/index.mjs'
 import { ElMessageBox } from 'element-plus/es/components/message-box/index.mjs'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiCall, apiErrorMessage, isCanceledError } from '../api'
 import { useAction } from '../composables/useAction'
@@ -842,6 +999,7 @@ const tabs = [
   { k: 'comments', label: '评论抓取' },
   { k: 'ai-schedule', label: 'AI 时段' },
   { k: 'process', label: '视频理解' },
+  { k: 'transcribe', label: 'GPU 转录' },
   { k: 'breakdown', label: '爆款拆解' },
   { k: 'sync', label: '同步频率' },
   { k: 'diag', label: '依赖诊断' },
@@ -1175,6 +1333,101 @@ async function loadUnderstandSettings() {
   und.claim_lease_min = data.claim_lease_min ?? 30
   und.max_attempts = data.max_attempts ?? 3
 }
+
+// ---- GPU 转录 ----
+const trans = reactive<any>({
+  executor: 'internal', source: 'env', env_default: 'internal',
+})
+const transDraft = reactive<{ executor: string }>({ executor: 'internal' })
+const transStatus = ref<any>(null)
+const loadingTransStatus = ref(false)
+const transEnqueueLimit = ref(500)
+const transEnqueueResult = ref<any>(null)
+const transDirty = computed(() => transDraft.executor !== trans.executor)
+
+function executorLabel(value: string) {
+  return value === 'external' ? '本机 GPU Agent' : '平台自己跑'
+}
+
+function applyTranscribeSettings(data: any) {
+  const executor = data?.executor === 'external' ? 'external' : 'internal'
+  trans.executor = executor
+  trans.source = data?.source === 'setting' ? 'setting' : 'env'
+  trans.env_default = data?.env_default === 'external' ? 'external' : 'internal'
+  transDraft.executor = executor
+}
+
+async function loadTranscribeSettings() {
+  const data: any = await apiCall('get_transcribe_settings_api_api_system_transcribe_settings_get', {}, { silent: true })
+  applyTranscribeSettings(data)
+}
+
+const { run: saveTranscribeSettings, loading: savingTrans } = useAction(async () => {
+  if (!transDirty.value) return
+  try {
+    const data: any = await apiCall('update_transcribe_settings_api_api_system_transcribe_settings_put', {}, {
+      body: { executor: transDraft.executor }, silent: true,
+    })
+    applyTranscribeSettings(data?.settings)
+    ElMessage.success('已保存，立即生效')
+    await fetchTranscribeStatus()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '保存失败'))
+  }
+})
+
+async function fetchTranscribeStatus(signal?: AbortSignal) {
+  const data: any = await apiCall('get_transcribe_agent_status_api_api_system_transcribe_agent_status_get', {}, {
+    silent: true, signal,
+  })
+  transStatus.value = data
+}
+
+async function loadTranscribeStatus() {
+  loadingTransStatus.value = true
+  try {
+    await fetchTranscribeStatus()
+  } catch (e) {
+    if (!isCanceledError(e)) ElMessage.error(apiErrorMessage(e, '读取转录状态失败'))
+  } finally {
+    loadingTransStatus.value = false
+  }
+}
+
+const transPolling = usePolling(async ({ signal }) => {
+  await fetchTranscribeStatus(signal)
+}, { interval: 5000, silent: true, immediate: false, autoStart: false })
+
+const { run: enqueuePendingTranscribe, loading: enqueuingTrans } = useAction(async () => {
+  try {
+    const data: any = await apiCall('enqueue_pending_transcribe_api_api_system_transcribe_agent_enqueue_pending_post', {}, {
+      body: { limit: transEnqueueLimit.value }, silent: true, timeout: 120000,
+    })
+    transEnqueueResult.value = data
+    ElMessage.success(`扫描 ${data.scanned} 条，入队 ${data.enqueued} 条，剩余 ${data.remaining} 条`)
+    await fetchTranscribeStatus()
+  } catch (e) {
+    ElMessage.error(apiErrorMessage(e, '补录入队失败'))
+  }
+})
+
+function formatTransSkipReasons(reasons: Record<string, number> | undefined) {
+  if (!reasons) return ''
+  return Object.entries(reasons)
+    .filter(([, count]) => count > 0)
+    .map(([reason, count]) => `${reason} × ${count}`)
+    .join('，')
+}
+
+// 只有切到该页签才轮询，离开就停，避免后台一直打接口。
+watch(tab, (value) => {
+  if (value === 'transcribe') {
+    void loadTranscribeStatus()
+    transPolling.start()
+  } else {
+    transPolling.stop()
+  }
+})
 
 const { run: saveUnderstandSettings, loading: savingUnderstand } = useAction(async () => {
   try {
@@ -1556,6 +1809,7 @@ onMounted(async () => {
     loadAiSchedule(),
     loadProcessSettings(),
     loadUnderstandSettings(),
+    loadTranscribeSettings(),
     loadBreakdownSettings(),
     loadSyncSettings(),
   ])
@@ -1707,10 +1961,52 @@ onMounted(async () => {
 .criteria-acts { flex: none; display: flex; gap: 4px; flex-wrap: wrap; }
 .criteria-empty { color: var(--muted); font-size: var(--fs-sm); margin: 6px 0; }
 
+/* GPU 转录 */
+.trans-panel { margin-top: 18px; }
+.trans-metrics {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+  margin-bottom: 14px;
+}
+.trans-metric {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+  padding: 10px 12px; border: 1px solid var(--line-soft); background: var(--surface-2);
+}
+.trans-metric-label { color: var(--muted); font-size: var(--fs-xs); }
+.trans-metric strong {
+  color: var(--ink); font-size: var(--fs-lg); line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.trans-metric-sub { color: var(--muted); font-size: var(--fs-xs); }
+.trans-enqueue {
+  display: flex; flex-direction: column; gap: 8px;
+  padding-top: 12px; border-top: 1px solid var(--line-soft);
+}
+.trans-enqueue-text { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.trans-enqueue-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.trans-enqueue-controls .detail { margin-left: 0; }
+.trans-limit { width: 120px; }
+.trans-enqueue-result { margin: 0; color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.6; }
+.trans-setup { margin-top: 18px; }
+.trans-steps {
+  display: flex; flex-direction: column; gap: 10px;
+  margin: 0; padding-left: 20px;
+  color: var(--ink-2); font-size: var(--fs-sm); line-height: 1.75;
+}
+.trans-steps code {
+  padding: 1px 5px; border-radius: var(--radius); background: var(--surface-3);
+  font-family: var(--font-mono); font-size: var(--fs-xs);
+}
+.trans-code {
+  margin: 8px 0 0; padding: 10px 12px; overflow-x: auto;
+  border: 1px solid var(--line-soft); background: var(--surface-3);
+  color: var(--ink); font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.7;
+}
+
 @media (max-width: 720px) {
   .ai-window-row { align-items: flex-start; }
   .ai-window-days { flex-wrap: wrap; }
   .criteria-row { flex-wrap: wrap; }
   .criteria-acts { margin-left: auto; }
+  .trans-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

@@ -29,8 +29,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.config import settings
-from app.core import queue
+from app.core import queue, transcribe_settings
 from app.core.events import publish as _publish_event
 from app.core.media_signature import sign_media_url
 from app.domain.jobs import JobFinalOutcome
@@ -89,12 +88,17 @@ def _utcnow() -> datetime:
     return datetime.utcnow()
 
 
-def executor_mode() -> str:
-    return (settings.transcribe_executor or "internal").strip().lower()
+def executor_mode(db: Session | None = None) -> str:
+    """当前生效的转录执行方式。
+
+    传 ``db`` 时优先读设置页写入的 ``system_setting``，缺失才回退部署环境变量；
+    不传 ``db`` 时只按环境变量判定（供无数据库上下文的调用与已有单测使用）。
+    """
+    return transcribe_settings.get_executor(db)[0]
 
 
-def is_external_executor() -> bool:
-    return executor_mode() == "external"
+def is_external_executor(db: Session | None = None) -> bool:
+    return executor_mode(db) == "external"
 
 
 def _claim_meta(job: JobQueue) -> dict | None:
@@ -239,9 +243,9 @@ def claim_next(
     key_id: int | None = None,
 ) -> dict | None:
     """认领下一条待转录任务；队列空返回 None。"""
-    if not is_external_executor():
+    if not is_external_executor(db):
         raise TranscribeClaimError(
-            "当前 PLATFORM_TRANSCRIBE_EXECUTOR 不是 external，worker 仍在内部执行转录"
+            "当前转录执行方式不是「外部 GPU Agent」（可在系统设置切换，或检查 PLATFORM_TRANSCRIBE_EXECUTOR）"
         )
     lease = _lease_seconds(lease_seconds)
     reclaim_expired_claims(db)
@@ -519,13 +523,8 @@ def release_job(db: Session, job_id: int, *, token: str, reason: str = "") -> di
     }
 
 
-def enqueue_pending(db: Session, *, limit: int = 200) -> dict:
-    """把 ``transcribe_status=pending`` 且已下载完成、尚无排队转录步骤的素材补入队。
-
-    存量积压（例如历史上只标了 pending 从未入队）靠它一次性接管。可重复调用：
-    已入队的素材有 queued/running 的 transcribe 步骤，会被排除，不会重复投递。
-    """
-    limit = max(1, min(2000, int(limit or 200)))
+def _pending_ready_filters() -> list:
+    """待补录素材的筛选条件（已下载、视频、待转录、且没有在途转录步骤）。"""
     active_transcribe_run = (
         select(PipelineRun.id)
         .join(PipelineStep, PipelineStep.run_id == PipelineRun.id)
@@ -542,13 +541,23 @@ def enqueue_pending(db: Session, *, limit: int = 200) -> dict:
     video_content = func.lower(
         func.trim(func.coalesce(ContentItem.content_type, "video"))
     ).in_(("", "video"))
-    base_filters = [
+    return [
         MediaAsset.deleted_at.is_(None),
         MediaAsset.transcribe_status == "pending",
         MediaAsset.download_status == "done",
         video_content,
         ~active_transcribe_run,
     ]
+
+
+def enqueue_pending(db: Session, *, limit: int = 200) -> dict:
+    """把 ``transcribe_status=pending`` 且已下载完成、尚无排队转录步骤的素材补入队。
+
+    存量积压（例如历史上只标了 pending 从未入队）靠它一次性接管。可重复调用：
+    已入队的素材有 queued/running 的 transcribe 步骤，会被排除，不会重复投递。
+    """
+    limit = max(1, min(2000, int(limit or 200)))
+    base_filters = _pending_ready_filters()
     candidate_ids = list(
         db.scalars(
             select(MediaAsset.id)
@@ -640,6 +649,15 @@ def status_summary(db: Session) -> dict:
         )
         or 0
     )
+    pending_ready_assets = (
+        db.scalar(
+            select(func.count())
+            .select_from(MediaAsset)
+            .join(ContentItem, ContentItem.id == MediaAsset.content_id)
+            .where(*_pending_ready_filters())
+        )
+        or 0
+    )
     transcribing_assets = (
         db.scalar(
             select(func.count())
@@ -651,14 +669,18 @@ def status_summary(db: Session) -> dict:
         )
         or 0
     )
+    executor, source = transcribe_settings.get_executor(db)
     return {
-        "executor": executor_mode(),
-        "external_enabled": is_external_executor(),
+        "executor": executor,
+        "executor_source": source,
+        "env_default": transcribe_settings.env_executor(),
+        "external_enabled": executor == "external",
         "queued_jobs": int(queued_jobs),
         "running_jobs": len(running),
         "running_external": running_external,
         "running_internal": len(running) - running_external,
         "pending_assets": int(pending_assets),
+        "pending_ready_assets": int(pending_ready_assets),
         "transcribing_assets": int(transcribing_assets),
         "lease_default_seconds": DEFAULT_LEASE_SECONDS,
     }

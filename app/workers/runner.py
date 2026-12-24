@@ -256,12 +256,23 @@ async def _worker_loop(slot: int, lane: str = "", job_types: list[str] | None = 
 
     ``lane`` / ``job_types`` 只影响**领什么**，不影响执行逻辑。两条车道各有自己的
     槽位计数，所以长任务（转录）跑满不会让短任务（采集/下载）领不到活。
+
+    执行方式（internal / external）可以在系统设置里在线切换，所以带 ``lane`` 的
+    循环每轮都重新解析一次领取范围；``job_types`` 只在没有 lane 的测试/兜底路径
+    里直接使用。
     """
     idle_sleep = 2.0
     label = f"{lane or 'all'}#{slot}"
     while not _stop.is_set():
         try:
-            did = await _run_one(job_types)
+            effective_types = job_types
+            if lane:
+                db = SessionLocal()
+                try:
+                    effective_types = _lane_job_types(lane, db)
+                finally:
+                    db.close()
+            did = await _run_one(effective_types)
         except Exception:  # noqa: BLE001 数据库瞬断等，歇一下重试
             logger.exception("worker 槽 %s 循环异常", label)
             did = False
@@ -462,17 +473,18 @@ def _light_slots() -> int:
     return lane_slots()[1]
 
 
-def _lane_job_types(lane: str) -> list[str]:
-    """该车道本进程实际领取的任务类型。
+def _lane_job_types(lane: str, db=None) -> list[str]:
+    """该车道当前实际领取的任务类型。
 
-    ``PLATFORM_TRANSCRIBE_EXECUTOR=external`` 时转录由带 GPU 的外部 agent 认领
+    执行方式为 ``external`` 时转录由带 GPU 的外部 agent 认领
     （``/api/agent/transcribe/*``），worker 不再领 ``transcribe``，否则 NAS CPU
-    又会接着跑重转录。
+    又会接着跑重转录。传 ``db`` 时读取设置页保存的执行方式（缺失回退环境变量
+    ``PLATFORM_TRANSCRIBE_EXECUTOR``）；不传时只看环境变量，便于无数据库上下文的单测。
     """
     from app.services import external_transcribe
 
     types = list(job_types_for_lane(lane, HANDLERS))
-    if external_transcribe.is_external_executor():
+    if "transcribe" in types and external_transcribe.is_external_executor(db):
         types = [t for t in types if t != "transcribe"]
     return types
 
@@ -495,17 +507,31 @@ def _start_lane_loops() -> list[asyncio.Task]:
 
 async def main() -> None:
     tasks = _start_lane_loops()
+    from app.services import external_transcribe
+
+    db = SessionLocal()
+    try:
+        heavy_types = _lane_job_types(LANE_HEAVY, db)
+        light_types = _lane_job_types(LANE_LIGHT, db)
+        external = external_transcribe.is_external_executor(db)
+    except Exception:  # noqa: BLE001 启动日志读设置失败不应阻止 worker 起来
+        logger.warning("读取转录执行方式失败，日志按环境变量默认值显示", exc_info=True)
+        heavy_types = _lane_job_types(LANE_HEAVY)
+        light_types = _lane_job_types(LANE_LIGHT)
+        external = external_transcribe.is_external_executor()
+    finally:
+        db.close()
     logger.info(
         "worker 启动，车道：长任务 %s 槽（%s），短任务 %s 槽（%s）",
         _heavy_slots(),
-        ", ".join(sorted(_lane_job_types(LANE_HEAVY))),
+        ", ".join(sorted(heavy_types)),
         _light_slots(),
-        ", ".join(sorted(_lane_job_types(LANE_LIGHT))),
+        ", ".join(sorted(light_types)),
     )
-    from app.services import external_transcribe
-
-    if external_transcribe.is_external_executor():
+    if external:
         logger.info("转录执行方式：external（worker 不领取 transcribe，由本机 GPU agent 认领）")
+    else:
+        logger.info("转录执行方式：internal（worker 自己领取 transcribe）")
     await _startup_reconcile()
 
     loop = asyncio.get_running_loop()
