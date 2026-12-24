@@ -1,0 +1,87 @@
+captured_at=2026-12-24T19:23:54Z
+== platform-api:v1.0.48
+{
+   "schemaVersion": 2,
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "manifests": [
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 3533,
+         "digest": "sha256:4e04668f30a19874813504b613007bb7655035496f498d49acd68d38e4746f9b",
+         "platform": {
+            "architecture": "amd64",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 3533,
+         "digest": "sha256:0faeaff285ce7be72fe0dc5a73d932c972983754c437eb42dfabc8087d5dbe62",
+         "platform": {
+            "architecture": "arm64",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:a1ab1d0a1cf39c765a38d7c8e258461f4fcaf192cea76e8bcfb88ae035b62526",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:9996dce53059736713eeb7bfac18147ad5ad6609ae5f0684a672cabc033673c7",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      }
+   ]
+}
+== platform-api-updater:v1.0.48
+{
+   "schemaVersion": 2,
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "manifests": [
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 3919,
+         "digest": "sha256:b363e9fdf4ad1c3e7e5bf243e0caa80de813ba6f8daa285159a75df51014c705",
+         "platform": {
+            "architecture": "amd64",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 3919,
+         "digest": "sha256:3d6861b654fa5443c37f0ecda7d776c7af1e326a281fa006c251a896abf2ed0c",
+         "platform": {
+            "architecture": "arm64",
+            "os": "linux"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:e21b25e46c7676bcc754276a4fe04a37669b8218dfbe39ef314e6b609561179e",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "size": 838,
+         "digest": "sha256:166a06ac643215f9abd9f437bd4cf26f018505b594b7ec70192381cc2e17537b",
+         "platform": {
+            "architecture": "unknown",
+            "os": "unknown"
+         }
+      }
+   ]
+}

@@ -1,0 +1,12 @@
+pinned_at=2026-12-24T19:24:33Z
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+--main--
+9:PLATFORM_VERSION=v1.0.48
+23:PLATFORM_UPDATER_VERSION=v1.0.48
+25:PLATFORM_TRANSCRIBE_EXECUTOR=external
+-rwxr-xr-x 1 ztb Users 1478 Dec 25 03:24 .env
+-rwxr-xr-x 1 ztb Users 1439 Dec 24 03:58 .env.bak-v1.0.48-20261224T192433Z
+--mcp--
+3:PLATFORM_VERSION=v1.0.48
+-rwx------ 1 ztb Users 204 Dec 25 03:24 .env
+-rwx------ 1 ztb Users 204 Dec 24 03:58 .env.bak-v1.0.48-20261224T192433Z

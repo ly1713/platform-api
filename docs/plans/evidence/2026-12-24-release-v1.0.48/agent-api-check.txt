@@ -1,0 +1,4 @@
+captured_at=2026-12-24T19:38:39Z
+== GET /api/agent/transcribe/status with agent API Key (read+operate) ==
+{"executor":"external","executor_source":"setting","env_default":"external","external_enabled":true,"queued_jobs":3274,"running_jobs":0,"running_external":0,"running_internal":0,"pending_assets":3274,"pending_ready_assets":0,"transcribing_assets":1,"lease_default_seconds":300}
+http_status=200

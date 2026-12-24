@@ -1,0 +1,20 @@
+{
+  "desktop": {
+    "hasTitle": true,
+    "hasExecutor": true,
+    "hasStatus": true,
+    "hasEnqueue": true,
+    "hasSetup": true,
+    "modeBadge": "平台内部转录",
+    "errorToast": "",
+    "overflowX": false,
+    "scrollHeight": 1298
+  },
+  "mobile": {
+    "metricsColumns": 2,
+    "overflowX": false,
+    "scrollWidth": 390,
+    "innerWidth": 390
+  },
+  "errors": []
+}

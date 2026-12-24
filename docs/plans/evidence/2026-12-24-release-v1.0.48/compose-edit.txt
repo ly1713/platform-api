@@ -1,0 +1,11 @@
+compose_edit_at=2026-12-24T18:35:02Z
+inserted 2 lines
+29:      PLATFORM_BROWSE_ROOTS: ${PLATFORM_BROWSE_ROOTS:-}
+30:      PLATFORM_TRANSCRIBE_EXECUTOR: ${PLATFORM_TRANSCRIBE_EXECUTOR:-internal}
+38:      # 再把 PLATFORM_BROWSE_ROOTS=/data:/mnt/nas:/mnt/local 打开即可。
+63:      PLATFORM_TRANSCRIBE_EXECUTOR: ${PLATFORM_TRANSCRIBE_EXECUTOR:-internal}
+-rwxr-xr-x 1 ztb Users 6841 Dec 25 02:35 docker-compose.yml
+-rwxr-xr-x 1 ztb Users 6685 Nov 16 13:09 docker-compose.yml.bak-v1.0.48-20261224T183800Z
+b8385ecb2164d64ac727167a8ce7c602efefe4263fedac415e647407a37a17d9  docker-compose.yml
+f63afabd812d6bee69bd5f57e96f9c44d165e7958e069bb4140b5ff36adbd9fb  docker-compose.yml.bak-v1.0.48-20261224T183800Z
+compose_config_ok

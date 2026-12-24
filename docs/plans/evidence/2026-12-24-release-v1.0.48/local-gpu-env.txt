@@ -1,0 +1,11 @@
+captured_at=2026-12-24T19:42:33Z
+python=3.12.3
+faster_whisper=1.2.1
+ctranslate2=4.8.0
+cuda_device_count=2
+av=17.1.0
+numpy=2.4.6
+medium_snapshot_exists=True
+== nvidia-smi ==
+0, NVIDIA GeForce RTX 3060, 12288, 9596, 2317
+1, NVIDIA GeForce RTX 3060, 12288, 9283, 2630

@@ -1,0 +1,38 @@
+cleanup_at=2026-12-24T19:43:04Z
+== admin session logout ==
+POST /api/auth/logout -> {"ok":true}|http_code=200
+GET /api/system/transcribe-agent/status after logout -> HTTP 401
+== deleted temp files ==
+deleted /tmp/api-key-and-config.txt
+deleted /tmp/hold_gpu.py
+deleted /tmp/local-config-verify-v1048.log
+deleted /tmp/mcp-version.json
+deleted /tmp/pytest-platform-api-v1048-config.log
+deleted /tmp/pytest-platform-api-v1048.log
+deleted /tmp/release-watch-fg.log
+deleted /tmp/release-watch-fg2.log
+deleted /tmp/release-watch-v1.0.48.log
+deleted /tmp/settings-before.jsonlog
+deleted /tmp/ui-logout.json
+deleted /tmp/web-build-v1048.log
+deleted /tmp/xsai-admin-v1048.token
+deleted /tmp/xsai-ui-check.mjs
+deleted /tmp/xsai-ui-check2.mjs
+deleted /tmp/xsai-ui-debug.mjs
+deleted /tmp/xsai-ui-check-nas.mjs
+deleted /tmp/xsai-ui-enqueue-nas.mjs
+deleted /tmp/xsai-ui-save-mock-nas.mjs
+== verify deleted ==
+remaining_task_temp_files=0
+== retained local config and scheduler ==
+700 ztb /home/ztb/.config/platform-transcribe-agent
+600 ztb /home/ztb/.config/platform-transcribe-agent/env
+timer_enabled=enabled
+timer_active=active
+linger=yes
+agent_api_key=id=13 name=local-gpu-agent scopes=read,operate (retained for agent)
+== untouched external paths/processes ==
+tmp_gemini_chain_dirs=14 (preserved)
+hold_gpu_processes=0 (verified with ps -eo pid,cmd | grep '[p]ython .*hold_gpu\.py')
+== repo status (pre-commit) ==
+?? docs/plans/evidence/2026-12-24-release-v1.0.48/

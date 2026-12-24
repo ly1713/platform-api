@@ -1,0 +1,15 @@
+{
+  "mocked": true,
+  "dirty": {
+    "buttonDisabled": false
+  },
+  "capturedPut": {
+    "executor": "internal"
+  },
+  "after": {
+    "successToast": "已保存，立即生效",
+    "errorToast": "",
+    "note": false
+  },
+  "errors": []
+}

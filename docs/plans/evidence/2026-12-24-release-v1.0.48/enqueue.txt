@@ -1,0 +1,11 @@
+enqueue_started_at=2026-12-24T19:29:36Z
+call_1: {"scanned":500,"enqueued":500,"skipped":0,"remaining":2762,"skipped_reasons":{}}
+call_2: {"scanned":500,"enqueued":500,"skipped":0,"remaining":2262,"skipped_reasons":{}}
+call_3: {"scanned":500,"enqueued":500,"skipped":0,"remaining":1762,"skipped_reasons":{}}
+call_4: {"scanned":500,"enqueued":500,"skipped":0,"remaining":1262,"skipped_reasons":{}}
+call_5: {"scanned":500,"enqueued":500,"skipped":0,"remaining":762,"skipped_reasons":{}}
+call_6: {"scanned":500,"enqueued":500,"skipped":0,"remaining":262,"skipped_reasons":{}}
+call_7: {"scanned":262,"enqueued":262,"skipped":0,"remaining":0,"skipped_reasons":{}}
+enqueue_finished_at=2026-12-24T19:33:10Z
+== status after enqueue ==
+{"executor":"external","executor_source":"setting","env_default":"external","external_enabled":true,"queued_jobs":3274,"running_jobs":0,"running_external":0,"running_internal":0,"pending_assets":3274,"pending_ready_assets":0,"transcribing_assets":1,"lease_default_seconds":300}

@@ -1,0 +1,62 @@
+pre_upgrade_at=2026-12-24T18:33:23Z
+== main /api/system/version ==
+{"app_version":"v1.0.47","git_commit":"4b5207091ed7c1a696b2c671a5f1f437082ed0da","build_time":"2026-12-23T19:41:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== mcp /api/system/version ==
+{"app_version":"v1.0.47","git_commit":"4b5207091ed7c1a696b2c671a5f1f437082ed0da","build_time":"2026-12-23T19:41:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== docker ps ==
+platform-api-mcp-platform-api-mcp-1	ghcr.io/ly1713/platform-api:v1.0.47	Up 22 hours (healthy)
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.47	Up 22 hours (healthy)
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.47	Up 22 hours
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.47	Up 22 hours (healthy)
+platform-api-db-1	postgres:17-alpine	Up 8 days (healthy)
+== .env version pins ==
+-rwxr-xr-x 1 ztb Users 1439 Dec 24 03:58 .env
+-rwxr-xr-x 1 ztb Users 6685 Nov 16 13:09 docker-compose.yml
+9:PLATFORM_VERSION=v1.0.47
+23:PLATFORM_UPDATER_VERSION=v1.0.47
+--mcp--
+-rwx------ 1 ztb Users  204 Dec 24 03:58 .env
+-rwx------ 1 ztb Users 8619 Dec  4 15:52 docker-compose.yml
+3:PLATFORM_VERSION=v1.0.47
+== job_queue transcribe ==
+dismissed|204
+done|728
+error|1
+queued|16
+running|1
+== job_queue transcribe queued/running detail ==
+9671|running|1|10700|
+9692|queued|0|11157|
+9711|queued|0|11158|
+9754|queued|0|11160|
+9757|queued|0|11161|
+9758|queued|0|11162|
+9782|queued|0|11163|
+9800|queued|0|10701|
+9801|queued|0|10734|
+9806|queued|0|11165|
+9814|queued|0|11166|
+9841|queued|0|11167|
+9852|queued|0|11168|
+9860|queued|0|11169|
+9905|queued|0|10376|
+9911|queued|0|11175|
+9928|queued|0|11176|
+== media_asset transcribe_status ==
+done|7820
+error|1
+no_speech|49
+pending|3279
+transcribing|1
+== media_asset transcribe_status x download_status x content_type ==
+done|done|video|7820
+error|done|video|1
+no_speech|done|video|49
+pending|done|video|3278
+pending|error|video|1
+transcribing|done|video|1
+== local GPU baseline ==
+0, GPU-d9e04920-b666-4d81-8045-4d22f763260b, 12288, 9596, 2317, 0
+1, GPU-5264fe1b-86a5-0e42-d5ea-60d7bd879d17, 12288, 18, 11895, 0
+GPU-d9e04920-b666-4d81-8045-4d22f763260b, 13279, 308, /www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12
+GPU-d9e04920-b666-4d81-8045-4d22f763260b, 2817049, 9260, /www/wwwroot/local-llm/runtime/llama.cpp/build-server/bin/llama-server

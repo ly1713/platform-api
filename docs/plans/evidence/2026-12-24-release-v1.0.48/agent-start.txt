@@ -1,0 +1,45 @@
+captured_at=2026-12-24T19:37:04Z
+== agent env file ==
+600 ztb /home/ztb/.config/platform-transcribe-agent/env
+api_key_redacted=true lines=18
+# 本机 GPU 转录 Agent 配置（由部署时写入，勿提交仓库）
+XSAI_API_BASE=http://192.168.2.4:9100
+XSAI_API_KEY=<redacted>
+XSAI_AGENT_NAME=local-gpu-agent
+XSAI_GPU_INDEX=auto
+XSAI_GPU_MIN_FREE_MB=4000
+XSAI_LEASE_SECONDS=300
+XSAI_HEARTBEAT_SECONDS=0
+XSAI_FOREIGN_CHECK_SECONDS=2
+XSAI_MAX_JOBS=0
+XSAI_TMP_DIR=/home/ztb/.cache/xsai-transcribe-agent/tmp
+XSAI_PATH_MAP=/mnt/douyin-archive=/mnt/nas-sucai/星算运营库/04_素材资产库/原始素材/抖音案例库
+PLATFORM_WHISPER_MODEL=medium
+PLATFORM_WHISPER_DEVICE=cuda
+PLATFORM_WHISPER_COMPUTE_TYPE=float16
+PLATFORM_WHISPER_LOAD_TIMEOUT_SECONDS=120
+PLATFORM_WHISPER_MODEL_DIR=/home/ztb/.cache/huggingface/hub
+HF_HUB_OFFLINE=1
+== linger ==
+Linger=yes
+== systemd units ==
+enabled
+active
+NEXT                                 LEFT LAST                                    PASSED UNIT                            ACTIVATES
+Thu 2026-12-24 19:37:55 UTC           51s Thu 2026-12-24 19:36:55 UTC             9s ago platform-transcribe-agent.timer platform-transcribe-agent.service
+== service + timer logs (manual start at 19:35:37, timer start at 19:35:54) ==
+12月 24 19:35:37 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:35:37 ztb python[4038916]: 2026-12-24 19:35:37,539 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:35:37 ztb python[4038916]: 2026-12-24 19:35:37,692 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+12月 24 19:35:54 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:35:55 ztb python[4042309]: 2026-12-24 19:35:55,058 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:35:55 ztb python[4042309]: 2026-12-24 19:35:55,224 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+12月 24 19:36:55 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:36:55 ztb python[4052492]: 2026-12-24 19:36:55,597 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:36:55 ztb python[4052492]: 2026-12-24 19:36:55,768 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+== timestamps ==
+ExecMainStatus=0
+ActiveState=inactive
+SubState=dead
+ActiveEnterTimestamp=Thu 2026-12-24 19:36:55 UTC
+InactiveEnterTimestamp=Thu 2026-12-24 19:36:55 UTC

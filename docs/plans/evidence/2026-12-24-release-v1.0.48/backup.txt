@@ -1,0 +1,10 @@
+backup_started_at=2026-12-24T18:33:37Z
+{"ok": true, "path": "/backups/backup-v1.0.47-20261224T183346Z.tar.gz"}
+backup_finished_at=2026-12-24T18:40:42Z
+-rw-r--r-- 1 root root        105 Dec 25 02:40 backup-v1.0.47-20261224T183346Z.tar.gz.sha256
+-rw-rw-rw- 1 root root  352618298 Oct 13 17:50 backup-v1.0.5-20261013T095014Z.tar.gz
+-rw-rw-rw- 1 root root  353309646 Oct 15 00:52 backup-v1.0.6-20261014T164847Z.tar.gz
+-rw-rw-rw- 1 root root  357102298 Oct 21 04:06 backup-v1.0.8-20261020T200307Z.tar.gz
+-rw-rw-rw- 1 root root  357068998 Oct 21 04:45 backup-v1.0.9-20261020T204258Z.tar.gz
+backup-v1.0.47-20261224T183346Z.tar.gz: OK
+rc=0

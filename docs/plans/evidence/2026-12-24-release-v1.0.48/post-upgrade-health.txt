@@ -1,0 +1,58 @@
+captured_at=2026-12-24T19:28:26Z
+== main /api/system/version ==
+{"app_version":"v1.0.48","git_commit":"a459687fa257ad5b9113d966d7870d971d43be9c","build_time":"2026-12-24T18:59:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== mcp /api/system/version ==
+curl: (7) Failed to connect to 192.168.2.4 port 9101 after 0 ms: Couldn't connect to server
+
+== docker ps ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+platform-api-mcp-platform-api-mcp-1	ghcr.io/ly1713/platform-api:v1.0.48	Up 5 seconds (health: starting)
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.48	Up 29 seconds (healthy)
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.48	Up 29 seconds
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.48	Up 56 seconds (healthy)
+platform-api-db-1	postgres:17-alpine	Up 8 days (healthy)
+mcp-oauth-gateway	mcp-oauth-gateway:local	Up 2 weeks (healthy)
+fnmusic-sources	fnmusic-sources:latest	Up 3 weeks (healthy)
+bili-sync-rs	amtoaer/bili-sync-rs:latest	Up 3 weeks
+mediacrawler	mediacrawler-mediacrawler	Up 3 weeks
+xingsuanai	xingsuanai-xingsuanai	Up 3 weeks (healthy)
+zentools	ghcr.io/panda-995/zentools:latest	Up 3 weeks (healthy)
+lunatv-enhanced-core-fnos	ghcr.nju.edu.cn/szemeng76/lunatv:latest	Up 3 weeks
+lunatv-enhanced-kvrocks-fnos	apache/kvrocks	Up 3 weeks (healthy)
+wechat-article-exporter	ee047d558a87	Up 3 weeks
+== worker startup log (tail) ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+[entrypoint] PLATFORM_RUN_MIGRATIONS=false，跳过迁移（由负责迁移的容器执行）
+2026-12-24 19:28:15,234 INFO platform.worker worker 启动，车道：长任务 1 槽（creator_distill_video, understand_video），短任务 3 槽（analyze, breakdown, crawl, creator_distill_article, delete_asset, download, embed_assets, fetch_comments, knowledge_export, probe_model, refresh_metrics, sync）
+2026-12-24 19:28:15,234 INFO platform.worker 转录执行方式：external（worker 不领取 transcribe，由本机 GPU agent 认领）
+2026-12-24 19:28:15,316 INFO platform.worker 旧模型配置：未发现旧版 llm_* 配置
+2026-12-24 19:28:16,268 INFO platform.worker 启动回收卡死任务 1 个
+/srv/app/workers/runner.py:426: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = datetime.utcnow().isoformat()
+/srv/app/workers/runner.py:354: DeprecationWarning: datetime.datetime.utcnow() is deprecated and scheduled for removal in a future version. Use timezone-aware objects to represent datetimes in UTC: datetime.datetime.now(datetime.UTC).
+  hb.value = _dt.utcnow().isoformat()
+== log error scan ==
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+== alembic / pg ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+0051
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+active|1
+idle|5
+== transcribe job counts ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+dismissed|204
+done|735
+error|1
+queued|12
+== media transcribe counts ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+done|done|7826
+error|done|1
+no_speech|done|50
+pending|done|3273
+pending|error|1
+transcribing|done|1

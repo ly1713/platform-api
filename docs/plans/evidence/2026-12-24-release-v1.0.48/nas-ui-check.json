@@ -1,0 +1,18 @@
+{
+  "hasTitle": true,
+  "hasExecutor": true,
+  "hasStatus": true,
+  "hasEnqueue": true,
+  "hasSetup": true,
+  "modeBadge": "外部 Agent 可认领",
+  "metrics": [
+    "队列中 | 12",
+    "运行中 | 0 | 外部 0 · 平台 0",
+    "待转录素材 | 3274 | 可补录入队 3262",
+    "转录中素材 | 1"
+  ],
+  "executorNote": true,
+  "errorToast": "",
+  "overflowX": false,
+  "errors": []
+}

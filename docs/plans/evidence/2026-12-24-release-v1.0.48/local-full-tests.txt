@@ -1,0 +1,4 @@
+command: .venv/bin/python -m pytest tests/ -q --disable-warnings
+date_utc: 2026-12-24T19:13:25Z
+2604 passed, 2 skipped, 102202 warnings in 556.33s (0:09:16)
+EXIT:0

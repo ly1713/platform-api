@@ -1,0 +1,9 @@
+captured_at=2026-12-24T19:39:46Z
+== sample rows (NAS production DB, read-only) ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+36|1|叶秋大大/超好用的ai指令超好用的ai指令分享ai提示词ai技能文生图|7622998924017683747.mp4|pending|done
+10701|1|douyin/星算xsai5点xyz/水球泡/2026-10-23|大冰学AI的两个晚上，给我的启发。_学AI，可以从一个具体任务开始：换工作、提高效率，或弄懂_7699692717432982822.mp4|transcribing|done
+== local path mapping check ==
+path_map= [('/mnt/douyin-archive', '/mnt/nas-sucai/星算运营库/04_素材资产库/原始素材/抖音案例库')]
+asset=10701 exists=True local=/mnt/nas-sucai/星算运营库/04_素材资产库/原始素材/抖音案例库/douyin/星算xsai5点xyz/水球泡/2026-10-23/大冰学AI的两个晚上，给我的启发。_学AI，可以从一个具体任务开始：换工作、提高效率，或弄懂_7699692717432982822.mp4
+asset=36 exists=True local=/mnt/nas-sucai/星算运营库/04_素材资产库/原始素材/抖音案例库/叶秋大大/超好用的ai指令超好用的ai指令分享ai提示词ai技能文生图/7622998924017683747.mp4

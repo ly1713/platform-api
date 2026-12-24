@@ -1,0 +1,1 @@
+{"id": 13, "name": "local-gpu-agent", "scopes": ["read", "operate"], "api_key_len": 46}

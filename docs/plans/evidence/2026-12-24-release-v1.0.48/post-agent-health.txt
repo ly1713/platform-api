@@ -1,0 +1,76 @@
+captured_at=2026-12-24T19:41:51Z
+== main /api/system/version ==
+{"app_version":"v1.0.48","git_commit":"a459687fa257ad5b9113d966d7870d971d43be9c","build_time":"2026-12-24T18:59:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+== transcribe-agent/status (admin session) ==
+{"executor":"external","executor_source":"setting","env_default":"external","external_enabled":true,"queued_jobs":3274,"running_jobs":0,"running_external":0,"running_internal":0,"pending_assets":3274,"pending_ready_assets":0,"transcribing_assets":1,"lease_default_seconds":300}
+== docker ps ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+platform-api-mcp-platform-api-mcp-1	ghcr.io/ly1713/platform-api:v1.0.48	Up 13 minutes (healthy)
+platform-api-platform-updater-1	ghcr.io/ly1713/platform-api-updater:v1.0.48	Up 13 minutes (healthy)
+platform-api-platform-worker-1	ghcr.io/ly1713/platform-api:v1.0.48	Up 13 minutes
+platform-api-platform-api-1	ghcr.io/ly1713/platform-api:v1.0.48	Up 14 minutes (healthy)
+platform-api-db-1	postgres:17-alpine	Up 8 days (healthy)
+== worker transcribe mode ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+2026-12-24 19:28:15,234 INFO platform.worker 转录执行方式：external（worker 不领取 transcribe，由本机 GPU agent 认领）
+2026-12-24 19:28:16,268 INFO platform.worker 启动回收卡死任务 1 个
+== log error scan ==
+platform-api-platform-api-1 error_lines=0
+platform-api-platform-worker-1 error_lines=0
+platform-api-platform-updater-1 error_lines=0
+platform-api-mcp-platform-api-mcp-1 error_lines=0
+== alembic ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+0051
+== pg states ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+active|1
+idle|10
+== transcribe job counts ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+dismissed|204
+done|735
+error|1
+queued|3274
+== media transcribe x download counts ==
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+done|done|7826
+error|done|1
+no_speech|done|50
+pending|done|3273
+pending|error|1
+transcribing|done|1
+== local GPU / active services ==
+0, 9596, 2317, 0
+1, 9283, 2630, 0
+GPU-d9e04920-b666-4d81-8045-4d22f763260b, 13279, 308 MiB, /www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12
+GPU-d9e04920-b666-4d81-8045-4d22f763260b, 4071009, 9260 MiB, /www/wwwroot/local-llm/runtime/llama.cpp/build-server/bin/llama-server
+GPU-5264fe1b-86a5-0e42-d5ea-60d7bd879d17, 4070642, 9260 MiB, /www/wwwroot/local-llm/runtime/llama.cpp/build-server/bin/llama-server
+local-llm-haru-bridge.service: inactive
+local-llm-embed.service: active
+local-llm-embed-b.service: active
+== timer ==
+enabled
+active
+Thu 2026-12-24 19:41:58 UTC            3s Thu 2026-12-24 19:40:57 UTC            57s ago platform-transcribe-agent.timer platform-transcribe-agent.service
+== agent recent log ==
+12月 24 19:35:37 ztb python[4038916]: 2026-12-24 19:35:37,539 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:35:37 ztb python[4038916]: 2026-12-24 19:35:37,692 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+12月 24 19:35:54 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:35:55 ztb python[4042309]: 2026-12-24 19:35:55,058 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:35:55 ztb python[4042309]: 2026-12-24 19:35:55,224 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+12月 24 19:36:55 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:36:55 ztb python[4052492]: 2026-12-24 19:36:55,597 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:36:55 ztb python[4052492]: 2026-12-24 19:36:55,768 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+12月 24 19:37:56 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:37:56 ztb python[4063363]: 2026-12-24 19:37:56,221 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:37:56 ztb python[4063363]: 2026-12-24 19:37:56,370 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=3998520:/www/wwwroot/local-llm/runtime/haru-venv/bin/python
+12月 24 19:38:56 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:38:56 ztb python[4073894]: 2026-12-24 19:38:56,649 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:38:56 ztb python[4073894]: 2026-12-24 19:38:56,831 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=4071009:/www/wwwroot/local-llm/runtime/llama.cpp/build-server/bin/llama-server
+12月 24 19:39:57 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:39:57 ztb python[4085432]: 2026-12-24 19:39:57,489 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:39:57 ztb python[4085432]: 2026-12-24 19:39:57,686 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=4071009:/www/wwwroot/local-llm/runtime/llama.cpp/build-server/bin/llama-server
+12月 24 19:40:57 ztb systemd[17931]: Started platform-transcribe-agent.service - 星算素材库 · 本机 GPU 转录 Agent（最低优先级，空闲才占卡）.
+12月 24 19:40:57 ztb python[4098436]: 2026-12-24 19:40:57,925 INFO gpu-transcribe-agent 已加载配置文件：/home/ztb/.config/platform-transcribe-agent/env
+12月 24 19:40:58 ztb python[4098436]: 2026-12-24 19:40:58,100 INFO gpu-transcribe-agent GPU 不可用或被占用，让出并退出：GPU0 有其它进程：pid=13279:/www/wwwroot/ai-suite/IOPaint/.venv/bin/python3.12, pid=4071009:/www/wwwroot/local-llm/runtime/llama.cpp/build-server/bin/llama-server

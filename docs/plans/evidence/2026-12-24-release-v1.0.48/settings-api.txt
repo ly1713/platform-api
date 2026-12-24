@@ -1,0 +1,10 @@
+== GET settings (before) ==
+{"executor":"external","source":"env","env_default":"external"}
+== GET status (before) ==
+{"executor":"external","executor_source":"env","env_default":"external","external_enabled":true,"queued_jobs":12,"running_jobs":0,"running_external":0,"running_internal":0,"pending_assets":3274,"pending_ready_assets":3262,"transcribing_assets":1,"lease_default_seconds":300}
+== PUT settings executor=external ==
+{"ok":true,"settings":{"executor":"external","source":"setting","env_default":"external"}}
+== GET settings (after save) ==
+{"executor":"external","source":"setting","env_default":"external"}
+== GET status (after save) ==
+{"executor":"external","executor_source":"setting","env_default":"external","external_enabled":true,"queued_jobs":12,"running_jobs":0,"running_external":0,"running_internal":0,"pending_assets":3274,"pending_ready_assets":3262,"transcribing_assets":1,"lease_default_seconds":300}
