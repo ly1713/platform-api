@@ -64,6 +64,8 @@ services:
       # 留空 = 容器内安全默认（只放行 /data）。要让用户选到宿主目录，先把宿主目录
       # bind mount 进来（见下面 volumes 注释），再把容器内的挂载点列在这里。
       PLATFORM_BROWSE_ROOTS: ${PLATFORM_BROWSE_ROOTS:-}
+      # 与 worker 保持一致：API 侧返回的转录状态与认领接口都依赖这个开关。
+      PLATFORM_TRANSCRIBE_EXECUTOR: ${PLATFORM_TRANSCRIBE_EXECUTOR:-internal}
     volumes:
       - platform-data:/data        # secret.key 与本地文件；备份必须包含此卷
       # 例：把宿主候选目录挂进容器，供「存储目录」可视化选择（宿主机路径:容器内路径）。
@@ -115,6 +117,9 @@ services:
       PLATFORM_WHISPER_MODEL: ${PLATFORM_WHISPER_MODEL:-medium}
       PLATFORM_WHISPER_DEVICE: ${PLATFORM_WHISPER_DEVICE:-auto}
       PLATFORM_WHISPER_COMPUTE_TYPE: ${PLATFORM_WHISPER_COMPUTE_TYPE:-int8}
+      # 转录执行方式：internal=worker 自己跑；external=worker 不领 transcribe，
+      # 由带 GPU 的外部 agent 经 /api/agent/transcribe/* 认领。
+      PLATFORM_TRANSCRIBE_EXECUTOR: ${PLATFORM_TRANSCRIBE_EXECUTOR:-internal}
       PLATFORM_DOWNLOAD_MIN_GAP_SECONDS: ${PLATFORM_DOWNLOAD_MIN_GAP_SECONDS:-4}
       PLATFORM_DOWNLOAD_JITTER_SECONDS: ${PLATFORM_DOWNLOAD_JITTER_SECONDS:-6}
       PLATFORM_RATE_LIMIT_PER_MINUTE: ${PLATFORM_RATE_LIMIT_PER_MINUTE:-12}

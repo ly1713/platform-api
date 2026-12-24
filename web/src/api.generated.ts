@@ -533,6 +533,13 @@ export interface CheckResponse {
   "message": string
 }
 
+/** ClaimIn */
+export interface ClaimIn {
+  "agent_name"?: string
+  "lease_seconds"?: number
+  "include_path"?: boolean
+}
+
 /** CommentSettingsOut */
 export interface CommentSettingsOut {
   "top_pct": number
@@ -1004,6 +1011,11 @@ export interface DiagnosticsOut {
   "optional_failures"?: string[]
 }
 
+/** EnqueueIn */
+export interface EnqueueIn {
+  "limit"?: number
+}
+
 /** ExportDoc */
 export interface ExportDoc {
   "title": string
@@ -1043,6 +1055,14 @@ export interface ExportSummary {
   "changed": number
   "failed": number
   "issues": ExportIssue[]
+}
+
+/** FailIn */
+export interface FailIn {
+  "lease_token": string
+  "error"?: string
+  "retryable"?: boolean
+  "code"?: string
 }
 
 /** FollowCreatorIn */
@@ -1118,6 +1138,12 @@ export interface FsRootsOut {
 /** HTTPValidationError */
 export interface HTTPValidationError {
   "detail"?: ValidationError[]
+}
+
+/** HeartbeatIn */
+export interface HeartbeatIn {
+  "lease_token": string
+  "lease_seconds"?: number | null
 }
 
 /** IndexBody */
@@ -2287,6 +2313,15 @@ export interface app__api__agent_breakdown__ReportIn {
 }
 
 /** ReportIn */
+export interface app__api__agent_transcribe__ReportIn {
+  "lease_token": string
+  "result": unknown
+  "model"?: string
+  "agent_name"?: string
+  "usage"?: Record<string, unknown>
+}
+
+/** ReportIn */
 export interface app__api__agent_understanding__ReportIn {
   "lease_token": string
   "result": unknown
@@ -2361,6 +2396,27 @@ export interface ApiPaths {
   }
   "/api/agent/media/{asset_id}": {
     "GET": "download_media_api_agent_media__asset_id__get"
+  }
+  "/api/agent/transcribe/claim": {
+    "POST": "claim_api_agent_transcribe_claim_post"
+  }
+  "/api/agent/transcribe/enqueue-pending": {
+    "POST": "enqueue_pending_api_agent_transcribe_enqueue_pending_post"
+  }
+  "/api/agent/transcribe/status": {
+    "GET": "transcribe_status_api_agent_transcribe_status_get"
+  }
+  "/api/agent/transcribe/{job_id}/fail": {
+    "POST": "fail_api_agent_transcribe__job_id__fail_post"
+  }
+  "/api/agent/transcribe/{job_id}/heartbeat": {
+    "POST": "heartbeat_api_agent_transcribe__job_id__heartbeat_post"
+  }
+  "/api/agent/transcribe/{job_id}/release": {
+    "POST": "release_api_agent_transcribe__job_id__release_post"
+  }
+  "/api/agent/transcribe/{job_id}/report": {
+    "POST": "report_api_agent_transcribe__job_id__report_post"
   }
   "/api/agent/understanding/contract": {
     "GET": "get_contract_api_agent_understanding_contract_get"
@@ -3236,6 +3292,12 @@ export type update_account_sync_enabled_api_accounts_account_id_sync_enabled_put
 export type update_switch_api_accounts_account_id_sync_switches_key_putBody = SwitchIn
 export type release_api_agent_breakdown_asset_id_release_postBody = ReleaseIn
 export type submit_report_api_agent_breakdown_asset_id_report_postBody = app__api__agent_breakdown__ReportIn
+export type claim_api_agent_transcribe_claim_postBody = ClaimIn
+export type enqueue_pending_api_agent_transcribe_enqueue_pending_postBody = EnqueueIn
+export type fail_api_agent_transcribe_job_id_fail_postBody = FailIn
+export type heartbeat_api_agent_transcribe_job_id_heartbeat_postBody = HeartbeatIn
+export type release_api_agent_transcribe_job_id_release_postBody = ReleaseIn
+export type report_api_agent_transcribe_job_id_report_postBody = app__api__agent_transcribe__ReportIn
 export type release_api_agent_understanding_asset_id_release_postBody = ReleaseIn
 export type submit_report_api_agent_understanding_asset_id_report_postBody = app__api__agent_understanding__ReportIn
 export type create_key_api_ai_keys_postBody = KeyCreate
@@ -3305,6 +3367,12 @@ export interface ApiRequestBodies {
   "update_switch_api_accounts__account_id__sync_switches__key__put": update_switch_api_accounts_account_id_sync_switches_key_putBody
   "release_api_agent_breakdown__asset_id__release_post": release_api_agent_breakdown_asset_id_release_postBody
   "submit_report_api_agent_breakdown__asset_id__report_post": submit_report_api_agent_breakdown_asset_id_report_postBody
+  "claim_api_agent_transcribe_claim_post": claim_api_agent_transcribe_claim_postBody
+  "enqueue_pending_api_agent_transcribe_enqueue_pending_post": enqueue_pending_api_agent_transcribe_enqueue_pending_postBody
+  "fail_api_agent_transcribe__job_id__fail_post": fail_api_agent_transcribe_job_id_fail_postBody
+  "heartbeat_api_agent_transcribe__job_id__heartbeat_post": heartbeat_api_agent_transcribe_job_id_heartbeat_postBody
+  "release_api_agent_transcribe__job_id__release_post": release_api_agent_transcribe_job_id_release_postBody
+  "report_api_agent_transcribe__job_id__report_post": report_api_agent_transcribe_job_id_report_postBody
   "release_api_agent_understanding__asset_id__release_post": release_api_agent_understanding_asset_id_release_postBody
   "submit_report_api_agent_understanding__asset_id__report_post": submit_report_api_agent_understanding_asset_id_report_postBody
   "create_key_api_ai_keys_post": create_key_api_ai_keys_postBody
@@ -3375,6 +3443,12 @@ export interface ApiRequiredBodyOperations {
   "update_switch_api_accounts__account_id__sync_switches__key__put": true
   "release_api_agent_breakdown__asset_id__release_post": true
   "submit_report_api_agent_breakdown__asset_id__report_post": true
+  "claim_api_agent_transcribe_claim_post": true
+  "enqueue_pending_api_agent_transcribe_enqueue_pending_post": true
+  "fail_api_agent_transcribe__job_id__fail_post": true
+  "heartbeat_api_agent_transcribe__job_id__heartbeat_post": true
+  "release_api_agent_transcribe__job_id__release_post": true
+  "report_api_agent_transcribe__job_id__report_post": true
   "release_api_agent_understanding__asset_id__release_post": true
   "submit_report_api_agent_understanding__asset_id__report_post": true
   "create_key_api_ai_keys_post": true
@@ -3480,6 +3554,18 @@ export interface ApiPathParams {
 }
   "download_media_api_agent_media__asset_id__get": {
   "asset_id": number
+}
+  "fail_api_agent_transcribe__job_id__fail_post": {
+  "job_id": number
+}
+  "heartbeat_api_agent_transcribe__job_id__heartbeat_post": {
+  "job_id": number
+}
+  "release_api_agent_transcribe__job_id__release_post": {
+  "job_id": number
+}
+  "report_api_agent_transcribe__job_id__report_post": {
+  "job_id": number
 }
   "claim_api_agent_understanding__asset_id__claim_post": {
   "asset_id": number
@@ -4045,6 +4131,13 @@ export const apiRoutes = {
   "get_hook_criteria_api_agent_hook_criteria_get": { method: "GET", path: "/api/agent/hook-criteria" },
   "manifest_api_agent_manifest_get": { method: "GET", path: "/api/agent/manifest" },
   "download_media_api_agent_media__asset_id__get": { method: "GET", path: "/api/agent/media/{asset_id}" },
+  "claim_api_agent_transcribe_claim_post": { method: "POST", path: "/api/agent/transcribe/claim" },
+  "enqueue_pending_api_agent_transcribe_enqueue_pending_post": { method: "POST", path: "/api/agent/transcribe/enqueue-pending" },
+  "transcribe_status_api_agent_transcribe_status_get": { method: "GET", path: "/api/agent/transcribe/status" },
+  "fail_api_agent_transcribe__job_id__fail_post": { method: "POST", path: "/api/agent/transcribe/{job_id}/fail" },
+  "heartbeat_api_agent_transcribe__job_id__heartbeat_post": { method: "POST", path: "/api/agent/transcribe/{job_id}/heartbeat" },
+  "release_api_agent_transcribe__job_id__release_post": { method: "POST", path: "/api/agent/transcribe/{job_id}/release" },
+  "report_api_agent_transcribe__job_id__report_post": { method: "POST", path: "/api/agent/transcribe/{job_id}/report" },
   "get_contract_api_agent_understanding_contract_get": { method: "GET", path: "/api/agent/understanding/contract" },
   "list_pending_api_agent_understanding_pending_get": { method: "GET", path: "/api/agent/understanding/pending" },
   "claim_api_agent_understanding__asset_id__claim_post": { method: "POST", path: "/api/agent/understanding/{asset_id}/claim" },

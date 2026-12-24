@@ -129,6 +129,12 @@ class Settings(BaseSettings):
     # 同时进行的 whisper 推理数。与 worker 槽位分开配置：转录任务可以排队领在槽里，
     # 但真正的推理要串行，否则 8 核机器上两个 medium 模型互相拖慢、内存翻倍。
     transcribe_parallel: int = 1
+    # 转录执行方式：
+    #   internal = 本进程 worker 直接跑 faster-whisper（默认）；
+    #   external = worker 不再领取 transcribe 任务，改由带 GPU 的外部 agent 通过
+    #              /api/agent/transcribe/* 认领并回传（services/external_transcribe.py）。
+    # NAS 上设为 external 可把转录从 NAS CPU 挪到本机 GPU。
+    transcribe_executor: str = "internal"
     # 长音频按窗口切开转录（秒），以及窗口间重叠（秒）。
     # faster-whisper 内部会把整段音频的分块与 mel 特征全部驻留内存，与视频时长成正比：
     # 110 分钟音频约 1.26GB/任务（2026-12-08 NAS OOM 事故的根因）。切成窗口后，

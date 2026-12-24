@@ -29,6 +29,30 @@ class NonRetryableJobError(Exception):
     """不可重试的任务失败（输入/数据问题）。worker 直接置 error，不重新排队。"""
 
 
+#: 外部执行方认领任务时写入 ``payload`` 的租约元数据键（不新增表，随任务行持久化）。
+EXTERNAL_CLAIM_KEY = "_claim"
+
+
+def external_claim_lease_until(job: JobQueue) -> datetime | None:
+    """外部认领租约的到期时间；不是外部认领（或字段损坏）返回 None。"""
+    claim = (job.payload or {}).get(EXTERNAL_CLAIM_KEY)
+    if not isinstance(claim, dict):
+        return None
+    raw = claim.get("lease_until")
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def has_live_external_claim(job: JobQueue, now: datetime | None = None) -> bool:
+    """外部认领租约是否仍在有效期内。"""
+    until = external_claim_lease_until(job)
+    return until is not None and until > (now or datetime.utcnow())
+
+
 def dedup_key(job_type: str, payload: dict | None) -> str:
     """Stable identity for an active job.
 
@@ -132,11 +156,15 @@ def claim(
     job_types: list[str] | None = None,
     *,
     schedule: dict | None = None,
+    payload_patch: dict | None = None,
 ) -> JobQueue | None:
     """原子领取一个待执行任务并标记 running。无任务时返回 None。
 
     用 FOR UPDATE SKIP LOCKED 避免多 worker 抢同一行。SQLite 不支持该语法，
     测试环境降级为普通查询（单线程，无并发竞争）。
+
+    ``payload_patch`` 与「置 running」在同一事务内合并进 payload：外部 agent
+    认领时把租约元数据写进去，不存在「已认领但租约没落库」的中间态。
 
     AI 时段关闭时，调用大模型的任务留在 queued，其它任务照常领取。任务在领取
     前被门控，不会出现跑到一半被中断。
@@ -205,6 +233,8 @@ def claim(
             # 被其它进程抢先，回滚掉本次读到的快照，交给下一轮轮询。
             db.rollback()
             return None
+        if payload_patch:
+            job.payload = {**(job.payload or {}), **payload_patch}
         db.commit()
         db.refresh(job)
         return job
@@ -213,6 +243,8 @@ def claim(
     job.locked_at = datetime.utcnow()
     job.heartbeat_at = job.locked_at
     job.attempts += 1
+    if payload_patch:
+        job.payload = {**(job.payload or {}), **payload_patch}
     db.commit()
     db.refresh(job)
     return job
@@ -274,6 +306,11 @@ def finalize_job(
     skip_reason = (skip_reason or "").strip()[:64] if final is JobFinalOutcome.SUCCEEDED else ""
     job_type = job.job_type
     payload = dict(job.payload or {})
+    # 本次尝试已结束，外部认领租约元数据必须随任务行一起清掉：重新排队后
+    # 新租约由下一次 claim 重新写入，不能被旧 token/旧到期时间污染。
+    if EXTERNAL_CLAIM_KEY in payload:
+        payload.pop(EXTERNAL_CLAIM_KEY, None)
+        job.payload = payload
     spec = job_specs.get_spec(job_type)
     hooks = set(spec.outcome_hooks) if spec is not None else {
         "workflow", "asset_state", "alerts", "events", "run_reconciler",
@@ -491,10 +528,17 @@ def reset_stale_running(
     rows = db.scalars(stmt).all()
     if not rows:
         return 0
+    now = datetime.utcnow()
+    processed = 0
     for job in rows:
+        # 外部 GPU agent 持有且租约未过期的任务：worker 启动/回收不得抢走它，
+        # 否则 agent 还在转的视频会被判 stale 重排（甚至重复消耗重试额度）。
+        if has_live_external_claim(job, now):
+            continue
         finalize_job(db, job, JobFinalOutcome.STALE, commit=False)
+        processed += 1
     db.commit()
-    return len(rows)
+    return processed
 
 
 def retry(db: Session, job_id: int, *, commit: bool = True) -> JobQueue | None:

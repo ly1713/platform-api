@@ -71,6 +71,7 @@ class Action(str, Enum):
     AGENT_READ = "agent.read"
     AGENT_BREAKDOWN = "agent.breakdown"
     AGENT_UNDERSTAND = "agent.understand"
+    AGENT_TRANSCRIBE = "agent.transcribe"
 
     # --- 语义检索 ---
     SEMANTIC_READ = "semantic.read"
@@ -141,6 +142,8 @@ POLICY: dict[Action, Policy] = {
     Action.AGENT_READ: _READ_OPERATE_ADMIN,
     Action.AGENT_BREAKDOWN: Policy(scopes=frozenset({BREAKDOWN_SCOPE, "operate", "admin"})),
     Action.AGENT_UNDERSTAND: Policy(scopes=frozenset({UNDERSTAND_SCOPE, "operate", "admin"})),
+    # 外部 GPU 转录 agent：认领/心跳/回传/释放（operate 或 admin Key）。
+    Action.AGENT_TRANSCRIBE: _OPERATE_ADMIN,
     # 语义检索
     Action.SEMANTIC_READ: _READ_OPERATE_ADMIN,
     Action.SEMANTIC_INDEX: _OPERATE_ADMIN,

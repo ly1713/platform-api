@@ -88,6 +88,17 @@ _ALIASES: dict[str, str] = {
     "agent.issue_understanding_media": "get_understanding_media",
 }
 
+# 本机 GPU 转录 agent 的动作：不是 MCP 对外工具，清单里没有，单独登记说明。
+_AGENT_TRANSCRIBE_ACTIONS: dict[str, tuple[str, str]] = {
+    "agent.transcribe_status": ("查看转录队列", "查看转录任务队列与外部执行器开关状态"),
+    "agent.claim_transcribe": ("认领转录任务", "本机 GPU agent 认领一条待转录任务并取得租约"),
+    "agent.transcribe_heartbeat": ("转录心跳", "续期转录任务租约，证明任务仍在执行"),
+    "agent.report_transcribe": ("回传转录结果", "提交转录文本并结束任务（需租约令牌）"),
+    "agent.fail_transcribe": ("报告转录失败", "上报转录失败，按是否可重试决定重排或置错"),
+    "agent.release_transcribe": ("释放转录任务", "主动让出转录任务，素材退回待转录"),
+    "agent.enqueue_pending_transcribe": ("补录待转录素材", "把尚未入队的待转录素材补进转录队列"),
+}
+
 # 模型接入（管理页按钮）动作：不是 MCP 对外工具，清单里没有，单独登记说明。
 _MODEL_ACCESS_ACTIONS: dict[str, tuple[str, str]] = {
     "model_access.list_providers": ("查看模型供应商", "列出已接入的模型供应商（密钥已脱敏）"),
@@ -126,6 +137,8 @@ def _build_actions() -> dict[str, dict[str, str]]:
             name = name[len("agent.") :]
         meta = by_name.get(name)
         actions[tool] = {"label": label, "summary": meta["summary"] if meta else ""}
+    for tool, (label, summary) in _AGENT_TRANSCRIBE_ACTIONS.items():
+        actions[tool] = {"label": label, "summary": summary}
     for tool, (label, summary) in _MODEL_ACCESS_ACTIONS.items():
         actions[tool] = {"label": label, "summary": summary}
     return actions

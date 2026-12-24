@@ -30,7 +30,6 @@ from app.core.storage import (
     render_subdir,
     resolve_account_root,
     resolve_asset_dir,
-    resolve_asset_file_path,
 )
 from app.models import (
     AiModel,
@@ -596,90 +595,42 @@ async def handle_download(db: Session, payload: dict) -> JobOutcome:
 
 
 async def handle_transcribe(db: Session, payload: dict) -> JobOutcome:
-    from app.domain.transcription import NO_SPEECH_STATUS, SKIP_REASON_NO_SPEECH
+    """worker 内部转录（PLATFORM_TRANSCRIBE_EXECUTOR=internal）。
+
+    状态落库规则在 ``app.services.transcribe_service``，与外部 GPU agent 共用。
+    """
     from app.modules import transcription
+    from app.services import transcribe_service as transcribe_svc
 
     asset_id = payload["asset_id"]
     asset = db.get(MediaAsset, asset_id)
     if asset is None or asset.deleted_at is not None:
         return JobOutcome.success()
-    content = db.get(ContentItem, asset.content_id)
-    if content is not None and (content.content_type or "video").strip().lower() != "video":
+    if not transcribe_svc.is_video_content(db, asset):
         # 文章正文已经作为 Transcript 存在，transcribe_status=done；迟到的转录
         # 任务不能把完成状态改写成 skipped，否则详情页会误以为正文被清掉。
-        if asset.transcribe_status == "done":
-            return JobOutcome.success()
-        if asset.transcribe_status != "skipped":
-            asset.transcribe_status = "skipped"
-            asset.error = ""
-            events.publish("asset_status", {"asset_id": asset_id, "transcribe": "skipped"}, db=db)
-            db.commit()
-        return JobOutcome.success(skip_reason=SKIP_REASON_NOT_VIDEO)
+        skip_reason = transcribe_svc.settle_non_video(db, asset)
+        return JobOutcome.success(skip_reason=skip_reason)
 
     def _fail(message: str, code: str) -> JobOutcome:
         """确定性转录失败：不重试（重试同一素材状态不会变好），如实投影到素材。"""
-        asset.transcribe_status = "error"
-        asset.error = message[:500]
-        events.publish("asset_status", {"asset_id": asset_id, "transcribe": "error"}, db=db)
-        db.commit()
+        transcribe_svc.mark_failed(db, asset, message)
         return JobOutcome.failure(message, retry=RetryClass.NEVER, code=code)
 
-    if asset.download_status != "done":
-        return _fail("素材尚未下载完成，无法转录", "transcribe_not_ready")
     try:
-        media_path = resolve_asset_dir(db, asset)
-    except StorageUnavailable as exc:
-        return _fail(str(exc), "storage_unavailable")
-    audio = asset.audio_file or asset.video_file
-    if not audio:
-        return _fail("素材没有可转录的音视频文件", "transcribe_no_media")
-    try:
-        full_media = resolve_asset_file_path(media_path, audio, label="转录文件名")
-    except ValueError as exc:
-        return _fail(f"素材音视频路径不安全：{exc}", "transcribe_unsafe_path")
+        target = transcribe_svc.resolve_transcribe_media(db, asset)
+    except transcribe_svc.TranscribeAssetError as exc:
+        return _fail(exc.message, exc.code)
 
-    asset.transcribe_status = "transcribing"
-    events.publish("asset_status", {"asset_id": asset_id, "transcribe": "transcribing"}, db=db)
-    db.commit()
+    transcribe_svc.mark_transcribing(db, asset)
 
     try:
-        result = await transcription.transcribe(full_media, payload.get("options", {}))
+        result = await transcription.transcribe(target.path, payload.get("options", {}))
     except FileNotFoundError as exc:
         return _fail(str(exc), "transcribe_file_missing")
 
-    no_speech = bool(result.get("no_speech"))
-    skip_reason = (
-        str(result.get("no_speech_reason") or SKIP_REASON_NO_SPEECH)
-        if no_speech
-        else ""
-    )
-    existing = db.query(Transcript).filter(Transcript.asset_id == asset_id).first()
-    if existing is None:
-        existing = Transcript(asset_id=asset_id)
-        db.add(existing)
-    existing.language = result["language"]
-    existing.model = result["model"]
-    existing.segments = result["segments"]
-    existing.full_text = result["full_text"]
-    # 无音轨 / 无人声是内容事实，不是转录失败：状态单独记为 no_speech，
-    # 让工作流跳过下游步骤，不重试、不产生告警。
-    transcribe_status = NO_SPEECH_STATUS if no_speech else "done"
-    asset.transcribe_status = transcribe_status
-    # 记录「普通」档：转录即 basic。不得把高级（视频理解）降级回 basic。
-    if asset.process_tier != "advanced":
-        asset.process_tier = "basic"
-    asset.error = ""
-    events.publish(
-        "asset_status", {"asset_id": asset_id, "transcribe": transcribe_status}, db=db
-    )
-    # 转录是「这条素材的文字变多了」的主要来源，向量的文字指纹因此过期。
-    # 配了嵌入模型就顺手排一次重建（force 不需要：指纹不等自然重建）；
-    # 没配则什么都不发生——这是用户的明确选择，不是失败。
-    from app.services import semantic_search
-
-    semantic_search.enqueue_asset_index(db, [asset_id])
-    db.commit()
-    if no_speech:
+    skip_reason = transcribe_svc.apply_result(db, asset_id, result)
+    if skip_reason:
         logger.info("素材 #%s 无人声（%s），转录步骤按内容事实跳过", asset_id, skip_reason)
         return JobOutcome.success(skip_reason=skip_reason)
     # 下游 analyze / understand / breakdown 由 runner 在转录 job 的 success

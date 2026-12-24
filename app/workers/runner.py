@@ -322,6 +322,13 @@ async def _janitor() -> None:
                     "理解租约回收 released=%s exhausted=%s fallback=%s",
                     uclaims["released"], uclaims["exhausted"], uclaims["fallback"],
                 )
+            # 转录外移（本机 GPU agent）的租约回收：租约只有几分钟，不能等 30 分钟
+            # 的 reset_stale_running。过期未续租的任务按 STALE 结算，重新回到队列。
+            from app.services import external_transcribe
+
+            expired_claims = external_transcribe.reclaim_expired_claims(db)
+            if expired_claims:
+                logger.info("回收过期外部转录租约 %s 个", expired_claims)
             from app.services.foundation import purge_old_task_logs
 
             # 无任务时也要留下存活证据：诊断页用最后心跳判断“worker 在但空闲”
@@ -455,6 +462,21 @@ def _light_slots() -> int:
     return lane_slots()[1]
 
 
+def _lane_job_types(lane: str) -> list[str]:
+    """该车道本进程实际领取的任务类型。
+
+    ``PLATFORM_TRANSCRIBE_EXECUTOR=external`` 时转录由带 GPU 的外部 agent 认领
+    （``/api/agent/transcribe/*``），worker 不再领 ``transcribe``，否则 NAS CPU
+    又会接着跑重转录。
+    """
+    from app.services import external_transcribe
+
+    types = list(job_types_for_lane(lane, HANDLERS))
+    if external_transcribe.is_external_executor():
+        types = [t for t in types if t != "transcribe"]
+    return types
+
+
 def _start_lane_loops() -> list[asyncio.Task]:
     """按车道起槽位，返回已经 create_task 的循环（由 main 负责收尾）。
 
@@ -463,7 +485,7 @@ def _start_lane_loops() -> list[asyncio.Task]:
     """
     tasks: list[asyncio.Task] = []
     for lane, slots in ((LANE_HEAVY, _heavy_slots()), (LANE_LIGHT, _light_slots())):
-        types = job_types_for_lane(lane, HANDLERS)
+        types = _lane_job_types(lane)
         if not types:
             continue
         for i in range(slots):
@@ -476,10 +498,14 @@ async def main() -> None:
     logger.info(
         "worker 启动，车道：长任务 %s 槽（%s），短任务 %s 槽（%s）",
         _heavy_slots(),
-        ", ".join(sorted(job_types_for_lane(LANE_HEAVY, HANDLERS))),
+        ", ".join(sorted(_lane_job_types(LANE_HEAVY))),
         _light_slots(),
-        ", ".join(sorted(job_types_for_lane(LANE_LIGHT, HANDLERS))),
+        ", ".join(sorted(_lane_job_types(LANE_LIGHT))),
     )
+    from app.services import external_transcribe
+
+    if external_transcribe.is_external_executor():
+        logger.info("转录执行方式：external（worker 不领取 transcribe，由本机 GPU agent 认领）")
     await _startup_reconcile()
 
     loop = asyncio.get_running_loop()
