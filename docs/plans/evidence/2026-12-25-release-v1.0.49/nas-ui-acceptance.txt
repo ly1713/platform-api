@@ -1,0 +1,27 @@
+{
+  "passed": false,
+  "version": {
+    "app_version": "v1.0.49",
+    "git_commit": "acb25dc73d9faa29f4fb1bcf1f6597dbc8430756",
+    "build_time": "2026-12-25T21:15:06Z",
+    "version_source": "release_image",
+    "db_revision": "0051",
+    "db_head": "0051",
+    "db_in_sync": true
+  },
+  "accounts_dialog_labels": [
+    "平台",
+    "备注",
+    "录入方式",
+    "* SESSDATA",
+    "* bili_jct",
+    "buvid3",
+    "DedeUserID",
+    "ac_time_value (refresh_token)"
+  ]
+}
+checks=40/41 failed, console_errors=0, known_avatar_errors=0, page_errors=0, api_5xx=0, screenshots=17
+FAILED: {'name': '页面 assets@390 渲染且无横向溢出', 'ok': False, 'detail': {'view': 'assets', 'label': '390', 'scrollWidth': 401, 'innerWidth': 390, 'h1': '素材库', 'overflow': True}}
+UI_ACCEPTANCE_EXIT:1
+logout: 200 {"ok":true}
+after_logout_status: 401

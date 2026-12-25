@@ -1,0 +1,13 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== NAS .env pin v1.0.49 2026-12-25T21:30:20Z ===
+--- /vol1/1000/docker/platform-api/src/.env ---
+mode=755 size=1478
+8ecede57646dc5052cf55970fdd1f6c9a228415f934b44f3463f9f6a97b8924b  /vol1/1000/docker/platform-api/src/.env
+PLATFORM_VERSION=v1.0.49
+PLATFORM_UPDATER_VERSION=v1.0.49
+PLATFORM_TRANSCRIBE_EXECUTOR=external
+--- /vol1/1000/docker/platform-api-mcp/.env ---
+mode=700 size=204
+fb63ad397c10e310e4217f877cf3528bb803d4bf483f1c4a7be72e6d4fa1dfbe  /vol1/1000/docker/platform-api-mcp/.env
+PLATFORM_VERSION=v1.0.49

@@ -1,0 +1,3 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+["ghcr.io/ly1713/platform-api@sha256:46dd909f4545731fa1c3dd58937d64866ab1472bd646e545b9809a8d0067df84"]
+["ghcr.io/ly1713/platform-api-updater@sha256:07615201f4688bd563d29b0d3e72644c5c0ac085005f57756c16b8c7640c5bea"]

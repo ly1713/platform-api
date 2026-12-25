@@ -1,0 +1,8 @@
+{
+  "innerWidth": 390,
+  "scrollWidth": 390,
+  "overflowing_cards": 0,
+  "sample": []
+}
+logout: 200 {"ok":true}
+after_logout_status: 401

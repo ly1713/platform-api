@@ -1,0 +1,78 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== NAS pre-upgrade 2026-12-25T21:11:20Z ===
+--- version ---
+{"app_version":"v1.0.48","git_commit":"a459687fa257ad5b9113d966d7870d971d43be9c","build_time":"2026-12-24T18:59:40Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+--- containers ---
+platform-api-db-1 postgres:17-alpine Up 8 hours (healthy)
+platform-api-mcp-platform-api-mcp-1 ghcr.io/ly1713/platform-api:v1.0.48 Up 8 hours (healthy)
+platform-api-platform-api-1 ghcr.io/ly1713/platform-api:v1.0.48 Up 8 hours (healthy)
+platform-api-platform-updater-1 ghcr.io/ly1713/platform-api-updater:v1.0.48 Up 8 hours (healthy)
+platform-api-platform-worker-1 ghcr.io/ly1713/platform-api:v1.0.48 Up 8 hours
+--- env pins (values only for non-secret keys) ---
+PLATFORM_VERSION=v1.0.48
+PLATFORM_UPDATER_VERSION=v1.0.48
+PLATFORM_TRANSCRIBE_EXECUTOR=external
+PLATFORM_VERSION=v1.0.48
+--- alembic_version ---
+0051
+--- assets_total / categorized ---
+ assets_total 
+--------------
+        11181
+(1 row)
+
+ categorized | count 
+-------------+-------
+ f           | 11106
+ t           |    75
+(2 rows)
+
+--- process_tier x understand_status ---
+   tier   | understand | count 
+----------+------------+-------
+          | pending    | 10334
+ basic    | pending    |   445
+ basic    | skipped    |   297
+ advanced | done       |    48
+          | skipped    |    30
+ advanced | skipped    |    27
+(6 rows)
+
+--- understand_video job_queue ---
+  status   | count 
+-----------+-------
+ dismissed |   417
+ done      |    80
+ error     |    17
+(3 rows)
+
+--- understand_video pipeline_step skip reasons ---
+        status        | skip_reason  | count 
+----------------------+--------------+-------
+ skipped              | left_empty   |  5416
+ error                |              |   315
+ waiting_prerequisite |              |   224
+ done                 |              |    91
+ skipped              | executor_off |     6
+(5 rows)
+
+--- settings / assignments ---
+           key           |           value            
+-------------------------+----------------------------
+ process_budget          | 20
+ process_min_heat        | 1000
+ process_min_likes_floor | 100
+ process_top_pct         | 0.2
+ understand_executor     | internal
+ worker_last_heartbeat   | 2026-12-25T21:11:10.075919
+(6 rows)
+
+      work_type      | left_empty | primary_model_id | fallback_model_id 
+---------------------+------------+------------------+-------------------
+ cover_classify      | f          |               32 |                44
+ prefilter           | f          |               32 |                44
+ text_analysis       | f          |               32 |                44
+ video_understanding | t          |                  |                  
+(4 rows)
+

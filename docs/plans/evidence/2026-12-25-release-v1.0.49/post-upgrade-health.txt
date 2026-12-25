@@ -1,0 +1,22 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== NAS post-upgrade health 2026-12-25T21:32:47Z ===
+--- version ---
+{"app_version":"v1.0.49","git_commit":"acb25dc73d9faa29f4fb1bcf1f6597dbc8430756","build_time":"2026-12-25T21:15:06Z","version_source":"release_image","db_revision":"0051","db_head":"0051","db_in_sync":true}
+--- containers ---
+platform-api-db-1 postgres:17-alpine Up 8 hours (healthy)
+platform-api-mcp-platform-api-mcp-1 ghcr.io/ly1713/platform-api:v1.0.49 Up 9 seconds (health: starting)
+platform-api-platform-api-1 ghcr.io/ly1713/platform-api:v1.0.49 Up 46 seconds (healthy)
+platform-api-platform-updater-1 ghcr.io/ly1713/platform-api-updater:v1.0.49 Up 29 seconds (healthy)
+platform-api-platform-worker-1 ghcr.io/ly1713/platform-api:v1.0.49 Up 28 seconds
+--- alembic_version ---
+0051
+--- log error counts (since 10m) ---
+platform-api-platform-api-1: 0
+platform-api-platform-worker-1: 0
+platform-api-platform-updater-1: 0
+platform-api-mcp-platform-api-mcp-1: 0
+--- worker startup/key logs ---
+2026-12-25 21:32:28,108 INFO platform.worker 转录执行方式：external（worker 不领取 transcribe，由本机 GPU agent 认领）
+--- worker_last_heartbeat ---
+2026-12-25T21:32:28.805305

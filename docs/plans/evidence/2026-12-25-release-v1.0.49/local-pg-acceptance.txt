@@ -1,0 +1,10 @@
+=== disposable PG acceptance 2026-12-25T21:08:35Z ===
+DROP DATABASE
+NOTICE:  database "platform_accept_v1049" does not exist, skipping
+CREATE DATABASE
+alembic_upgrade_rc=0
+backlog: ['ok']
+created: 1 jobs: [('transcribe', 3)] healthy_asset: 3
+PG_REPLENISH_OK
+accept_rc=0
+DROP DATABASE

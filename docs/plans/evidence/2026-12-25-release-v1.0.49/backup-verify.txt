@@ -1,0 +1,6 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== backup verify 2026-12-25T21:27:17Z ===
+-rw------- 1 root root 2137173994 Dec 26 05:19 backup-v1.0.48-20261225T211559Z.tar.gz
+-rw-r--r-- 1 root root        105 Dec 26 05:20 backup-v1.0.48-20261225T211559Z.tar.gz.sha256
+backup-v1.0.48-20261225T211559Z.tar.gz: OK

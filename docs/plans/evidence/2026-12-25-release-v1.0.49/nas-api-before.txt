@@ -1,0 +1,11 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== NAS API before upgrade 2026-12-25T21:11:34Z ===
+--- dashboard summary (selected fields) ---
+{"assets_total": 11181, "categories_sum": 11348, "categories_top": [{"key": "", "label": "未判类", "count": 11273}, {"key": "tutorial", "label": "教程/技能教学", "count": 31}, {"key": "knowledge", "label": "知识科普", "count": 26}, {"key": "opinion", "label": "观点评论/热点解读", "count": 5}, {"key": "review", "label": "测评/探店", "count": 5}, {"key": "commerce", "label": "带货/种草/开箱", "count": 3}, {"key": "news", "label": "新闻资讯/纪实", "count": 3}, {"key": "emotion", "label": "情感/鸡汤/励志", "count": 1}], "platforms": [{"platform": "douyin", "total": 11299, "categorized": 75}, {"platform": "bilibili", "total": 49, "categorized": 0}]}
+--- assets list X-Total-Count ---
+x-total-count: 11181
+--- logout ---
+{"ok":true}
+--- after logout status ---
+401

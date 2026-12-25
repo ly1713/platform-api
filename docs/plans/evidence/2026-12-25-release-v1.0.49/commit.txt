@@ -1,0 +1,6 @@
+tag: v1.0.49
+commit: acb25dc73d9faa29f4fb1bcf1f6597dbc8430756
+parent: 6cb02e542c02cec29a906173846e74b1d6788ffe
+ci_run: 51849107175
+ci_url: https://github.com/ly1713/platform-api/actions/runs/51849107175
+pushed_at: 2026-12-25T21:15:40Z

@@ -1,0 +1,15 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== NAS .env backup 2026-12-25T21:15:53Z ts=20261225T211552Z ===
+--- /vol1/1000/docker/platform-api/src/.env ---
+mode=755 size=1478
+9bae5344e7ca896a5d22d241a61916cf2d64c7218489fc8240df76246e553003  /vol1/1000/docker/platform-api/src/.env
+9bae5344e7ca896a5d22d241a61916cf2d64c7218489fc8240df76246e553003  /vol1/1000/docker/platform-api/src/.env.bak-v1.0.49-20261225T211552Z
+PLATFORM_VERSION=v1.0.48
+PLATFORM_UPDATER_VERSION=v1.0.48
+PLATFORM_TRANSCRIBE_EXECUTOR=external
+--- /vol1/1000/docker/platform-api-mcp/.env ---
+mode=700 size=204
+4d6e5be85b0869d9c4306a4e38f852c5a7246ef3a3b68191c6cbb19bb5517c3e  /vol1/1000/docker/platform-api-mcp/.env
+4d6e5be85b0869d9c4306a4e38f852c5a7246ef3a3b68191c6cbb19bb5517c3e  /vol1/1000/docker/platform-api-mcp/.env.bak-v1.0.49-20261225T211552Z
+PLATFORM_VERSION=v1.0.48

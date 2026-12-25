@@ -1,0 +1,10 @@
+checked_at: 2026-12-25T21:15:31Z
+version: {"app_version":"0.1.0-dev+acb25dc","git_commit":"acb25dc","build_time":"","version_source":"source_checkout","db_revision":"0051","db_head":"0051","db_in_sync":true}
+assets_total: 80
+categories_sum: 80
+categories: [{"key": "", "label": "未判类", "count": 29}, {"key": "美食", "label": "美食", "count": 16}, {"key": "科技", "label": "科技", "count": 7}, {"key": "行业资讯", "label": "行业资讯", "count": 6}, {"key": "户外", "label": "户外", "count": 6}, {"key": "教程技能", "label": "教程技能", "count": 3}, {"key": "知识科普", "label": "知识科普", "count": 2}, {"key": "带货种草", "label": "带货种草", "count": 2}, {"key": "生活", "label": "生活", "count": 2}, {"key": "opinion", "label": "观点评论/热点解读", "count": 1}, {"key": "knowledge", "label": "知识科普", "count": 1}, {"key": "健身", "label": "健身", "count": 1}, {"key": "tutorial", "label": "教程/技能教学", "count": 1}, {"key": "影视", "label": "影视", "count": 1}, {"key": "commerce", "label": "带货/种草/开箱", "count": 1}, {"key": "测评探店", "label": "测评探店", "count": 1}]
+platforms: [{"platform": "douyin", "total": 77, "categorized": 24}, {"platform": "bilibili", "total": 17, "categorized": 9}, {"platform": "wechat_mp", "total": 14, "categorized": 10}, {"platform": "xhs", "total": 8, "categorized": 8}]
+KPI_DENOMINATOR_MATCHES_ASSET_LIBRARY=true
+assets_x_total_count: 80
+logout_status: 200 {"ok":true}
+after_logout_dashboard_status: 401

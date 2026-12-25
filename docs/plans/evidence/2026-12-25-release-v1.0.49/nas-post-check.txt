@@ -1,0 +1,65 @@
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+bash: warning: setlocale: LC_ALL: cannot change locale (zh_CN.UTF-8)
+=== NAS post-upgrade data check 2026-12-25T21:32:53Z ===
+--- assets_total / categorized ---
+ assets_total 
+--------------
+        11181
+(1 row)
+
+ categorized | count 
+-------------+-------
+ f           | 11273
+ t           |    75
+(2 rows)
+
+--- process_tier x understand_status ---
+   tier   | understand | count 
+----------+------------+-------
+          | pending    | 10334
+          | skipped    |    30
+ advanced | done       |    48
+ advanced | skipped    |    27
+ basic    | pending    |   445
+ basic    | skipped    |   297
+(6 rows)
+
+--- understand_video job_queue ---
+  status   | count 
+-----------+-------
+ dismissed |   417
+ done      |    80
+ error     |    17
+(3 rows)
+
+--- understand_video pipeline_step skip reasons ---
+        status        | skip_reason  | count 
+----------------------+--------------+-------
+ skipped              | left_empty   |  5416
+ error                |              |   315
+ waiting_prerequisite |              |   224
+ done                 |              |    91
+ skipped              | executor_off |     6
+(5 rows)
+
+--- settings / assignments ---
+           key           |           value            
+-------------------------+----------------------------
+ process_budget          | 20
+ process_min_heat        | 1000
+ process_min_likes_floor | 100
+ process_top_pct         | 0.2
+ understand_executor     | internal
+ worker_last_heartbeat   | 2026-12-25T21:32:28.805305
+(6 rows)
+
+      work_type      | left_empty | primary_model_id | fallback_model_id 
+---------------------+------------+------------------+-------------------
+ cover_classify      | f          |               32 |                44
+ prefilter           | f          |               32 |                44
+ text_analysis       | f          |               32 |                44
+ video_understanding | t          |                  |                  
+(4 rows)
+
+--- backlog candidates (same filter as replenish_process_jobs) ---
+2118
