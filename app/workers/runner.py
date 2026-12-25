@@ -354,6 +354,19 @@ async def _janitor() -> None:
             hb.value = _dt.utcnow().isoformat()
             db.commit()
 
+            # 预算空出来后给存量未判类视频继续定档：下载/采集/同步事件只在当时评估一次，
+            # 被在途预算挡下的候选不会再被任何事件碰到，必须靠周期回扫续上。
+            # 与事件路径共用 process_gate.enqueue_process_jobs（同一套门控/预算/workflow）。
+            try:
+                from app.services.process_gate import replenish_process_jobs
+
+                refilled = replenish_process_jobs(db)
+                if refilled:
+                    logger.info("存量分档回扫入队 %s 条", refilled)
+            except Exception:  # noqa: BLE001 回扫失败不影响本轮其他回收
+                logger.exception("存量分档回扫异常")
+                db.rollback()
+
             logs, purged_events, purged_windows = purge_old_task_logs(db, older_than_days=30)
             if logs:
                 logger.info(

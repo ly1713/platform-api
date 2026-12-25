@@ -119,11 +119,11 @@ def _slot_state(db: Session, slot: str) -> _SlotState:
     )
 
 
-def decide(db: Session, asset_id: int) -> Decision:
-    """判定 ``asset_id`` 的 ``understand_video`` 现在该跑、该跳、还是该外派。
+def decide_configuration(db: Session) -> Decision:
+    """只按平台侧配置判定（与具体素材无关），供批量入口先做一次总闸判断。
 
-    只读，不写库、不入队。调用方（``workflow_engine._queue_ready_steps``）负责把结果
-    落成步骤状态——保持「判定」与「记账」分离，才能在不建 run 的情况下单独测试判定。
+    例如存量回扫要判断「现在整批候选有没有必要跑」：执行器关了 / 槽位留空 /
+    模型不可用时，直接返回 SKIP，避免给上万条候选反复建 skipped 步骤。
     """
     settings = get_understand_settings(db)
     executor = settings["executor"]
@@ -152,8 +152,7 @@ def decide(db: Session, asset_id: int) -> Decision:
         else:
             reason = REASON_MODEL_UNUSABLE
         logger.debug(
-            "understand skipped asset=%s slot=%s assigned=%s left_empty=%s reason=%s",
-            asset_id,
+            "understand config skipped slot=%s assigned=%s left_empty=%s reason=%s",
             slot,
             state.assigned,
             state.left_empty,
@@ -162,6 +161,23 @@ def decide(db: Session, asset_id: int) -> Decision:
         return Decision(SKIP, reason, slot)
 
     return Decision(RUN)
+
+
+def decide(db: Session, asset_id: int) -> Decision:
+    """判定 ``asset_id`` 的 ``understand_video`` 现在该跑、该跳、还是该外派。
+
+    只读，不写库、不入队。调用方（``workflow_engine._queue_ready_steps``）负责把结果
+    落成步骤状态——保持「判定」与「记账」分离，才能在不建 run 的情况下单独测试判定。
+    """
+    decision = decide_configuration(db)
+    if decision.kind == SKIP:
+        logger.debug(
+            "understand skipped asset=%s slot=%s reason=%s",
+            asset_id,
+            decision.slot,
+            decision.reason,
+        )
+    return decision
 
 
 def mark_step_internal(db: Session, step, *, reason: str = "") -> None:

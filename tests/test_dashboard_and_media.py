@@ -175,3 +175,54 @@ def test_dashboard_summary_reports_no_speech_separately(client, session):
     assert body["processing"]["no_speech"] == 1
     assert plat["transcribed"] == 1
     assert plat["no_speech"] == 1
+
+
+def test_dashboard_category_kpi_matches_asset_library(client, session):
+    """首页「已判类」只统计素材库里的存活素材：图文/未下载内容没有判类通道，不能进分母。"""
+    from app.models import ContentItem, MediaAsset
+
+    _seed(session, content_type="video", relative_path="d/a")  # 有素材且已判类 food
+    # 再存一条有素材但未判类的视频（素材库会显示「未判类」）
+    pending_content = ContentItem(
+        account_id=1,
+        platform="douyin",
+        external_id="e-video-pending",
+        content_type="video",
+        title="未判类视频",
+        auto_category="",
+        source_kind="subscription",
+    )
+    session.add(pending_content)
+    session.flush()
+    session.add(MediaAsset(content_id=pending_content.id, download_status="done"))
+    # 图文（无素材、无判类通道）——不能进首页分母
+    session.add(
+        ContentItem(
+            account_id=1,
+            platform="douyin",
+            external_id="e-image-1",
+            content_type="image",
+            title="图文",
+            auto_category="",
+            source_kind="subscription",
+        )
+    )
+    # 视频但未下载（无素材）——素材库不展示，也不能进分母
+    session.add(
+        ContentItem(
+            account_id=1,
+            platform="douyin",
+            external_id="e-video-noasset",
+            content_type="video",
+            title="未下载视频",
+            auto_category="",
+            source_kind="subscription",
+        )
+    )
+    session.commit()
+
+    body = client.get("/api/dashboard/summary").json()
+    cats = {c["key"]: c["count"] for c in body["categories"]}
+    assert cats == {"food": 1, "": 1}
+    assert sum(cats.values()) == body["assets_total"] == 2
+    assert body["platforms"][0]["categorized"] == 1

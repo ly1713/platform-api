@@ -408,3 +408,132 @@ def test_enqueue_inflight_budget_does_not_block_dedup_hits(_engine):
     assert enqueue_process_jobs(db, [c], settings=settings) == 0  # dedup 吸收
     assert db.query(JobQueue).count() == 1
     db.close()
+
+
+# ---------------------------------------------------------------------------
+# 存量回扫：预算释放后没有新事件也能继续给未判类视频定档
+# ---------------------------------------------------------------------------
+
+
+def test_replenish_process_jobs_drains_backlog_after_budget_frees(_engine):
+    """不依赖任何新的下载/同步事件：周期回扫自己从存量里挑最热的入队，预算释放后接着下一条。"""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import JobQueue
+    from app.services import workflow_engine
+    from app.services.process_gate import replenish_process_jobs
+
+    db = sessionmaker(bind=_engine)()
+    seed_usable_models(db)
+    settings = dict(_GATE, top_pct=1.0, budget=1)
+    c1, a1 = _mk_ready(db, "hot1", like=5000, comment=0)
+    c2, a2 = _mk_ready(db, "hot2", like=6000, comment=0)
+
+    # 第一次回扫：不需要任何事件，直接挑库中热度最高的一条入队。
+    assert replenish_process_jobs(db, settings=settings) == 1
+    job = db.query(JobQueue).filter_by(job_type="transcribe").one()
+    assert job.payload["asset_id"] == a2.id
+    # 预算满时再回扫：不新建、不重复入队。
+    assert replenish_process_jobs(db, settings=settings) == 0
+
+    # 模拟这条素材真正走完：转录完成 → 理解为它入队并完成；理解成功落档。
+    job.status = "done"
+    workflow_engine.complete_step(db, job=job, failed=False)
+    db.commit()
+    ujob = db.query(JobQueue).filter_by(job_type="understand_video").one()
+    ujob.status = "done"
+    workflow_engine.complete_step(db, job=ujob, failed=False)
+    c2.auto_category = "food"
+    a2.process_tier = "advanced"
+    db.commit()
+
+    # 额度释放后再次回扫：没有新事件也能把下一条热视频接上。
+    assert replenish_process_jobs(db, settings=settings) == 1
+    jobs = db.query(JobQueue).filter_by(job_type="transcribe").all()
+    assert {j.payload["asset_id"] for j in jobs} == {a1.id, a2.id}
+    db.close()
+
+
+def test_replenish_process_jobs_skips_without_understanding_config(_engine):
+    """模型没配好时回扫直接空转，不建 run/step/job，避免每轮把候选重开再跳过。"""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import JobQueue, PipelineRun
+    from app.services.process_gate import replenish_process_jobs
+
+    db = sessionmaker(bind=_engine)()
+    _mk_ready(db, "hot", like=5000, comment=0)
+    assert replenish_process_jobs(db, settings=dict(_GATE, top_pct=1.0, budget=2)) == 0
+    assert db.query(JobQueue).count() == 0
+    assert db.query(PipelineRun).count() == 0
+    db.close()
+
+
+def test_replenish_process_jobs_recovers_left_empty_skipped_step(_engine):
+    """存量因 left_empty 跳过理解的素材，模型配回来后由回扫自动恢复并真正入队。"""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import JobQueue, ModelAssignment, PipelineStep, Transcript
+    from app.services import workflow_engine
+    from app.services.process_gate import enqueue_process_jobs, replenish_process_jobs
+
+    db = sessionmaker(bind=_engine)()
+    model = seed_usable_models(db, work_types=("video_understanding",))
+    assignment = db.query(ModelAssignment).filter_by(work_type="video_understanding").one()
+    assignment.left_empty = True
+    assignment.primary_model_id = None
+    db.commit()
+
+    c, asset = _mk_ready(db, "hot", like=5000, comment=0)
+    settings = dict(_GATE, top_pct=1.0, budget=2)
+    assert enqueue_process_jobs(db, [c], settings=settings) == 1
+    tjob = db.query(JobQueue).filter_by(job_type="transcribe").one()
+    tjob.status = "done"
+    workflow_engine.complete_step(db, job=tjob, failed=False)
+    db.commit()
+
+    step = db.query(PipelineStep).filter_by(step="understand_video").one()
+    db.refresh(step)
+    assert step.status == "skipped"
+    assert step.skip_reason == "left_empty"
+    assert db.query(JobQueue).filter_by(job_type="understand_video").count() == 0
+
+    # 真实流程里转录完成后会有一条 Transcript；补上它模拟已有转录结果。
+    db.add(Transcript(asset_id=asset.id, full_text="转录正文", language="zh", model="t"))
+    db.commit()
+
+    # 用户把模型分配补回来（配置恢复），无需手动逐条点重试。
+    assignment.left_empty = False
+    assignment.primary_model_id = model.id
+    db.commit()
+
+    assert replenish_process_jobs(db, settings=settings) == 1
+    ujob = db.query(JobQueue).filter_by(job_type="understand_video").one()
+    assert ujob.payload["asset_id"] == asset.id
+    active = db.query(PipelineStep).filter_by(step="understand_video").order_by(PipelineStep.id.desc()).first()
+    db.refresh(active)
+    assert active.status == "queued"
+    db.close()
+
+
+def test_replenish_process_jobs_does_not_auto_retry_failed_assets(_engine):
+    """转录/理解已失败（error）的素材不被周期回扫自动重跑；健康存量的正常入队。"""
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import JobQueue
+    from app.services.process_gate import replenish_process_jobs
+
+    db = sessionmaker(bind=_engine)()
+    seed_usable_models(db)
+    _, bad_transcribe = _mk_ready(db, "bad1", like=9000, comment=0)
+    bad_transcribe.transcribe_status = "error"
+    _, bad_understand = _mk_ready(db, "bad2", like=8000, comment=0)
+    bad_understand.understand_status = "error"
+    db.commit()
+    _, healthy = _mk_ready(db, "ok", like=5000, comment=0)
+
+    settings = dict(_GATE, top_pct=1.0, budget=5)
+    assert replenish_process_jobs(db, settings=settings) == 1
+    jobs = db.query(JobQueue).all()
+    assert [j.payload["asset_id"] for j in jobs] == [healthy.id]
+    db.close()

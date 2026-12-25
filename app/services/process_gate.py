@@ -15,6 +15,9 @@
   作为候选，只有 advanced 档自动入队 `understand_video`，并去重、跳过已加工者。
   basic（转录）是既有独立管线，不在本门控范围。仅对**已下载视频**的素材入队：视频理解要读本地
   视频，未下载就入队只会失败重试。
+- `replenish_process_jobs`：存量回扫（worker 周期调用）。事件触发时预算满被挡下的候选不会再被
+  任何事件碰到，这里按同一套 `select_tier` / 预算 / workflow 登记给存量候选续命：预算一空出来，
+  就继续按热度从高到低定档入队，不再依赖“下次再被同步 touch 到”。
 
 预算语义（I1 修正）：`select_tier` 的 `top_pct`（分位）与 `budget`（预算）都是**批内相对量**，
 单条调用（`handle_download` 每次只传当前这一条）必然令二者退化。因此在**入队层**增加一道
@@ -25,10 +28,10 @@
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, load_only
 
-from app.models import ContentItem, ContentMetricSnapshot, JobQueue, MediaAsset
+from app.models import ContentItem, JobQueue, MediaAsset
 
 # 档位从低到高；"" 表示尚未加工。
 _RANK = {"": 0, "basic": 1, "advanced": 2}
@@ -134,40 +137,40 @@ def select_tier(candidates: list[dict], s: dict) -> list[dict]:
     ]
 
 
-def _latest_metric(db: Session, content_id: int) -> ContentMetricSnapshot | None:
-    """取某内容最新的指标快照（与 comment_gate 同义，共享查询层）。"""
-    from app.services import queries
-
-    return queries.latest_snapshots(db, [content_id]).get(content_id)
-
-
-def _ready_asset(db: Session, content_id: int) -> MediaAsset | None:
-    """返回该内容**已下载完成**的素材；未建素材/未下载完 → None。
+def _ready_assets(db: Session, content_ids: list[int]) -> dict[int, MediaAsset]:
+    """批量取每个内容**已下载完成**的素材（同内容多条取最早一条）；固定 1 条 SQL。
 
     视频理解要读本地视频，故只对 `download_status == "done"` 的素材入队，
-    否则 worker 只会因“素材尚未下载”反复失败重试。
+    否则 worker 只会因“素材尚未下载”反复失败重试。批量版避免存量回扫时
+    每条内容各查一次（1 万条素材就是 1 万次 SQL）。
     """
-    return db.scalar(
+    ids = [int(cid) for cid in dict.fromkeys(content_ids or [])]
+    if not ids:
+        return {}
+    rows = db.scalars(
         select(MediaAsset)
         .where(
-            MediaAsset.content_id == content_id,
+            MediaAsset.content_id.in_(ids),
             MediaAsset.download_status == "done",
             MediaAsset.deleted_at.is_(None),
         )
         .order_by(MediaAsset.id)
-    )
+    ).all()
+    out: dict[int, MediaAsset] = {}
+    for asset in rows:
+        out.setdefault(asset.content_id, asset)
+    return out
 
 
 def _existing_tier(asset: MediaAsset) -> str:
     return str(asset.process_tier or "")
 
 
-def _budget_counts(db: Session) -> tuple[int, set[tuple[str, int]]]:
-    """在途 advanced 预算用量：返回 (已用 budget 条数, 已在途的 (job_type, asset_id) 集合)。
+def _pending_understand_assets(db: Session) -> set[int]:
+    """队列里 queued/running 的 understand_video job 对应的素材集合。
 
-    只统计 `_TIER_JOB` 里的 understand_video queued/running job——
-    它们是本门控的产物，也是唯一会真正消耗加工预算的任务。同一 asset 若有多条重复 job
-    （理论上 dedup 会拦，DB 层面仍可能残留），只计一条，避免重复扣预算。
+    同一 asset 若有多条重复 job（理论上 dedup 会拦，DB 层面仍可能残留），
+    集合去重只计一条，避免重复扣预算。
     """
     rows = db.scalars(
         select(JobQueue).where(
@@ -175,12 +178,24 @@ def _budget_counts(db: Session) -> tuple[int, set[tuple[str, int]]]:
             JobQueue.status.in_(("queued", "running")),
         )
     ).all()
-    pending: set[tuple[str, int]] = set()
+    pending: set[int] = set()
     for job in rows:
         aid = (job.payload or {}).get("asset_id")
         if aid is not None:
-            pending.add((job.job_type, int(aid)))
-    return len(pending), pending
+            pending.add(int(aid))
+    return pending
+
+
+def _inflight_assets(db: Session) -> set[int]:
+    """当前占用全局高级档预算的素材集合。
+
+    同时看两处：队列里 queued/running 的 understand_video job，以及工作流里已经
+    登记、尚未走完的 understand_video 步骤（含 waiting_prerequisite / external）。
+    两者都代表“这个素材迟早要跑一次理解”，只算其中一处都会让预算漏计。
+    """
+    from app.services.workflow_engine import active_understand_reservations
+
+    return _pending_understand_assets(db) | active_understand_reservations(db)
 
 
 def select_targets(
@@ -193,15 +208,21 @@ def select_targets(
     只有 advanced 档产出目标（basic 是既有的独立转录管线，无 job）。同一批按热度分位/预算
     决定，已 advanced 的不降级由 `select_tier` 保证。
     """
+    from app.services import queries
+
+    video_contents = [c for c in contents if c.content_type == "video"]
+    if not video_contents:
+        return []
+    content_ids = [c.id for c in video_contents]
+    assets = _ready_assets(db, content_ids)
+    metrics = queries.latest_snapshots(db, content_ids)
     candidates: list[dict] = []
     by_id: dict[object, tuple[ContentItem, MediaAsset]] = {}
-    for c in contents:
-        if c.content_type != "video":
-            continue
-        asset = _ready_asset(db, c.id)
+    for c in video_contents:
+        asset = assets.get(c.id)
         if asset is None:
             continue
-        m = _latest_metric(db, c.id)
+        m = metrics.get(c.id)
         if m is None:
             continue
         candidates.append(
@@ -245,35 +266,36 @@ def enqueue_process_jobs(
     这使下载完成路径（每次 batch=1）也受 `budget` 约束，而非「够热就无限升档」。
     """
     targets = select_targets(db, contents, settings=settings)
-    used, pending = _budget_counts(db)
+    if not targets:
+        return 0
     from app.services.workflow_engine import (
         WorkflowInputError,
         active_understand_reservations,
         register_workflow,
     )
 
-    reserved = active_understand_reservations(db)
-    reserved_assets = {asset_id for _job_type, asset_id in pending} | reserved
-    used = len(reserved_assets)
+    inflight = _inflight_assets(db)
     # budget<=0 → 不新建（writer 侧已校验 budget>=0；这里对 0 也保持「无额度」语义）。
-    remaining = max(0, int(settings["budget"]) - used)
+    remaining = max(0, int(settings["budget"]) - len(inflight))
     if remaining == 0:
         return 0
 
     created = 0
-    for asset, tier, _reason in targets:
-        job_type = _TIER_JOB[tier]
-        if (job_type, asset.id) in pending or asset.id in reserved:
+    for asset, _tier, _reason in targets:
+        if asset.id in inflight:
             continue
         if created >= remaining:
-            break  # 在途预算已用尽：够热也不再新建（超出部分留待后续运行再定档）
+            break  # 在途预算已用尽：够热也不再新建（超出部分由周期回扫续上）
         try:
             result = register_workflow(db, asset.id, ["understand_video"])
         except WorkflowInputError:
             continue
-        if "understand_video" in result.created_steps:
-            pending.add((job_type, asset.id))
-            reserved.add(asset.id)
+        # 只有「这一步真的被工作流接住了」才占预算。不能只看 created_steps：
+        # 恢复一条之前 skipped 的步骤时它早就存在，created_steps 里没有它，
+        # 但重新过闸门后确实会入队；也不能把被闸门 skip 掉的算进来，否则
+        # 缺模型时会白白吃掉额度。
+        if asset.id in active_understand_reservations(db):
+            inflight.add(asset.id)
             created += 1
         from app.services import asset_service
 
@@ -287,3 +309,68 @@ def enqueue_process_jobs(
             asset_service.mark_skipped(db, asset, stage="understand", commit=False)
     db.commit()
     return created
+
+
+def _backlog_contents(db: Session) -> list[ContentItem]:
+    """取「存量里还可能被自动升到高级档」的视频内容，固定 1 条 SQL。
+
+    条件与 `select_targets` 的入口过滤一致：视频、素材已下载完成且未删除、
+    还没有判类结果、也还不是 advanced。只取 id / content_type 两列，避免把
+    上万条内容的整行（含 JSON extra）都拉进内存。
+
+    已以 ``error`` 收尾的转录/理解不参与回扫：失败需要人工重试，周期任务若
+    自动重跑会在模型故障时每轮重复失败、重复计费。因缺模型被 ``skipped`` 的
+    不在此列——配置恢复后应当自动续上（见 ``replenish_process_jobs``）。
+    """
+    from app.services import queries
+
+    latest = queries.latest_snapshot_subquery()
+    stmt = (
+        select(ContentItem)
+        .options(load_only(ContentItem.id, ContentItem.content_type))
+        .join(MediaAsset, MediaAsset.content_id == ContentItem.id)
+        .join(latest, latest.c.content_id == ContentItem.id)
+        .where(
+            ContentItem.content_type == "video",
+            MediaAsset.download_status == "done",
+            MediaAsset.deleted_at.is_(None),
+            func.coalesce(MediaAsset.process_tier, "") != "advanced",
+            func.coalesce(ContentItem.auto_category, "") == "",
+            func.coalesce(MediaAsset.transcribe_status, "") != "error",
+            func.coalesce(MediaAsset.understand_status, "") != "error",
+        )
+        .distinct()
+    )
+    return list(db.scalars(stmt).all())
+
+
+def replenish_process_jobs(db: Session, *, settings: dict | None = None) -> int:
+    """存量回扫：预算空出来后继续给未定档的合格视频定档入队，返回新建条数。
+
+    过去门控只在下载完成 / 采集结束 / 同步结束三个事件上评估「本次碰到的内容」，
+    预算满时够热的候选被直接丢弃（旧注释写「留待后续运行再定档」，但系统里并没有
+    这个后续运行）。本函数就是那个后续运行：worker 周期调用，把库里尚未判类的
+    已下载视频交给同一个 `enqueue_process_jobs`，沿用同一份 `select_tier`、同一套
+    在途预算与 workflow 登记——不复制门控规则，也不直接建 job。
+
+    两种空转保护：
+    - 平台侧判定为 SKIP（执行器关闭 / 留空 / 缺模型 / 模型不可用）时直接返回 0，
+      否则每轮都会把同一批候选的 skipped 步骤重开再跳过；
+    - 在途预算已满时直接返回 0，不查全量候选。
+    """
+    from app.core.process_settings import get_process_settings
+    from app.services.understand_dispatch import SKIP, decide_configuration
+
+    if settings is None:
+        settings = get_process_settings(db)
+    budget = int(settings.get("budget", 0))
+    if budget <= 0:
+        return 0
+    if decide_configuration(db).kind == SKIP:
+        return 0
+    if len(_inflight_assets(db)) >= budget:
+        return 0
+    contents = _backlog_contents(db)
+    if not contents:
+        return 0
+    return enqueue_process_jobs(db, contents, settings=settings)

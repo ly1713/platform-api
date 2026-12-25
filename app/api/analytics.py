@@ -193,9 +193,17 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
         )
         key = "transcribed" if status == "done" else "no_speech"
         bucket[key] = int(cnt or 0)
+    # 已判类只可能在「素材库里的素材」上产生（判类由视频理解/外部回传写入素材对应的
+    # 内容）；图文、未下载/无素材的内容没有任何判类通道，不能算进分母，否则首页 KPI
+    # 会比素材库低一截。与素材库（list_assets）一致：只统计未软删的 MediaAsset。
     categorized_rows = db.execute(
-        select(ContentItem.platform, func.count(ContentItem.id))
-        .where(ContentItem.auto_category != "", *content_filter)
+        select(ContentItem.platform, func.count(MediaAsset.id))
+        .join(MediaAsset, MediaAsset.content_id == ContentItem.id)
+        .where(
+            MediaAsset.deleted_at.is_(None),
+            ContentItem.auto_category != "",
+            *asset_filter,
+        )
         .group_by(ContentItem.platform)
     ).all()
     for plat, cnt in categorized_rows:
@@ -205,11 +213,13 @@ def dashboard_summary(db: Session = Depends(get_db), account_id: int | None = No
     from app.core.process_settings import get_taxonomy
 
     taxonomy = get_taxonomy(db)
+    # 口径同上：分类分布与素材库一致，只统计有存活素材的内容。
     category_rows = db.execute(
-        select(ContentItem.auto_category, func.count(ContentItem.id))
-        .where(*content_filter)
+        select(ContentItem.auto_category, func.count(MediaAsset.id))
+        .join(MediaAsset, MediaAsset.content_id == ContentItem.id)
+        .where(MediaAsset.deleted_at.is_(None), *asset_filter)
         .group_by(ContentItem.auto_category)
-        .order_by(desc(func.count(ContentItem.id)))
+        .order_by(desc(func.count(MediaAsset.id)))
     ).all()
     categories = [
         {
